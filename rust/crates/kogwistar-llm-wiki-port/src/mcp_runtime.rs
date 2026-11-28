@@ -5,27 +5,31 @@ use std::sync::Mutex;
 
 use crate::cli_runtime::InMemoryCliRuntime;
 use crate::ids::stable_id;
-use crate::models::{IngestPipelineRequest, ProvenancePolicy};
 use crate::mcp_server::{McpGateway, McpServerError};
+use crate::models::{IngestPipelineRequest, ProvenancePolicy};
 use crate::multimodal_projection::{
-    embed_pending, FakeMultimodalEncoder,
-    InMemoryMultimodalProjectionStore, MultimodalEncoder,
+    embed_pending, FakeMultimodalEncoder, InMemoryMultimodalProjectionStore, MultimodalEncoder,
     MultimodalProjectionStore, MultimodalSourceUnit, SourceModality,
 };
 use crate::project_memory::{MemoryService, MemoryServiceConfig};
 
 fn opt_str(arguments: &Value, name: &str) -> Option<String> {
-    arguments.get(name).and_then(Value::as_str).map(str::to_owned)
+    arguments
+        .get(name)
+        .and_then(Value::as_str)
+        .map(str::to_owned)
 }
 
 fn req_str(arguments: &Value, name: &str) -> Result<String, McpServerError> {
-    opt_str(arguments, name).ok_or_else(|| {
-        McpServerError::Gateway(format!("missing required argument: {name}"))
-    })
+    opt_str(arguments, name)
+        .ok_or_else(|| McpServerError::Gateway(format!("missing required argument: {name}")))
 }
 
 fn opt_bool(arguments: &Value, name: &str) -> bool {
-    arguments.get(name).and_then(Value::as_bool).unwrap_or(false)
+    arguments
+        .get(name)
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
 }
 
 fn opt_usize(arguments: &Value, name: &str) -> Option<usize> {
@@ -50,9 +54,11 @@ fn opt_str_from_obj(obj: &Map<String, Value>, name: &str) -> Option<String> {
 }
 
 fn to_json_object(value: &Value) -> Option<BTreeMap<String, Value>> {
-    value
-        .as_object()
-        .map(|map| map.iter().map(|(key, value)| (key.clone(), value.clone())).collect())
+    value.as_object().map(|map| {
+        map.iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect()
+    })
 }
 
 #[derive(Debug, Default)]
@@ -66,10 +72,9 @@ impl InMemoryMcpGateway {
     pub fn new(runtime: InMemoryCliRuntime) -> Self {
         Self {
             runtime: Mutex::new(runtime),
-            memory: Mutex::new(MemoryService::new(MemoryServiceConfig {
-                enabled: true,
-                ..Default::default()
-            })),
+            memory: Mutex::new(MemoryService::new(
+                MemoryServiceConfig::from_env_or_defaults(Some(true)),
+            )),
             multimodal: Mutex::new(InMemoryMultimodalProjectionStore::default()),
         }
     }
@@ -101,7 +106,8 @@ impl McpGateway for InMemoryMcpGateway {
                 let source_uri = req_str(arguments, "source_uri")?;
                 let raw_text = opt_str(arguments, "raw_text").unwrap_or_default();
                 let title = opt_str(arguments, "title").unwrap_or_default();
-                let provenance = to_json_object(arguments.get("provenance").unwrap_or(&Value::Null));
+                let provenance =
+                    to_json_object(arguments.get("provenance").unwrap_or(&Value::Null));
                 let request = IngestPipelineRequest {
                     workspace_id,
                     source_uri: source_uri.clone(),
@@ -120,9 +126,9 @@ impl McpGateway for InMemoryMcpGateway {
                     parse_limits: BTreeMap::new(),
                 };
                 let mut runtime = self.runtime.lock().expect("runtime lock poisoned");
-                let document = runtime.ingest(request).map_err(|error| {
-                    McpServerError::Gateway(error.to_string())
-                })?;
+                let document = runtime
+                    .ingest(request)
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
                 Ok(json!({
                     "command": "ingest",
                     "workspace_id": arguments.get("workspace_id").unwrap_or(&Value::Null),
@@ -135,7 +141,8 @@ impl McpGateway for InMemoryMcpGateway {
             "search" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
                 let query_text = opt_str(arguments, "query_text").unwrap_or_default();
-                let mode = opt_str(arguments, "retrieval_mode").unwrap_or_else(|| "auto".to_owned());
+                let mode =
+                    opt_str(arguments, "retrieval_mode").unwrap_or_else(|| "auto".to_owned());
                 Ok(json!({
                     "command": "search",
                     "workspace_id": workspace_id,
@@ -235,10 +242,7 @@ impl McpGateway for InMemoryMcpGateway {
                         "memory_capture requires at least one record".to_owned(),
                     ));
                 }
-                let payload: Vec<_> = records
-                    .iter()
-                    .filter_map(|value| to_json_object(value))
-                    .collect();
+                let payload: Vec<_> = records.iter().filter_map(to_json_object).collect();
                 if payload.len() != records.len() {
                     return Err(McpServerError::Gateway(
                         "memory_capture records must be objects".to_owned(),
@@ -282,27 +286,42 @@ impl McpGateway for InMemoryMcpGateway {
                 let units = arguments
                     .get("units")
                     .and_then(Value::as_array)
-                    .ok_or_else(|| McpServerError::Gateway("multimodal_capture units must be an array".to_owned()))?;
-                let mut store = self.multimodal.lock().expect("multimodal store lock poisoned");
+                    .ok_or_else(|| {
+                        McpServerError::Gateway(
+                            "multimodal_capture units must be an array".to_owned(),
+                        )
+                    })?;
+                let mut store = self
+                    .multimodal
+                    .lock()
+                    .expect("multimodal store lock poisoned");
                 let encoder = FakeMultimodalEncoder;
                 let profile = encoder.profile();
                 let mut captured = 0usize;
                 for item in units {
-                    let obj = item
-                        .as_object()
-                        .ok_or_else(|| McpServerError::Gateway("multimodal unit must be an object".to_owned()))?;
-                    let view_id = opt_str_from_obj(obj, "view_id").unwrap_or_else(|| format!("unit-{captured}"));
-                    let modality = modality_from_str(opt_str_from_obj(obj, "modality").as_deref().unwrap_or("text"));
+                    let obj = item.as_object().ok_or_else(|| {
+                        McpServerError::Gateway("multimodal unit must be an object".to_owned())
+                    })?;
+                    let view_id = opt_str_from_obj(obj, "view_id")
+                        .unwrap_or_else(|| format!("unit-{captured}"));
+                    let modality = modality_from_str(
+                        opt_str_from_obj(obj, "modality")
+                            .as_deref()
+                            .unwrap_or("text"),
+                    );
                     let content_ref = opt_str_from_obj(obj, "content_ref");
                     let mut unit = MultimodalSourceUnit::new(&view_id, &workspace_id, modality);
                     unit.content_ref = content_ref;
-                    let embeddings = encoder
-                        .encode_documents(&[unit.clone()])
-                        .map_err(|error| McpServerError::Gateway(format!("multimodal encoding failed: {error}")))?;
+                    let embeddings =
+                        encoder.encode_documents(&[unit.clone()]).map_err(|error| {
+                            McpServerError::Gateway(format!("multimodal encoding failed: {error}"))
+                        })?;
                     let embedding = embeddings.into_iter().next().unwrap_or_default();
                     store
-                        .upsert_embedding(&unit, embedding, &profile)
-                        .map_err(|error| McpServerError::Gateway(format!("multimodal upsert failed: {error}")))?;
+                        .upsert_embedding(&unit, embedding, profile)
+                        .map_err(|error| {
+                            McpServerError::Gateway(format!("multimodal upsert failed: {error}"))
+                        })?;
                     captured += 1;
                 }
                 Ok(json!({
@@ -314,10 +333,20 @@ impl McpGateway for InMemoryMcpGateway {
             "multimodal_index" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
                 let batch_size = opt_usize(arguments, "batch_size");
-                let mut store = self.multimodal.lock().expect("multimodal store lock poisoned");
+                let mut store = self
+                    .multimodal
+                    .lock()
+                    .expect("multimodal store lock poisoned");
                 let store_ref: &mut dyn MultimodalProjectionStore = &mut *store;
-                let indexed = embed_pending(store_ref, &FakeMultimodalEncoder, Some(&workspace_id), batch_size)
-                    .map_err(|error| McpServerError::Gateway(format!("multimodal index failed: {error}")))?;
+                let indexed = embed_pending(
+                    store_ref,
+                    &FakeMultimodalEncoder,
+                    Some(&workspace_id),
+                    batch_size,
+                )
+                .map_err(|error| {
+                    McpServerError::Gateway(format!("multimodal index failed: {error}"))
+                })?;
                 Ok(json!({
                     "command": "multimodal_index",
                     "workspace_id": workspace_id,
@@ -330,11 +359,16 @@ impl McpGateway for InMemoryMcpGateway {
                 let limit = opt_usize(arguments, "limit").unwrap_or(10);
                 let mut vector = [0.0f64, 0.0];
                 if !query_text.is_empty() {
-                    let sum: u64 = query_text.bytes().fold(0u64, |acc, b| acc.wrapping_add(b as u64));
+                    let sum: u64 = query_text
+                        .bytes()
+                        .fold(0u64, |acc, b| acc.wrapping_add(b as u64));
                     vector[0] = (sum % 97 + 1) as f64;
                     vector[1] = (query_text.len() % 97 + 1) as f64;
                 }
-                let store = self.multimodal.lock().expect("multimodal store lock poisoned");
+                let store = self
+                    .multimodal
+                    .lock()
+                    .expect("multimodal store lock poisoned");
                 let hits = store.search(&vector, Some(&workspace_id), limit);
                 Ok(json!({
                     "command": "multimodal_search",
@@ -348,7 +382,10 @@ impl McpGateway for InMemoryMcpGateway {
             }
             "multimodal_status" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
-                let store = self.multimodal.lock().expect("multimodal store lock poisoned");
+                let store = self
+                    .multimodal
+                    .lock()
+                    .expect("multimodal store lock poisoned");
                 let pending = store.pending_units(Some(&workspace_id)).len();
                 Ok(json!({
                     "command": "multimodal_status",
