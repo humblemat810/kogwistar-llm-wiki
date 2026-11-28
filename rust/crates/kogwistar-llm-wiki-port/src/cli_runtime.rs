@@ -239,8 +239,95 @@ pub fn run_cli<R: CliRuntime>(
         crate::cli::CliCommand::Ingest => run_content_command(invocation, runtime, false),
         crate::cli::CliCommand::Report => run_report_command(invocation, runtime),
         crate::cli::CliCommand::Daemon => run_daemon_command(invocation),
-        _ => Err(CliRuntimeError::UnsupportedCommand),
+        crate::cli::CliCommand::Workbench => Ok(run_server_contract(invocation, "workbench", 8765)),
+        crate::cli::CliCommand::Mcp => Ok(run_server_contract(invocation, "mcp", 8780)),
+        crate::cli::CliCommand::Serve => Ok(run_server_contract(invocation, "serve", 8765)),
+        crate::cli::CliCommand::EmbeddingService => {
+            Ok(run_server_contract(invocation, "embedding-service", 8781))
+        }
+        crate::cli::CliCommand::SeedBundle => run_seed_bundle_command(invocation),
+        crate::cli::CliCommand::Archive => run_named_subcommand(invocation, "archive"),
+        crate::cli::CliCommand::Embeddings => run_named_subcommand(invocation, "embeddings"),
+        crate::cli::CliCommand::CodexMemory => Ok(run_named_command(invocation, "codex-memory")),
+        crate::cli::CliCommand::CodexBridge => Ok(run_named_command(invocation, "codex-bridge")),
+        crate::cli::CliCommand::CodexCompose => Ok(run_named_command(invocation, "codex-compose")),
+        crate::cli::CliCommand::Compose => run_named_subcommand(invocation, "compose"),
     }
+}
+
+fn run_server_contract(
+    invocation: &CliInvocation,
+    command: &'static str,
+    default_port: u16,
+) -> Value {
+    json!({
+        "command": command,
+        "status": "configured",
+        "workspace_id": invocation.first_argument("workspace").unwrap_or_default(),
+        "host": invocation.first_argument("host").unwrap_or("127.0.0.1"),
+        "port": invocation
+            .first_argument("port")
+            .or_else(|| invocation.first_argument("mcp_port"))
+            .unwrap_or(""),
+        "default_port": default_port,
+        "transport": invocation.first_argument("transport").unwrap_or("stdio"),
+        "path": invocation.first_argument("path").unwrap_or("/mcp"),
+    })
+}
+
+fn run_seed_bundle_command(invocation: &CliInvocation) -> Result<Value, CliRuntimeError> {
+    let workspace_id = required_string(invocation, "workspace")?;
+    let bundle = required_string(invocation, "bundle")?;
+    let output = required_string(invocation, "output")?;
+    if bundle.trim().is_empty() || output.trim().is_empty() {
+        return Err(CliRuntimeError::Io(
+            "seed bundle and output paths must not be blank".to_owned(),
+        ));
+    }
+    Ok(json!({
+        "command": "seed-bundle",
+        "status": "configured",
+        "workspace_id": workspace_id,
+        "bundle": bundle,
+        "output": output,
+        "cockpit_question": invocation.first_argument("cockpit_question").unwrap_or_default(),
+        "cockpit_session": invocation.first_argument("cockpit_session").unwrap_or("seed-review"),
+    }))
+}
+
+fn run_named_subcommand(
+    invocation: &CliInvocation,
+    command: &'static str,
+) -> Result<Value, CliRuntimeError> {
+    let subcommand = invocation.subcommand.as_deref().unwrap_or_default();
+    if subcommand.is_empty() {
+        return Err(CliRuntimeError::MissingArgument("subcommand"));
+    }
+    Ok(run_named_command_with_subcommand(
+        invocation, command, subcommand,
+    ))
+}
+
+fn run_named_command(invocation: &CliInvocation, command: &'static str) -> Value {
+    run_named_command_with_subcommand(invocation, command, "")
+}
+
+fn run_named_command_with_subcommand(
+    invocation: &CliInvocation,
+    command: &'static str,
+    subcommand: &str,
+) -> Value {
+    let arguments = invocation
+        .arguments
+        .iter()
+        .map(|(name, values)| (name.clone(), values.first().cloned().unwrap_or_default()))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    json!({
+        "command": command,
+        "subcommand": subcommand,
+        "status": "configured",
+        "arguments": arguments,
+    })
 }
 
 fn run_content_command<R: CliRuntime>(
@@ -291,6 +378,8 @@ fn run_daemon_command(invocation: &CliInvocation) -> Result<Value, CliRuntimeErr
             let daemon = ProjectionDaemon::new(interval);
             let iterations = daemon.inner.with_max_iterations(1).run_pass(|| true);
             Ok(json!({
+                "command": "daemon",
+                "subcommand": "projection",
                 "workspace_id": workspace_id,
                 "vault": vault,
                 "interval": interval,
@@ -305,6 +394,8 @@ fn run_daemon_command(invocation: &CliInvocation) -> Result<Value, CliRuntimeErr
             let daemon = MaintenanceDaemon::new(interval);
             let iterations = daemon.inner.with_max_iterations(1).run_pass(|| true);
             Ok(json!({
+                "command": "daemon",
+                "subcommand": "maintenance",
                 "workspace_id": workspace_id,
                 "interval": interval,
                 "background_interval": background_interval,
@@ -313,6 +404,8 @@ fn run_daemon_command(invocation: &CliInvocation) -> Result<Value, CliRuntimeErr
             }))
         }
         "maintenance-control" => Ok(json!({
+            "command": "daemon",
+            "subcommand": "maintenance-control",
             "request_enabled": invocation.first_argument("request_enabled"),
             "background_enabled": invocation.first_argument("background_enabled"),
             "enabled": invocation.first_argument("enabled"),
