@@ -69,6 +69,7 @@ pub mod projections;
 pub mod provenance;
 pub mod providers;
 pub mod reconciliation;
+pub mod runtime_store;
 pub mod runtime_contract;
 pub mod seeding;
 pub mod semantic_lens;

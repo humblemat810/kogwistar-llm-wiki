@@ -112,3 +112,25 @@ pub fn build_backend_factory(
         name => Err(BackendRegistryError::UnsupportedBackend(name.to_string())),
     }
 }
+
+
+
+// T10.4 backend classification seam: chroma/postgres ? durable file-backed seam;
+// pinecone/qdrant ? external vector factory; unknown ? unsupported.
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BackendClassification {
+    DurableSeam,
+    ExternalFactory,
+    Unsupported,
+}
+
+pub fn classify_backend(name: &str, dimension: u32) -> BackendClassification {
+    let settings = VectorBackendSettings::new(name, dimension);
+    match build_backend_factory(settings) {
+        Ok(None) => BackendClassification::DurableSeam,
+        Ok(Some(_)) => BackendClassification::ExternalFactory,
+        Err(_) => BackendClassification::Unsupported,
+    }
+}
+
