@@ -2,6 +2,7 @@ pub mod app_contracts;
 pub mod archive_restore;
 pub mod archiving;
 pub mod backends;
+pub mod binary;
 pub mod cli;
 pub mod cli_runtime;
 pub mod cockpit;

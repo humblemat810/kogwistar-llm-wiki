@@ -131,3 +131,13 @@ Normal Python entrypoints remain under `src/kogwistar_llm_wiki/cli/` and `src/ko
 | T9.11 | MCP runtime gateway seam into existing Rust services | src/mcp_runtime.rs | Rust tests execute representative tool end-to-end without Python | done |
 | T9.12 | Daemon/longrun/otel/projection-worker runtime support for CLI and MCP | src/cli_runtime.rs, src/daemon_loop.rs, src/otel.rs | Rust tests cover lifecycle startup, bounded passes, shutdown, OTel endpoint/event mapping | done |
 | T9.13 | End-to-end CLI + MCP Rust smoke tests and CI gate | tests/end_to_end_rust_pathway.rs | cargo fmt/clippy/test green; no Python invoked in Rust pathway | done |
+
+## M10 → actual binary, full CLI/MCP runtime, durable seams
+
+| Tasklet | Description | Rust file(s) | Test gate | Status |
+|---|---|---|---|---|
+| T10.1 | Actual Rust binary: CLI JSON process and MCP stdio process | src/main.rs, src/binary.rs | `cargo run -- demo ...` and a one-line JSON-RPC initialize return Rust results without Python | done |
+| T10.2 | CLI full command runtime: every parsed command executes a deterministic Rust path | src/cli_runtime.rs | Rust tests execute demo, ingest, report, workbench, mcp, serve, embedding-service, seed-bundle, archive, embeddings, codex, compose, daemon | planned |
+| T10.3 | MCP 18-tool runtime: status, query, ingest, source, reingest, maintain, hypergraph_search, history, memory, multimodal, propose, confirm | src/mcp_runtime.rs | Rust dispatches all 18 tool names to bounded Rust services | planned |
+| T10.4 | Durable backend seams: file-backed runtime store plus explicit vector/postgres seam | src/runtime_store.rs, src/backends.rs | Rust tests persist report/ingest state and classify configured backend | planned |
+| T10.5 | T10 end-to-end and CI gate | tests/end_to_end_rust_pathway.rs | cargo fmt/clippy/test green; binary smoke covers CLI + MCP | planned |
