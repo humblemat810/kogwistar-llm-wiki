@@ -113,8 +113,6 @@ pub fn build_backend_factory(
     }
 }
 
-
-
 // T10.4 backend classification seam: chroma/postgres ? durable file-backed seam;
 // pinecone/qdrant ? external vector factory; unknown ? unsupported.
 
@@ -133,4 +131,3 @@ pub fn classify_backend(name: &str, dimension: u32) -> BackendClassification {
         Err(_) => BackendClassification::Unsupported,
     }
 }
-

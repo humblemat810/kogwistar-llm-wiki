@@ -49,10 +49,48 @@ pub struct RuntimeStore {
 impl RuntimeStore {
     pub fn new(data_dir: PathBuf) -> Result<Self, RuntimeStoreError> {
         fs::create_dir_all(&data_dir).map_err(|e| RuntimeStoreError::Io(e.to_string()))?;
-        Ok(Self {
+        let mut store = Self {
             data_dir,
             ..Default::default()
-        })
+        };
+        store.reload_from_disk()?;
+        Ok(store)
+    }
+
+    fn reload_from_disk(&mut self) -> Result<(), RuntimeStoreError> {
+        if !self.data_dir.is_dir() {
+            return Ok(());
+        }
+        for entry in
+            fs::read_dir(&self.data_dir).map_err(|e| RuntimeStoreError::Io(e.to_string()))?
+        {
+            let entry = entry.map_err(|e| RuntimeStoreError::Io(e.to_string()))?;
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            let workspace_id = match path.file_name() {
+                Some(name) => name.to_string_lossy().to_string(),
+                None => continue,
+            };
+            let docs_path = path.join("documents.json");
+            if docs_path.is_file() {
+                let docs_json = fs::read_to_string(&docs_path)
+                    .map_err(|e| RuntimeStoreError::Io(e.to_string()))?;
+                let docs: Vec<IngestedDocument> = serde_json::from_str(&docs_json)
+                    .map_err(|e| RuntimeStoreError::Serialize(e.to_string()))?;
+                self.documents.insert(workspace_id.clone(), docs);
+            }
+            let reports_path = path.join("reports.json");
+            if reports_path.is_file() {
+                let reports_json = fs::read_to_string(&reports_path)
+                    .map_err(|e| RuntimeStoreError::Io(e.to_string()))?;
+                let reports: Vec<StoredReport> = serde_json::from_str(&reports_json)
+                    .map_err(|e| RuntimeStoreError::Serialize(e.to_string()))?;
+                self.reports.insert(workspace_id, reports);
+            }
+        }
+        Ok(())
     }
 
     pub fn store_ingested_document(
@@ -101,10 +139,7 @@ impl RuntimeStore {
     }
 
     pub fn reports(&self, workspace_id: &str) -> Vec<StoredReport> {
-        self.reports
-            .get(workspace_id)
-            .cloned()
-            .unwrap_or_default()
+        self.reports.get(workspace_id).cloned().unwrap_or_default()
     }
 
     /// Classify the configured vector backend (chroma/postgres ? durable seam, etc.).
@@ -117,14 +152,14 @@ impl RuntimeStore {
         fs::create_dir_all(&dir).map_err(|e| RuntimeStoreError::Io(e.to_string()))?;
 
         let docs = self.ingested_documents(workspace_id);
-        let docs_json =
-            serde_json::to_string_pretty(&docs).map_err(|e| RuntimeStoreError::Serialize(e.to_string()))?;
+        let docs_json = serde_json::to_string_pretty(&docs)
+            .map_err(|e| RuntimeStoreError::Serialize(e.to_string()))?;
         fs::write(dir.join("documents.json"), docs_json)
             .map_err(|e| RuntimeStoreError::Io(e.to_string()))?;
 
         let reports = self.reports(workspace_id);
-        let reports_json =
-            serde_json::to_string_pretty(&reports).map_err(|e| RuntimeStoreError::Serialize(e.to_string()))?;
+        let reports_json = serde_json::to_string_pretty(&reports)
+            .map_err(|e| RuntimeStoreError::Serialize(e.to_string()))?;
         fs::write(dir.join("reports.json"), reports_json)
             .map_err(|e| RuntimeStoreError::Io(e.to_string()))?;
 
@@ -135,9 +170,9 @@ impl RuntimeStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use serde_json::json;
     use crate::backends::BackendClassification;
     use crate::models::{IngestPipelineRequest, ProvenancePolicy};
+    use serde_json::json;
     use std::collections::BTreeMap;
 
     fn test_request() -> IngestPipelineRequest {
@@ -160,39 +195,35 @@ mod tests {
         }
     }
 
-    fn build_document(request: &IngestPipelineRequest) -> IngestedDocument {
+    fn build_document(_request: &IngestPipelineRequest) -> IngestedDocument {
         use crate::ids::stable_id;
         use crate::ingest::artifacts::artifact_node;
-        use crate::ingest::run::{ingest_run_plan, parsed_artifacts};
+        use crate::ingest::run::ingest_run_plan;
         use crate::models::IngestPipelineArtifacts;
         use crate::source_unit::SourceUnit;
 
         let source_document_id = stable_id(
             "kogwistar_llm_wiki.source_document",
-            &[request.workspace_id.as_str(), request.source_uri.as_str()],
+            &["ws-1", "file:///source.md"],
         )
         .to_string();
-        let plan = ingest_run_plan(request, &source_document_id).unwrap();
-        let source_unit = SourceUnit::new(
-            request.workspace_id.as_str(),
-            source_document_id.as_str(),
-            request.raw_text.as_str(),
-        );
+        let _plan = ingest_run_plan(&test_request(), &source_document_id).unwrap();
+        let source_unit = SourceUnit::new("ws-1", source_document_id.as_str(), "alpha beta gamma");
         let node_id = stable_id(
             "kogwistar_llm_wiki.graph_node",
-            &[request.workspace_id.as_str(), source_unit.revision_id.as_str()],
+            &["ws-1", source_unit.revision_id.as_str()],
         )
         .to_string();
         let node = artifact_node(
-            request,
+            &test_request(),
             source_unit.source_document_id.as_str(),
             "base_kg",
             Some(node_id.as_str()),
             "document",
-            request.parser_lane.as_str(),
+            "page_index",
             "shared",
-            request.title.as_str(),
-            request.raw_text.as_str(),
+            "Source",
+            "alpha beta gamma",
             None,
         );
         IngestedDocument {
@@ -203,7 +234,7 @@ mod tests {
                 candidate_link_id: String::new(),
                 promotion_candidate_id: String::new(),
                 promoted_entity_id: None,
-                operation_mode: request.operation_mode.clone(),
+                operation_mode: "parse_first".to_owned(),
                 graph_status: "expanding".to_owned(),
             },
             node,
@@ -214,14 +245,16 @@ mod tests {
     fn store_and_retrieve_ingested_document() {
         let temp = tempfile::tempdir().unwrap();
         let mut store = RuntimeStore::new(temp.path().to_path_buf()).unwrap();
-        let request = test_request();
-        let doc = build_document(&request);
+        let doc = build_document(&test_request());
         store.store_ingested_document(doc.clone()).unwrap();
 
         let retrieved = store.ingested_documents("ws-1");
         assert_eq!(retrieved.len(), 1);
         assert_eq!(retrieved[0].source_unit.workspace_id, "ws-1");
-        assert_eq!(retrieved[0].source_unit.source_document_id, doc.source_unit.source_document_id);
+        assert_eq!(
+            retrieved[0].source_unit.source_document_id,
+            doc.source_unit.source_document_id
+        );
     }
 
     #[test]
@@ -246,8 +279,7 @@ mod tests {
         let data_dir = temp.path().to_path_buf();
         {
             let mut store = RuntimeStore::new(data_dir.clone()).unwrap();
-            let request = test_request();
-            let doc = build_document(&request);
+            let doc = build_document(&test_request());
             store.store_ingested_document(doc).unwrap();
             store
                 .store_report("ws-1", "all", "summary", json!({"nodes": 1}))
