@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::cli::CliInvocation;
@@ -37,7 +37,7 @@ impl std::fmt::Display for CliRuntimeError {
 
 impl std::error::Error for CliRuntimeError {}
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct IngestedDocument {
     pub source_unit: SourceUnit,
     pub artifacts: IngestPipelineArtifacts,

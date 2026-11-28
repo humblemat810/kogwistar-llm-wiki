@@ -1,10 +1,10 @@
 use crate::ingest::source_lifecycle::SourceRevision;
 use crate::models::{IngestPipelineRequest, JsonObject};
 use crate::policies::{requires_provenance, visibility_for};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub enum VerificationMethod {
     Llm,
     Levenshtein,
@@ -15,7 +15,7 @@ pub enum VerificationMethod {
     System,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct MentionVerification {
     pub method: VerificationMethod,
     pub is_verified: bool,
@@ -23,7 +23,7 @@ pub struct MentionVerification {
     pub notes: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct IngestSpan {
     pub collection_page_url: String,
     pub document_page_url: String,
@@ -86,7 +86,7 @@ pub fn parse_document_id_for_request(
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactNode {
     pub id: Option<String>,
     pub label: String,
@@ -103,7 +103,7 @@ pub struct ArtifactNode {
     pub level_from_root: i64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ArtifactGrounding {
     pub spans: Vec<IngestSpan>,
     pub multimodal_spans: Vec<()>,
