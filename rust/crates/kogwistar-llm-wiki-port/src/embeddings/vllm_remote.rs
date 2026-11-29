@@ -433,7 +433,10 @@ impl VllmMultimodalEncoder {
         let embedding_value = item.get("embedding").ok_or_else(|| {
             EmbeddingServiceError::protocol("vLLM returned an invalid embedding vector".to_string())
         })?;
-        let vectors = normalise_embedding_set(std::slice::from_ref(embedding_value), self.profile.dimension)?;
+        let vectors = normalise_embedding_set(
+            std::slice::from_ref(embedding_value),
+            self.profile.dimension,
+        )?;
         if vectors
             .iter()
             .any(|vector| vector.iter().any(|v| !v.is_finite()))

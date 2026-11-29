@@ -14,6 +14,12 @@
   `kg-doc-parser/doc/`.
 - Plans should always first think if `kogwistar` primitives can be reused
   before adding app-local runtime behavior.
+- Kogwistar core supports Python, Rust, and explicitly composed runtime paths.
+  Before describing a workflow as Python-only or Rust-only, inspect the
+  selected authority and executor target. The supported seams are capability-
+  specific, not arbitrary language-neutral function interchange; use the
+  current map in
+  [`kogwistar/kogwistar/docs/runtime-language-seams.md`](kogwistar/kogwistar/docs/runtime-language-seams.md).
 
 ## Testing
 

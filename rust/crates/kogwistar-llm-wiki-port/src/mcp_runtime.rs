@@ -9,7 +9,7 @@ use crate::mcp_server::{McpGateway, McpServerError};
 use crate::models::{IngestPipelineRequest, ProvenancePolicy};
 use crate::multimodal_projection::{
     embed_pending, FakeMultimodalEncoder, InMemoryMultimodalProjectionStore, MultimodalEncoder,
-    MultimodalProjectionStore, MultimodalSourceUnit, SourceModality,
+    MultimodalSourceUnit, SourceModality,
 };
 use crate::project_memory::{MemoryService, MemoryServiceConfig};
 
@@ -313,9 +313,13 @@ impl McpGateway for InMemoryMcpGateway {
                     let mut unit = MultimodalSourceUnit::new(&view_id, &workspace_id, modality);
                     unit.content_ref = content_ref;
                     let embeddings =
-                        encoder.encode_documents(&[unit.clone()]).map_err(|error| {
-                            McpServerError::Gateway(format!("multimodal encoding failed: {error}"))
-                        })?;
+                        encoder
+                            .encode_documents(&[unit.clone()], None)
+                            .map_err(|error| {
+                                McpServerError::Gateway(format!(
+                                    "multimodal encoding failed: {error}"
+                                ))
+                            })?;
                     let embedding = embeddings.into_iter().next().unwrap_or_default();
                     store
                         .upsert_embedding(&unit, embedding, profile)
@@ -337,7 +341,7 @@ impl McpGateway for InMemoryMcpGateway {
                     .multimodal
                     .lock()
                     .expect("multimodal store lock poisoned");
-                let store_ref: &mut dyn MultimodalProjectionStore = &mut *store;
+                let store_ref: &mut InMemoryMultimodalProjectionStore = &mut store;
                 let indexed = embed_pending(
                     store_ref,
                     &FakeMultimodalEncoder,
