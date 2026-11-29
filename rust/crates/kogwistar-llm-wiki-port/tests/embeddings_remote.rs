@@ -60,12 +60,18 @@ impl UrlOpener for FakeOpener {
 
 fn test_profile() -> MultimodalEmbeddingProfile {
     MultimodalEmbeddingProfile {
+        provider: "test".to_string(),
         model: "test-embed".to_string(),
         revision: Some("v1".to_string()),
+        embedding: "text".to_string(),
         dimension: 3,
         metric: SimilarityMetric::Cosine,
+        preprocessing_fingerprint: "fp".to_string(),
         max_sequence_length: None,
+        max_image_patches: None,
         crop_token_budget: None,
+        tokenizer_fingerprint: "tok".to_string(),
+        crop_policy: "center".to_string(),
     }
 }
 
