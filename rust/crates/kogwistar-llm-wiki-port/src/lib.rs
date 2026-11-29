@@ -78,6 +78,7 @@ pub mod service_ops;
 pub mod source_unit;
 pub mod structured_runner;
 pub mod usage;
+pub mod workbench;
 pub mod worker_contacts;
 pub mod worker_derived;
 pub mod worker_observation;
