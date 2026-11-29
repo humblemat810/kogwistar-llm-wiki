@@ -1,10 +1,9 @@
-﻿# Rust MCP server container — mirrors Dockerfile.pypy-ci naming convention
+﻿# Rust MCP server container - mirrors Dockerfile.pypy-ci naming convention
 # Multi-stage build: compile Rust, then copy binary into slim runtime image.
-FROM rust:1.85-bookworm AS builder
+FROM rust:1.91-bookworm AS builder
 
 WORKDIR /build
 COPY rust/ ./rust/
-COPY Cargo.toml Cargo.lock ./
 
 RUN cd rust && cargo build --release -p kogwistar-llm-wiki-port
 
@@ -22,5 +21,4 @@ ENV RUST_LOG=info \
 
 EXPOSE 8780
 
-# Pure Rust entrypoint: no Python fallback for state-changing work.
 ENTRYPOINT ["/usr/local/bin/mcp-server"]
