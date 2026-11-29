@@ -82,11 +82,11 @@ that their behavior is equivalent to Python.
 ## Progress Snapshot
 
 - Checklist items: 13
-- PASS: 3 (RMP-02, RMP-03, RMP-14)
+- PASS: 4 (RMP-02, RMP-03, RMP-04, RMP-14)
 - IN PROGRESS: 0
 - FAIL: 0
 - BLOCKED: 1 (`RMP-01`, Python baseline cannot collect due to installed core package mismatch)
-- NOT STARTED: 9
+- NOT STARTED: 8
 - Rust baseline suites: 4 passed; these validate current schema/dispatch and
   in-process transport handlers only, not persistent full-service parity.
 # RMP-14: Worker Supervision Error-Resilience Parity

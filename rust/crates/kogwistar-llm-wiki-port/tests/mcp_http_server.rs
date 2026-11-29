@@ -1,0 +1,187 @@
+use std::io::{Read, Write};
+use std::net::TcpStream;
+use std::thread;
+
+use serde_json::{json, Value};
+
+use kogwistar_llm_wiki_port::mcp_http_server::McpHttpServer;
+use kogwistar_llm_wiki_port::mcp_runtime::InMemoryMcpGateway;
+
+fn http_post(port: u16, path: &str, body: &Value) -> Result<(u16, String, Value), String> {
+    let mut stream =
+        TcpStream::connect(("127.0.0.1", port)).map_err(|error| format!("connect: {error}"))?;
+    let body_str = body.to_string();
+    let request = format!(
+        "POST {} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        path,
+        body_str.len(),
+        body_str
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|error| format!("write: {error}"))?;
+    stream.flush().map_err(|error| format!("flush: {error}"))?;
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .map_err(|error| format!("read: {error}"))?;
+    let response = String::from_utf8(response).map_err(|error| format!("utf8: {error}"))?;
+
+    let mut parts = response.splitn(2, "\r\n\r\n");
+    let head = parts.next().ok_or("missing head")?;
+    let body = parts.next().unwrap_or("");
+    let status_line = head.lines().next().ok_or("missing status line")?;
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .ok_or("missing status")?
+        .parse()
+        .map_err(|error| format!("status: {error}"))?;
+    let content_type = head
+        .lines()
+        .find(|line| line.to_lowercase().starts_with("content-type:"))
+        .and_then(|line| line.split_once(':'))
+        .map(|(_, value)| value.trim().to_owned())
+        .unwrap_or_default();
+    let body_value: Value =
+        serde_json::from_str(body).map_err(|error| format!("bad json: {error}"))?;
+    Ok((status, content_type, body_value))
+}
+
+fn http_get(port: u16, path: &str) -> Result<(u16, String, Value), String> {
+    let mut stream =
+        TcpStream::connect(("127.0.0.1", port)).map_err(|error| format!("connect: {error}"))?;
+    let request = format!(
+        "GET {} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        path
+    );
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|error| format!("write: {error}"))?;
+    stream.flush().map_err(|error| format!("flush: {error}"))?;
+    let mut response = Vec::new();
+    stream
+        .read_to_end(&mut response)
+        .map_err(|error| format!("read: {error}"))?;
+    let response = String::from_utf8(response).map_err(|error| format!("utf8: {error}"))?;
+    let mut parts = response.splitn(2, "\r\n\r\n");
+    let head = parts.next().ok_or("missing head")?;
+    let body = parts.next().unwrap_or("");
+    let status_line = head.lines().next().ok_or("missing status line")?;
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .ok_or("missing status")?
+        .parse()
+        .map_err(|error| format!("status: {error}"))?;
+    let content_type = head
+        .lines()
+        .find(|line| line.to_lowercase().starts_with("content-type:"))
+        .and_then(|line| line.split_once(':'))
+        .map(|(_, value)| value.trim().to_owned())
+        .unwrap_or_default();
+    let body_value: Value =
+        serde_json::from_str(body).map_err(|error| format!("bad json: {error}"))?;
+    Ok((status, content_type, body_value))
+}
+
+fn initialize_request() -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 1,
+        "method": "initialize",
+        "params": {}
+    })
+}
+
+fn tools_list_request() -> Value {
+    json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+}
+
+fn tools_call_request(name: &str, arguments: Value) -> Value {
+    json!({
+        "jsonrpc": "2.0",
+        "id": 3,
+        "method": "tools/call",
+        "params": {"name": name, "arguments": arguments}
+    })
+}
+
+#[test]
+fn real_http_session_initializes_lists_and_calls_tools() {
+    let gateway = InMemoryMcpGateway::default();
+    let mut server = McpHttpServer::new("127.0.0.1", 0);
+    let port = server.bind().expect("bind");
+
+    // Spawn server thread to handle 4 sequential connections
+    let server_thread = thread::spawn(move || {
+        for _ in 0..4 {
+            server.serve_one(&gateway).expect("serve_one");
+        }
+    });
+
+    // Request 1: initialize
+    let (status, content_type, body) =
+        http_post(port, "/mcp", &initialize_request()).expect("initialize");
+    assert_eq!(status, 200);
+    assert_eq!(content_type, "application/json");
+    assert_eq!(body["result"]["serverInfo"]["name"], "llm-wiki");
+
+    // Request 2: tools/list
+    let (status, _, body) = http_post(port, "/mcp", &tools_list_request()).expect("tools/list");
+    assert_eq!(status, 200);
+    let tools = body["result"]["tools"].as_array().expect("tools array");
+    assert_eq!(tools.len(), 18);
+
+    // Request 3: tools/call ingest
+    let (status, _, body) = http_post(
+        port,
+        "/mcp",
+        &tools_call_request(
+            "ingest",
+            json!({
+                "workspace_id": "http-ws",
+                "source_uri": "file:///http.md",
+                "title": "Http source",
+                "raw_text": "http evidence over tcp",
+            }),
+        ),
+    )
+    .expect("ingest call");
+    assert_eq!(status, 200);
+    assert_eq!(body["result"]["isError"], false);
+
+    // Request 4: tools/call search
+    let (status, _, body) = http_post(
+        port,
+        "/mcp",
+        &tools_call_request(
+            "search",
+            json!({"workspace_id": "http-ws", "query_text": "http evidence"}),
+        ),
+    )
+    .expect("search call");
+    assert_eq!(status, 200);
+    assert_eq!(body["result"]["isError"], false);
+
+    server_thread.join().expect("server thread");
+}
+
+#[test]
+fn real_http_server_rejects_unknown_paths_and_methods() {
+    let gateway = InMemoryMcpGateway::default();
+    let mut server = McpHttpServer::new("127.0.0.1", 0);
+    let port = server.bind().expect("bind");
+    let server_thread = thread::spawn(move || {
+        // unknown path
+        let (status, _, _) = http_post(port, "/wrong", &initialize_request()).expect("wrong path");
+        assert_eq!(status, 404);
+
+        // GET on /mcp
+        let (status, _, _) = http_get(port, "/mcp").expect("wrong method");
+        assert_eq!(status, 405);
+    });
+    server.serve_one(&gateway).expect("serve wrong path");
+    server.serve_one(&gateway).expect("serve wrong method");
+    server_thread.join().expect("client thread");
+}
