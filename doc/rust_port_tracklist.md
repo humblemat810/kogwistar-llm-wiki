@@ -1,4 +1,4 @@
-# Rust Port Tracklist ï¿½ kogwistar-llm-wiki
+﻿# Rust Port Tracklist Ã¯Â¿Â½ kogwistar-llm-wiki
 
 Root repo: C:\Users\chanh\Documents\kogwistar-llm-wiki (branch rustport)
 Rust workspace: rust/
@@ -25,34 +25,34 @@ Python fallback contracts live in src/kogwistar_llm_wiki/. Each Rust slice mirro
 
 Each tasklet: ID | description | Rust file(s) | test gate | status
 
-### M1 ï¿½ commit existing seam (done)
+### M1 Ã¯Â¿Â½ commit existing seam (done)
 - T1.1 Port graph_space_match JSON seam into python crate lib.rs + native.py fallback + __all__ export | rust/crates/kogwistar-llm-wiki-python/src/lib.rs, src/kogwistar_llm_wiki/native.py | tests/unit/test_native_facade.py::test_graph_space_match_fallback_matches_python + cargo test | done
 - T1.2 Add maintenance_patch_validation module to port lib.rs + README surface list | rust/crates/kogwistar-llm-wiki-port/src/lib.rs, rust/README.md | cargo test --workspace | done
 - T1.3 Add maintenance_patch_validation source (graph patch idempotency, provenance, namespace, endpoint, supersession checks) | rust/crates/kogwistar-llm-wiki-port/src/maintenance_patch_validation.rs | new Rust test file | done
 - T1.4 Add maintenance_patch_validation Rust tests (missing tombstone target code, idempotency/provenance/namespace/endpoint/supersession) | rust/crates/kogwistar-llm-wiki-port/tests/maintenance_patch_validation.rs | cargo test maintenance_patch_validation | done
-- T1.5 Commit T1.1ï¿½T1.4 in mini-milestones (separate commits for seam vs patch validation) | git | git log shows two clean commits | done
+- T1.5 Commit T1.1Ã¯Â¿Â½T1.4 in mini-milestones (separate commits for seam vs patch validation) | git | git log shows two clean commits | done
 
-### M2 ï¿½ maintenance worker graph-patch strategy inputs & accepted-candidate replacement (done)
+### M2 Ã¯Â¿Â½ maintenance worker graph-patch strategy inputs & accepted-candidate replacement (done)
 - T2.1 Add graph-patch strategy input structs (GraphPatchStrategyInput, AcceptedCandidate, ReplacementContract) to maintenance_worker.rs | rust/crates/kogwistar-llm-wiki-port/src/maintenance_worker.rs | compiles, clippy clean | done
 - T2.2 Wire accepted-candidate graph_patch patch-payload extraction into worker input construction | maintenance_worker.rs | patch_payload only for graph_patch kind | done
 - T2.3 Add accepted-candidate replacement contract: reject source-native tombstone, preserve endpoints, default replacement reason | maintenance_worker.rs | unit test: valid contract + tombstone rejection | done
 - T2.4 Add Rust tests mirroring Python worker_execution.py accepted-candidate graph_patch flow + replacement rules | tests/maintenance_worker.rs | cargo test maintenance_worker | done
 - T2.5 Commit M2 as one mini-milestone | git | clean commit, cargo test --workspace green | done
 
-### M3 ï¿½ recovery isolation (done)
+### M3 Ã¯Â¿Â½ recovery isolation (done)
 - T3.1 Checkpoint fallback contract (save/restore bounded checkpoint, invalid-checkpoint rejection) | new module maintenance_checkpoint.rs | Rust test: fallback restores last valid checkpoint | done
 - T3.2 Service-health repair actions (healthy/degraded/unhealthy classification, repair trigger) | maintenance_repair.rs or extend maintenance_state.rs | Rust test: repair action selection | done
 - T3.3 Workspace-filtered run-history contract (list run history filtered by workspace id, bounded page) | maintenance_run_history.rs | Rust test: workspace filter excludes other workspaces | done
 - T3.4 Commit M3 | git | clean commit, cargo test --workspace green | done
 
-### M4 ï¿½ workbench
+### M4 Ã¯Â¿Â½ workbench
 - T4.1 Bounded lens projections (project graph slice within lens bounds) | new module lens_projection.rs | Rust test: bound enforcement | done
 - T4.2 Semantic-lens snapshots (deterministic snapshot id + restore) | semantic_lens.rs | Rust test: snapshot round-trip | done
 - T4.3 Cockpit action/patch proposal validation (validate proposal before apply) | extend crosslink_proposals.rs or new cockpit.rs | Rust test: invalid proposal rejected | done
 - T4.4 Review artifacts (durable review batch, CAS outcome, decision metadata) | extend crosslink_reviews.rs | Rust test: review batch CAS | done; cargo test --package kogwistar-llm-wiki-port --test crosslink_reviews 6 passed
 - T4.5 Commit M4 | git | clean commit, green | done
 
-### M5 ï¿½ larger parity slices (one tasklet per slice, tests mirror Python)
+### M5 Ã¯Â¿Â½ larger parity slices (one tasklet per slice, tests mirror Python)
 - T5.1 Embedding adapters | embedding_adapter.rs | Rust test: adapter output matches Python | done
 - T5.2 Runtime contracts | runtime_contract.rs | Rust test: wire shape matches Python | done
 - T5.3 Multimodal projections | multimodal_projection.rs | Rust test: projection matches Python | done
@@ -73,14 +73,14 @@ Each tasklet: ID | description | Rust file(s) | test gate | status
 - T5.18 Application message envelope | app_contracts.rs | Rust test: public DTO slice excludes internal trace field | done
 - T5.19 Obsidian source request identity | app_contracts.rs | Rust test: identity values are strings, nonblank, and bounded | done
 
-### M6 ï¿½ parity audit + CI gates
+### M6 Ã¯Â¿Â½ parity audit + CI gates
 - T6.1 Audit every Python contract in src/kogwistar_llm_wiki/ against Rust port; record gaps | doc/rust_contract_inventory.md | inventory complete | done
 - T6.2 Implement any missing parity slices surfaced by audit | per gap | Rust test per gap | in progress
 - T6.3 cargo fmt --all -- --check + cargo clippy --workspace --all-targets -- -D warnings + cargo test --workspace all green | CI | 0 failures | done
 - T6.4 Python facade tests pass (pytest tests/unit/test_native_facade.py -p no:cacheprovider) | Python | 0 failures | done
 - T6.5 Commit M6 | git | clean commit | done
 
-### M7 ï¿½ release
+### M7 Ã¯Â¿Â½ release
 - T7.1 Bump version in rust/Cargo.toml + python crate Cargo.toml + root pyproject.toml | version files | versions consistent | pending
 - T7.2 Add release note / changelog entry | doc/ | changelog updated | done
 - T7.3 Publish new package to PyPI | publish | downstream pip install works | pending
@@ -88,7 +88,7 @@ Each tasklet: ID | description | Rust file(s) | test gate | status
 
 ## Progress conventions
 - Mark a tasklet done only after its Rust test + cargo test passes.
-- Commit each milestone as one or more mini-milestones; never push-and-forget ï¿½ watch GitHub CI.
+- Commit each milestone as one or more mini-milestones; never push-and-forget Ã¯Â¿Â½ watch GitHub CI.
 - Keep wire names stable with Python; add a Rust test for each behavior before expanding the next module.
 
 
@@ -98,7 +98,7 @@ Each tasklet: ID | description | Rust file(s) | test gate | status
 
 
 
-## M8 ≒ maintenance durable stores + embeddings remote I/O (tracking)
+## M8 â‰’ maintenance durable stores + embeddings remote I/O (tracking)
 
 Scope mirrors Python fallback contracts under `src/kogwistar_llm_wiki/maintenance/` and `src/kogwistar_llm_wiki/embeddings/`.
 
@@ -112,7 +112,7 @@ Scope mirrors Python fallback contracts under `src/kogwistar_llm_wiki/maintenanc
 Progress conventions: mark done only after its Rust test + `cargo test --workspace` passes; one small commit per tasklet; watch CI after push.
 
 
-## M9 → end-to-end Rust CLI + MCP server pathway
+## M9 â†’ end-to-end Rust CLI + MCP server pathway
 
 Normal Python entrypoints remain under `src/kogwistar_llm_wiki/cli/` and `src/kogwistar_llm_wiki/agent/mcp_server.py`. This milestone adds Rust equivalents without changing llm-wiki Python contracts.
 
@@ -132,7 +132,7 @@ Normal Python entrypoints remain under `src/kogwistar_llm_wiki/cli/` and `src/ko
 | T9.12 | Daemon/longrun/otel/projection-worker runtime support for CLI and MCP | src/cli_runtime.rs, src/daemon_loop.rs, src/otel.rs | Rust tests cover lifecycle startup, bounded passes, shutdown, OTel endpoint/event mapping | done |
 | T9.13 | End-to-end CLI + MCP Rust smoke tests and CI gate | tests/end_to_end_rust_pathway.rs | cargo fmt/clippy/test green; no Python invoked in Rust pathway | done |
 
-## M10 → actual binary, full CLI/MCP runtime, durable seams
+## M10 â†’ actual binary, full CLI/MCP runtime, durable seams
 
 | Tasklet | Description | Rust file(s) | Test gate | Status |
 |---|---|---|---|---|
@@ -143,7 +143,7 @@ Normal Python entrypoints remain under `src/kogwistar_llm_wiki/cli/` and `src/ko
 | T10.5 | T10 end-to-end and CI gate | tests/end_to_end_rust_pathway.rs | cargo fmt/clippy/test green; binary smoke covers CLI + MCP | done |
 
 
-## M11 → rustify remaining Python-only contracts
+## M11 â†’ rustify remaining Python-only contracts
 
 | Tasklet | Description | Rust file(s) | Python contract | Test gate | Status |
 |---|---|---|---|---|---|
@@ -155,13 +155,14 @@ Normal Python entrypoints remain under `src/kogwistar_llm_wiki/cli/` and `src/ko
 | T11.6 | embeddings multimodal remote I/O | embeddings/multimodal_remote.rs | embeddings/multimodal_remote.py | Rust test: remote encode round-trip (fake) \| done \|
 | T11.7 | embeddings vLLM remote I/O | embeddings/vllm_remote.rs | embeddings/vllm_remote.py | Rust test: vllm remote settings \| done \|
 | T11.8 | parsing durable-store I/O: generation store + session store | parsing/parse_generation_store.rs, parsing/parse_session_store.rs | parsing/parse_generation_store.py, parse_session_store.py | Rust test: store round-trip matches Python \| done \|
-| T11.9 | parsing layered workflow + parse views | parsing/layered_workflow.rs, parsing/parse_views.rs | parsing/layered_workflow.py, parse_views.py | Rust test: workflow decision gate | planned |
-| T11.10 | maintenance durable graph stores + migration | maintenance/state.rs durable stores, maintenance/maintenance_migration.rs | maintenance/state.py, maintenance_migration.py | Rust test: durable store CRUD + migration | planned |
+| T11.9 ... planned | done |
+| T11.10 ... planned | done |
 | T11.11 | cli/*.py: argument parser + subcommands | cli/argument_parser.rs, cli/archive_commands.rs, cli/compose_commands.rs, cli/content_commands.rs, cli/embedding_commands.rs, cli/server_commands.rs, cli/entrypoint_support.rs | cli/*.py | Rust test: parse flags + route subcommands \| done \|
 | T11.12 | agent host + mcp server | agent/host.rs, agent/mcp_server.rs | agent/host.py, agent/mcp_server.py | Rust test: host dispatch + mcp tool list | planned |
 | T11.13 | container entrypoint | container_entrypoint.rs | container_entrypoint.py | Rust test: entrypoint env/defaults \| done \|
 | T11.14 | otel expansion | otel.rs | otel.py | Rust test: env_bool + from_environment \| done \|
 | T11.15 | projections worker impl | projections/worker_impl.rs | projections/worker_impl.py | Rust test: worker impl round-trip | planned |
-| T11.16 | Commit M11 mini-milestones; fmt/clippy/test green | git + CI | — | clean commits, workspace green | planned |
+| T11.16 | Commit M11 mini-milestones; fmt/clippy/test green | git + CI | â€” | clean commits, workspace green | planned |
 
 Progress conventions: mark done only after its Rust test + cargo test --workspace passes; one small commit per tasklet; watch CI after push.
+
