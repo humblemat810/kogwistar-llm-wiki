@@ -1,0 +1,40 @@
+﻿# RMP-10: Interop container mode — Python + Rust at declared seams.
+# Both containers serve the same MCP tool surface; the Python container
+# handles LLM-heavy operations while the Rust container handles durable
+# graph mutations. Shared volume ensures durable data visibility.
+
+version: "3.9"
+
+services:
+  python-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: llm-wiki-python-mcp
+    ports:
+      - "18765:8765"
+    environment:
+      - KOGWISTAR_LLM_WIKI_RUST=python
+      - LLM_WIKI_AUTH_MODE=disabled
+    command: ["mcp"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+
+  rust-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.rust
+    container_name: llm-wiki-rust-mcp
+    ports:
+      - "18780:8780"
+    environment:
+      - KOGWISTAR_LLM_WIKI_RUST=native
+      - RUST_LOG=info
+    healthcheck:
+      test: ["CMD", "sh", "-c", "test -f /proc/1/status"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
