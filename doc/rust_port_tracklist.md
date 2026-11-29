@@ -141,3 +141,27 @@ Normal Python entrypoints remain under `src/kogwistar_llm_wiki/cli/` and `src/ko
 | T10.3 | MCP 18-tool runtime: status, query, ingest, source, reingest, maintain, hypergraph_search, history, memory, multimodal, propose, confirm | src/mcp_runtime.rs | Rust dispatches all 18 tool names to bounded Rust services | done |
 | T10.4 | Durable backend seams: file-backed runtime store plus explicit vector/postgres seam | src/runtime_store.rs, src/backends.rs | Rust tests persist report/ingest state and classify configured backend | done |
 | T10.5 | T10 end-to-end and CI gate | tests/end_to_end_rust_pathway.rs | cargo fmt/clippy/test green; binary smoke covers CLI + MCP | done |
+
+
+## M11 → rustify remaining Python-only contracts
+
+| Tasklet | Description | Rust file(s) | Python contract | Test gate | Status |
+|---|---|---|---|---|---|
+| T11.1 | configuration auth_mode() env parsing + bearer/JWT IdentityError status codes | configuration/auth.rs | configuration/identity.py | Rust test: auth_mode disabled/static_token/kogwistar_jwt + truthy + IdentityError status | done |
+| T11.2 | daemons process supervision: maintenance_daemon, projection_daemon, runtime_support | daemons/maintenance_daemon.rs, daemons/projection_daemon.rs, daemons/runtime_support.rs | daemons/*.py | Rust test: daemon start/stop/bounded pass | done |
+| T11.3 | daemon_loop.rs process supervision hooks + daemon.py mirror | daemon_loop.rs | daemon.py | Rust test: run_pass respects max iterations, stop | done |
+| T11.4 | workbench HTTP API | workbench/workbench_http.rs | workbench/workbench_http.py | Rust test: request/response shape | done |
+| T11.5 | workbench API + background worker | workbench/workbench_api.rs, workbench/workbench_background.rs | workbench/workbench_api.py, workbench_background.py | Rust test: background job enqueue/run | done |
+| T11.6 | embeddings multimodal remote I/O | embeddings/multimodal_remote.rs | embeddings/multimodal_remote.py | Rust test: remote encode round-trip (fake) \| done \|
+| T11.7 | embeddings vLLM remote I/O | embeddings/vllm_remote.rs | embeddings/vllm_remote.py | Rust test: vllm remote settings \| done \|
+| T11.8 | parsing durable-store I/O: generation store + session store | parsing/parse_generation_store.rs, parsing/parse_session_store.rs | parsing/parse_generation_store.py, parse_session_store.py | Rust test: store round-trip matches Python \| done \|
+| T11.9 | parsing layered workflow + parse views | parsing/layered_workflow.rs, parsing/parse_views.rs | parsing/layered_workflow.py, parse_views.py | Rust test: workflow decision gate | planned |
+| T11.10 | maintenance durable graph stores + migration | maintenance/state.rs durable stores, maintenance/maintenance_migration.rs | maintenance/state.py, maintenance_migration.py | Rust test: durable store CRUD + migration | planned |
+| T11.11 | cli/*.py: argument parser + subcommands | cli/argument_parser.rs, cli/archive_commands.rs, cli/compose_commands.rs, cli/content_commands.rs, cli/embedding_commands.rs, cli/server_commands.rs, cli/entrypoint_support.rs | cli/*.py | Rust test: parse flags + route subcommands \| done \|
+| T11.12 | agent host + mcp server | agent/host.rs, agent/mcp_server.rs | agent/host.py, agent/mcp_server.py | Rust test: host dispatch + mcp tool list | planned |
+| T11.13 | container entrypoint | container_entrypoint.rs | container_entrypoint.py | Rust test: entrypoint env/defaults \| done \|
+| T11.14 | otel expansion | otel.rs | otel.py | Rust test: env_bool + from_environment \| done \|
+| T11.15 | projections worker impl | projections/worker_impl.rs | projections/worker_impl.py | Rust test: worker impl round-trip | planned |
+| T11.16 | Commit M11 mini-milestones; fmt/clippy/test green | git + CI | — | clean commits, workspace green | planned |
+
+Progress conventions: mark done only after its Rust test + cargo test --workspace passes; one small commit per tasklet; watch CI after push.
