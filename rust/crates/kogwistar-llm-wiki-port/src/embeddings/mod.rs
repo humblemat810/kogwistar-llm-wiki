@@ -1,11 +1,3 @@
-﻿//! Embeddings remote I/O: authenticated HTTP adapter for the external
-//! multimodal embedding service.
-//!
-//! Mirrors Python contract `src/kogwistar_llm_wiki/embeddings/multimodal_remote.py`.
+//! Embeddings adapters mirroring Python  package.
 
-pub mod remote;
-
-pub use remote::{
-    EmbeddingServiceError, EmbeddingServiceSettings, HttpResponseLike, RemoteMultimodalEncoder,
-    UrlOpener,
-};
+pub mod multimodal_remote;
