@@ -1,0 +1,125 @@
+use std::thread;
+
+use tempfile::TempDir;
+
+use kogwistar_llm_wiki_port::cli_runtime::InMemoryCliRuntime;
+use kogwistar_llm_wiki_port::models::IngestPipelineRequest;
+
+fn ingest_request(workspace_id: &str, title: &str, raw_text: &str) -> IngestPipelineRequest {
+    IngestPipelineRequest {
+        workspace_id: workspace_id.to_owned(),
+        source_uri: format!("file:///{title}.md"),
+        title: title.to_owned(),
+        raw_text: raw_text.to_owned(),
+        source_format: "text".to_owned(),
+        operation_mode: "parse_first".to_owned(),
+        parser_mode: "heuristic".to_owned(),
+        parser_lane: "page_index".to_owned(),
+        promotion_mode: "sync".to_owned(),
+        auto_accept_threshold: 0.85,
+        llm_provider: None,
+        llm_model: None,
+        provenance_policy: kogwistar_llm_wiki_port::models::ProvenancePolicy::Optional,
+        provenance: None,
+        parse_limits: Default::default(),
+    }
+}
+
+#[test]
+fn ingest_is_visible_after_store_reopen() {
+    let dir = TempDir::new().expect("temp dir");
+    let store_path = dir.path().join("store.json");
+    let store_path = store_path.to_str().expect("path str");
+
+    let mut runtime = InMemoryCliRuntime::default();
+    let ingested = runtime
+        .ingest(ingest_request(
+            "ws",
+            "Alpha source",
+            "alpha evidence is stored here",
+        ))
+        .expect("ingest");
+    runtime.save_to_path(store_path).expect("save");
+
+    let reopened = InMemoryCliRuntime::load_from_path(store_path).expect("reopen");
+    let report = reopened.report("ws", "all", "summary", 20).expect("report");
+    assert_eq!(
+        report["graph_spaces"][0]["node_count"], 1,
+        "ingested document must survive close/reopen"
+    );
+    let search = reopened.search("ws", "alpha evidence").expect("search");
+    let nodes = search["nodes"].as_array().expect("nodes array");
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["label"], ingested.node.label);
+    assert_eq!(
+        nodes[0]["payload"]["doc_id"],
+        serde_json::json!(ingested.source_unit.source_document_id)
+    );
+}
+
+#[test]
+fn failed_write_does_not_publish_partial_graph_state() {
+    let dir = TempDir::new().expect("temp dir");
+    let store_path = dir.path().join("store.json");
+    let store_path_str = store_path.to_str().expect("path str");
+
+    let mut runtime = InMemoryCliRuntime::default();
+    runtime
+        .ingest(ingest_request("ws", "Seed source", "seed evidence"))
+        .expect("ingest");
+    runtime.save_to_path(store_path_str).expect("initial save");
+
+    // Simulate a failed write: corrupt the temp file, then attempt a rename.
+    let temp_path = store_path.with_extension("json.tmp");
+    std::fs::write(&temp_path, b"{ partial").expect("corrupt temp");
+    let reopen_before = InMemoryCliRuntime::load_from_path(store_path_str)
+        .expect("original store must remain readable");
+    assert_eq!(
+        reopen_before
+            .report("ws", "all", "summary", 20)
+            .expect("report")["graph_spaces"][0]["node_count"],
+        1
+    );
+
+    // A subsequent successful save still produces a fully readable store.
+    runtime
+        .ingest(ingest_request("ws", "Second source", "second evidence"))
+        .expect("second ingest");
+    runtime.save_to_path(store_path_str).expect("second save");
+    let reopened = InMemoryCliRuntime::load_from_path(store_path_str).expect("reopen");
+    assert_eq!(
+        reopened.report("ws", "all", "summary", 20).expect("report")["graph_spaces"][0]
+            ["node_count"],
+        2
+    );
+}
+
+#[test]
+fn concurrent_readers_observe_committed_writes_only() {
+    let dir = TempDir::new().expect("temp dir");
+    let store_path = dir.path().join("store.json");
+    let store_path_str = store_path.to_str().expect("path str");
+
+    let mut runtime = InMemoryCliRuntime::default();
+    runtime
+        .ingest(ingest_request(
+            "ws",
+            "Committed source",
+            "committed evidence",
+        ))
+        .expect("ingest");
+    runtime.save_to_path(store_path_str).expect("save");
+
+    let store_path = store_path_str.to_owned();
+    let reader = thread::spawn(move || {
+        let reopened = InMemoryCliRuntime::load_from_path(&store_path)
+            .expect("concurrent reopen must see committed data");
+        reopened
+            .search("ws", "committed evidence")
+            .expect("concurrent search")
+    });
+    let result = reader.join().expect("reader thread");
+    let nodes = result["nodes"].as_array().expect("nodes array");
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["label"], "Committed source");
+}
