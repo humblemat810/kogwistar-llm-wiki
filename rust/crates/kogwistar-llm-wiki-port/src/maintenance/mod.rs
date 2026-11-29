@@ -378,5 +378,6 @@ fn json_object(value: JsonObject) -> Value {
 }
 
 pub mod durable_stores;
+pub mod maintenance_migration;
 
 pub use durable_stores::*;
