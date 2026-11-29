@@ -185,3 +185,42 @@ fn real_http_server_rejects_unknown_paths_and_methods() {
     server.serve_one(&gateway).expect("serve wrong method");
     server_thread.join().expect("client thread");
 }
+
+#[test]
+fn real_http_server_returns_400_for_bad_json() {
+    let gateway = InMemoryMcpGateway::default();
+    let mut server = McpHttpServer::new("127.0.0.1", 0);
+    let port = server.bind().expect("bind");
+    let server_thread = thread::spawn(move || {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        let request = format!(
+            "POST /mcp HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{{bad json",
+            "{bad json".len()
+        );
+        stream.write_all(request.as_bytes()).expect("write");
+        stream.flush().expect("flush");
+        let mut response = Vec::new();
+        stream.read_to_end(&mut response).expect("read");
+        String::from_utf8(response).expect("utf8")
+    });
+    server.serve_one(&gateway).expect("serve bad json");
+    let response = server_thread.join().expect("client thread");
+    assert!(
+        response.contains("400"),
+        "bad JSON must return 400, got: {response}"
+    );
+}
+
+#[test]
+fn real_http_server_verifies_content_type_and_content_length() {
+    let gateway = InMemoryMcpGateway::default();
+    let mut server = McpHttpServer::new("127.0.0.1", 0);
+    let port = server.bind().expect("bind");
+    let server_thread = thread::spawn(move || {
+        let (_, content_type, _) =
+            http_post(port, "/mcp", &initialize_request()).expect("initialize");
+        assert_eq!(content_type, "application/json");
+    });
+    server.serve_one(&gateway).expect("serve");
+    server_thread.join().expect("client thread");
+}

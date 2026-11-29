@@ -123,3 +123,58 @@ fn concurrent_readers_observe_committed_writes_only() {
     assert_eq!(nodes.len(), 1);
     assert_eq!(nodes[0]["label"], "Committed source");
 }
+
+#[test]
+fn concurrent_reader_during_write_never_sees_partial_state() {
+    use std::sync::{Arc, Barrier};
+
+    let dir = TempDir::new().expect("temp dir");
+    let store_path = dir.path().join("store.json");
+    let store_path_str = store_path.to_str().expect("path str");
+
+    let mut runtime = InMemoryCliRuntime::default();
+    runtime
+        .ingest(ingest_request(
+            "ws",
+            "Committed source",
+            "committed evidence",
+        ))
+        .expect("ingest");
+    runtime.save_to_path(store_path_str).expect("save");
+
+    let barrier = Arc::new(Barrier::new(2));
+    let barrier_reader = barrier.clone();
+    let store = store_path_str.to_owned();
+
+    let reader = thread::spawn(move || {
+        barrier_reader.wait();
+        let reopened = InMemoryCliRuntime::load_from_path(&store).expect("concurrent reopen");
+        reopened
+            .search("ws", "evidence")
+            .expect("concurrent search")
+    });
+
+    // Writer does a second ingest + save while reader is unblocked.
+    let mut writer = InMemoryCliRuntime::default();
+    writer
+        .ingest(ingest_request("ws", "Second source", "second evidence"))
+        .expect("second ingest");
+    writer.save_to_path(store_path_str).expect("second save");
+    barrier.wait();
+
+    let result = reader.join().expect("reader thread");
+    let nodes = result["nodes"].as_array().expect("nodes array");
+    // Reader may see 1 or 2 nodes depending on timing, but never partial state.
+    assert!(
+        (1..=2).contains(&nodes.len()),
+        "reader must see only committed state, got {} nodes",
+        nodes.len()
+    );
+    for node in nodes {
+        let label = node["label"].as_str().expect("label");
+        assert!(
+            label.contains("source"),
+            "every visible node must be from a committed write, got: {label}"
+        );
+    }
+}

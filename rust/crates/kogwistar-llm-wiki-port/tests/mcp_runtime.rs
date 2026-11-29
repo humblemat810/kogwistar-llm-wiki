@@ -100,6 +100,15 @@ fn ingest_then_search_returns_grounded_hit() {
         nodes[0]["payload"]["doc_id"],
         ingested["source_document_id"]
     );
+    let node_id = nodes[0]["id"].as_str().expect("node id must be a string");
+    assert!(
+        !node_id.is_empty() && node_id.len() >= 32,
+        "node ID must be a non-empty stable ID, got: {node_id}"
+    );
+    assert_ne!(
+        nodes[0]["id"], ingested["source_document_id"],
+        "node ID must be distinct from source_document_id (graph node, not source doc)"
+    );
 }
 
 #[test]

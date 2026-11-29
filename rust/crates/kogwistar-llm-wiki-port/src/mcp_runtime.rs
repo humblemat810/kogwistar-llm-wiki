@@ -13,6 +13,40 @@ use crate::multimodal_projection::{
 };
 use crate::project_memory::{MemoryService, MemoryServiceConfig};
 
+const READ_TOOLS: &[&str] = &[
+    "query",
+    "search",
+    "source",
+    "status",
+    "hypergraph_search",
+    "history",
+    "memory_recall",
+    "memory_review",
+    "multimodal_search",
+    "multimodal_status",
+];
+
+const WRITE_TOOLS: &[&str] = &[
+    "ingest",
+    "reingest",
+    "maintain",
+    "propose",
+    "confirm",
+    "memory_capture",
+    "multimodal_capture",
+    "multimodal_index",
+];
+
+pub fn tool_scope(name: &str) -> &'static str {
+    if READ_TOOLS.contains(&name) {
+        "read"
+    } else if WRITE_TOOLS.contains(&name) {
+        "write"
+    } else {
+        "none"
+    }
+}
+
 fn opt_str(arguments: &Value, name: &str) -> Option<String> {
     arguments
         .get(name)
@@ -66,6 +100,8 @@ pub struct InMemoryMcpGateway {
     runtime: Mutex<InMemoryCliRuntime>,
     memory: Mutex<MemoryService>,
     multimodal: Mutex<InMemoryMultimodalProjectionStore>,
+    auth_required: bool,
+    identity: Mutex<Option<crate::configuration::identity::LlmWikiIdentity>>,
 }
 
 impl InMemoryMcpGateway {
@@ -76,12 +112,64 @@ impl InMemoryMcpGateway {
                 MemoryServiceConfig::from_env_or_defaults(Some(true)),
             )),
             multimodal: Mutex::new(InMemoryMultimodalProjectionStore::default()),
+            auth_required: false,
+            identity: Mutex::new(None),
         }
+    }
+
+    pub fn with_auth(mut self, required: bool) -> Self {
+        self.auth_required = required;
+        self
+    }
+
+    pub fn with_identity(self, identity: crate::configuration::identity::LlmWikiIdentity) -> Self {
+        *self.identity.lock().expect("identity lock") = Some(identity);
+        self
+    }
+}
+
+impl InMemoryMcpGateway {
+    /// Enforce per-tool scope against the current identity.
+    /// Returns true when the request is authorized, false when denied.
+    fn authorize_request(&self, workspace_id: &str, scope: &str) -> Result<bool, String> {
+        if scope == "none" {
+            return Ok(true);
+        }
+        if !self.auth_required {
+            return Ok(true);
+        }
+        let identity = self
+            .identity
+            .lock()
+            .map_err(|error| format!("identity lock: {error}"))?;
+        let identity_ref = identity.as_ref();
+        let acl = Value::Object(serde_json::Map::new());
+        crate::configuration::identity::authorize(identity_ref, Some(workspace_id), scope, &acl)
+            .map(|_| true)
+            .map_err(|error| error.message)
     }
 }
 
 impl McpGateway for InMemoryMcpGateway {
     fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<Value, McpServerError> {
+        // Authorization gate: classify tool scope and enforce identity + workspace ACL.
+        let scope = tool_scope(name);
+        let workspace_id = arguments
+            .get("workspace_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if scope != "none" {
+            let auth = self
+                .authorize_request(&workspace_id, scope)
+                .map_err(|error| McpServerError::Gateway(error.to_string()))?;
+            if !auth {
+                return Err(McpServerError::Gateway(format!(
+                    "forbidden: scope '{scope}' required for tool '{name}'"
+                )));
+            }
+        }
         match name {
             "status" => {
                 let workspace_id = arguments
