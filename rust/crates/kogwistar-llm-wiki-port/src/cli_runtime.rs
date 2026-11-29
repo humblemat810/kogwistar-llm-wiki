@@ -128,6 +128,35 @@ impl InMemoryCliRuntime {
         Ok(document)
     }
 
+    pub fn search(&self, workspace_id: &str, query_text: &str) -> Result<Value, CliRuntimeError> {
+        let documents = self
+            .documents
+            .get(workspace_id)
+            .cloned()
+            .unwrap_or_default();
+        let query_lower = query_text.to_lowercase();
+        let nodes: Vec<Value> = documents
+            .iter()
+            .filter(|doc| {
+                let label = doc.node.label.to_lowercase();
+                let summary = doc.node.summary.to_lowercase();
+                label.contains(&query_lower) || summary.contains(&query_lower)
+            })
+            .map(|doc| {
+                json!({
+                    "id": doc.node.id,
+                    "label": doc.node.label,
+                    "payload": {
+                        "summary": doc.node.summary.clone(),
+                        "doc_id": doc.source_unit.source_document_id.clone(),
+                    },
+                    "doc_id": doc.source_unit.source_document_id.clone(),
+                })
+            })
+            .collect();
+        Ok(json!({ "nodes": nodes }))
+    }
+
     pub fn report(
         &self,
         workspace_id: &str,

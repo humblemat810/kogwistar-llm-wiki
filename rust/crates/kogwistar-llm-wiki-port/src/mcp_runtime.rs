@@ -94,13 +94,85 @@ impl McpGateway for InMemoryMcpGateway {
                     .report(workspace_id, "all", "summary", 20)
                     .map_err(|error| McpServerError::Gateway(error.to_string()))
             }
-            "query" => Ok(json!({
-                "answer": {
-                    "text": "No matching knowledge yet.",
-                    "workspace_id": arguments.get("workspace_id").unwrap_or(&Value::Null),
-                },
-                "session_id": arguments.get("session_id").unwrap_or(&Value::Null),
-            })),
+            "query" => {
+                let runtime = self.runtime.lock().expect("runtime lock poisoned");
+                let workspace_id = arguments
+                    .get("workspace_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let query_text = arguments
+                    .get("query_text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let search_result = runtime
+                    .search(workspace_id, query_text)
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
+                let nodes = search_result
+                    .get("nodes")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if nodes.is_empty() {
+                    Ok(json!({
+                        "answer": {
+                            "text": "No matching knowledge yet.",
+                            "workspace_id": workspace_id,
+                        },
+                        "session_id": arguments.get("session_id").unwrap_or(&Value::Null),
+                    }))
+                } else {
+                    let first = &nodes[0];
+                    let summary = first.get("summary").and_then(Value::as_str).unwrap_or("");
+                    let doc_id = first.get("doc_id").cloned().unwrap_or(Value::Null);
+                    Ok(json!({
+                        "answer": {
+                            "text": summary,
+                            "workspace_id": workspace_id,
+                            "doc_id": doc_id,
+                        },
+                        "session_id": arguments.get("session_id").unwrap_or(&Value::Null),
+                    }))
+                }
+            }
+            "search" => {
+                let runtime = self.runtime.lock().expect("runtime lock poisoned");
+                let workspace_id = arguments
+                    .get("workspace_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned();
+                let query_text = arguments
+                    .get("query_text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let search_result = runtime
+                    .search(&workspace_id, query_text)
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
+                let nodes = search_result
+                    .get("nodes")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let hits: Vec<Value> = nodes
+                    .iter()
+                    .map(|node| {
+                        json!({
+                            "label": node.get("label").cloned().unwrap_or(Value::Null),
+                            "summary": node.get("summary").cloned().unwrap_or(Value::Null),
+                            "doc_id": node.get("doc_id").cloned().unwrap_or(Value::Null),
+                        })
+                    })
+                    .collect();
+                Ok(json!({
+                    "command": "search",
+                    "workspace_id": workspace_id,
+                    "query_text": query_text,
+                    "nodes": nodes,
+                    "hits": hits,
+                    "count": hits.len(),
+                }))
+            }
             "ingest" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
                 let source_uri = req_str(arguments, "source_uri")?;
@@ -136,20 +208,6 @@ impl McpGateway for InMemoryMcpGateway {
                     "source_document_id": document.source_unit.source_document_id,
                     "revision_id": document.source_unit.revision_id,
                     "status": "ingested",
-                }))
-            }
-            "search" => {
-                let workspace_id = req_str(arguments, "workspace_id")?;
-                let query_text = opt_str(arguments, "query_text").unwrap_or_default();
-                let mode =
-                    opt_str(arguments, "retrieval_mode").unwrap_or_else(|| "auto".to_owned());
-                Ok(json!({
-                    "command": "search",
-                    "workspace_id": workspace_id,
-                    "query_text": query_text,
-                    "mode": mode,
-                    "hits": [],
-                    "count": 0,
                 }))
             }
             "source" => {
