@@ -178,3 +178,92 @@ fn concurrent_reader_during_write_never_sees_partial_state() {
         );
     }
 }
+
+#[test]
+fn load_from_nonexistent_path_returns_io_error() {
+    let result = InMemoryCliRuntime::load_from_path("/definitely/not/a/real/path.json");
+    assert!(result.is_err(), "loading from nonexistent path must fail");
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("No such file") || error.contains("not find") || error.contains("Io"),
+        "error must be an IO error, got: {error}"
+    );
+}
+
+#[test]
+fn round_trip_preserves_stable_ids() {
+    let dir = TempDir::new().expect("temp dir");
+    let store_path = dir.path().join("store.json");
+    let store_path_str = store_path.to_str().expect("path str");
+
+    let mut runtime = InMemoryCliRuntime::default();
+    let doc = runtime
+        .ingest(ingest_request("ws", "Stable source", "stable evidence"))
+        .expect("ingest");
+    let original_source_id = doc.source_unit.source_document_id.clone();
+    let original_node_id = doc.node.id.clone().unwrap_or_default();
+    runtime.save_to_path(store_path_str).expect("save");
+
+    let reopened = InMemoryCliRuntime::load_from_path(store_path_str).expect("reopen");
+    let search = reopened.search("ws", "stable evidence").expect("search");
+    let nodes = search["nodes"].as_array().expect("nodes array");
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(
+        nodes[0]["payload"]["doc_id"],
+        serde_json::json!(original_source_id),
+        "source_document_id must survive round-trip"
+    );
+    if !original_node_id.is_empty() {
+        assert_eq!(
+            nodes[0]["id"],
+            serde_json::json!(original_node_id),
+            "node ID must survive round-trip"
+        );
+    }
+}
+
+#[test]
+fn multiple_workspaces_survive_close_reopen() {
+    let dir = TempDir::new().expect("temp dir");
+    let store_path = dir.path().join("store.json");
+    let store_path_str = store_path.to_str().expect("path str");
+
+    let mut runtime = InMemoryCliRuntime::default();
+    runtime
+        .ingest(ingest_request("ws-alpha", "Alpha source", "alpha content"))
+        .expect("ingest alpha");
+    runtime
+        .ingest(ingest_request("ws-beta", "Beta source", "beta content"))
+        .expect("ingest beta");
+    runtime
+        .ingest(ingest_request("ws-gamma", "Gamma source", "gamma content"))
+        .expect("ingest gamma");
+    runtime.save_to_path(store_path_str).expect("save");
+
+    let reopened = InMemoryCliRuntime::load_from_path(store_path_str).expect("reopen");
+    let alpha = reopened.search("ws-alpha", "alpha").expect("alpha search");
+    let beta = reopened.search("ws-beta", "beta").expect("beta search");
+    let gamma = reopened.search("ws-gamma", "gamma").expect("gamma search");
+    assert_eq!(alpha["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(beta["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(gamma["nodes"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        alpha["nodes"][0]["label"],
+        serde_json::json!("Alpha source")
+    );
+}
+
+#[test]
+fn reopen_after_empty_store_loads_clean() {
+    let dir = TempDir::new().expect("temp dir");
+    let store_path = dir.path().join("empty.json");
+    let store_path_str = store_path.to_str().expect("path str");
+
+    let runtime = InMemoryCliRuntime::default();
+    runtime.save_to_path(store_path_str).expect("save empty");
+    let reopened = InMemoryCliRuntime::load_from_path(store_path_str).expect("reopen");
+    let report = reopened
+        .report("any-ws", "all", "summary", 20)
+        .expect("report");
+    assert_eq!(report["graph_spaces"][0]["node_count"], 0);
+}

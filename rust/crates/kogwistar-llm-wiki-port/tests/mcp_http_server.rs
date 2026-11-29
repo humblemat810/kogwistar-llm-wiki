@@ -224,3 +224,49 @@ fn real_http_server_verifies_content_type_and_content_length() {
     server.serve_one(&gateway).expect("serve");
     server_thread.join().expect("client thread");
 }
+
+#[test]
+fn real_http_server_handles_large_payload() {
+    let gateway = InMemoryMcpGateway::default();
+    let mut server = McpHttpServer::new("127.0.0.1", 0);
+    let port = server.bind().expect("bind");
+    let large_text = "x".repeat(100_000);
+    let server_thread = thread::spawn(move || {
+        let (status, _, body) = http_post(
+            port,
+            "/mcp",
+            &json!({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "ingest",
+                    "arguments": {
+                        "workspace_id": "large-ws",
+                        "source_uri": "file:///large.md",
+                        "title": "Large source",
+                        "raw_text": large_text,
+                    }
+                }
+            }),
+        )
+        .expect("large ingest");
+        assert_eq!(status, 200);
+        assert_eq!(body["result"]["isError"], false);
+    });
+    server.serve_one(&gateway).expect("serve large payload");
+    server_thread.join().expect("client thread");
+}
+
+#[test]
+fn real_http_server_reports_404_for_get_on_wrong_path() {
+    let gateway = InMemoryMcpGateway::default();
+    let mut server = McpHttpServer::new("127.0.0.1", 0);
+    let port = server.bind().expect("bind");
+    let server_thread = thread::spawn(move || {
+        let (status, _, _) = http_get(port, "/wrong").expect("wrong path GET");
+        assert_eq!(status, 404);
+    });
+    server.serve_one(&gateway).expect("serve wrong path GET");
+    server_thread.join().expect("client thread");
+}

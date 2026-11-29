@@ -1,0 +1,187 @@
+use serde_json::{json, Value};
+
+use kogwistar_llm_wiki_port::cli_runtime::InMemoryCliRuntime;
+use kogwistar_llm_wiki_port::mcp_runtime::{tool_scope, InMemoryMcpGateway};
+use kogwistar_llm_wiki_port::mcp_server::{dispatch, tool_specs};
+
+/// Every tool declared in the Python mcp_server.py must exist in the Rust
+/// schema with a matching name, non-empty description, and an object
+/// inputSchema with additionalProperties: false.
+#[test]
+fn all_18_tools_have_schema_description_and_object_input_schema() {
+    let specs = tool_specs().expect("tool specs parse");
+    assert_eq!(specs.len(), 18, "must match Python 18-tool surface");
+    for spec in &specs {
+        assert!(!spec.name.is_empty(), "tool name must not be empty");
+        assert!(
+            !spec.description.is_empty(),
+            "tool {} must have a description",
+            spec.name
+        );
+        assert!(
+            spec.input_schema["type"] == json!("object"),
+            "tool {} inputSchema.type must be 'object'",
+            spec.name
+        );
+        assert!(
+            spec.input_schema["additionalProperties"] == json!(false),
+            "tool {} inputSchema must set additionalProperties: false",
+            spec.name
+        );
+    }
+}
+
+/// Every tool has a non-"none" scope classification for auth enforcement.
+#[test]
+fn every_declared_tool_has_scope_classification() {
+    let specs = tool_specs().expect("tool specs parse");
+    for spec in &specs {
+        let scope = tool_scope(&spec.name);
+        assert_ne!(
+            scope, "none",
+            "tool {} must have a read or write scope",
+            spec.name
+        );
+    }
+    assert_eq!(
+        tool_scope("nonexistent_tool"),
+        "none",
+        "unknown tools must not have a scope"
+    );
+}
+
+/// Each supported tool dispatches without a Python runtime.
+#[test]
+fn every_supported_tool_dispatches_without_python() {
+    let gateway = InMemoryMcpGateway::new(InMemoryCliRuntime::default());
+    let specs = tool_specs().expect("tool specs parse");
+
+    for spec in &specs {
+        let arguments = minimal_arguments(&spec.name);
+        let result = dispatch(&spec.name, &arguments, &gateway);
+        assert!(
+            result.is_ok(),
+            "tool {} must dispatch without Python, got error: {:?}",
+            spec.name,
+            result.err()
+        );
+    }
+}
+
+/// Every unsupported tool fails explicitly with a clear error.
+#[test]
+fn unsupported_tool_fails_explicitly() {
+    let gateway = InMemoryMcpGateway::new(InMemoryCliRuntime::default());
+    let result = dispatch("definitely_not_a_tool", &json!({}), &gateway);
+    assert!(result.is_err(), "unknown tool must fail");
+    let error = result.unwrap_err().to_string();
+    assert!(
+        error.contains("unknown tool"),
+        "error must be explicit, got: {error}"
+    );
+}
+
+/// Read tools return structured data; write tools mutate the store.
+#[test]
+fn read_tools_return_data_and_write_tools_mutate() {
+    let gateway = InMemoryMcpGateway::new(InMemoryCliRuntime::default());
+
+    // Write: ingest
+    let ingest = dispatch(
+        "ingest",
+        &json!({
+            "workspace_id": "parity-ws",
+            "source_uri": "file:///parity.md",
+            "title": "Parity source",
+            "raw_text": "parity evidence for tool contract",
+        }),
+        &gateway,
+    )
+    .expect("ingest");
+    assert!(
+        ingest["source_document_id"].is_string(),
+        "ingest must return source_document_id"
+    );
+
+    // Read: search returns the ingested node
+    let search = dispatch(
+        "search",
+        &json!({
+            "workspace_id": "parity-ws",
+            "query_text": "parity evidence",
+        }),
+        &gateway,
+    )
+    .expect("search");
+    let nodes = search["nodes"].as_array().expect("nodes array");
+    assert!(!nodes.is_empty(), "search must find the ingested node");
+    assert_eq!(nodes[0]["label"], "Parity source");
+
+    // Read: status shows node count
+    let status =
+        dispatch("status", &json!({"workspace_id": "parity-ws"}), &gateway).expect("status");
+    assert_eq!(status["graph_spaces"][0]["node_count"], 1);
+
+    // Write: memory_capture
+    let capture = dispatch(
+        "memory_capture",
+        &json!({
+            "workspace_id": "parity-ws",
+            "record": {
+                "workspace_id": "parity-ws", "session_id": "s1",
+                "kind": "decision", "statement": "parity finding",
+                "confidence": "verified", "rationale": "parity rationale",
+                "evidence": [{"kind": "source_span", "evidence_id": "e1"}],
+            },
+        }),
+        &gateway,
+    );
+    assert!(
+        capture.is_ok(),
+        "memory_capture must dispatch, got: {:?}",
+        capture.err()
+    );
+
+    // Read: multimodal_status
+    let mm_status = dispatch(
+        "multimodal_status",
+        &json!({
+            "workspace_id": "parity-ws",
+        }),
+        &gateway,
+    )
+    .expect("multimodal_status");
+    assert!(
+        mm_status["pending_units"].is_u64(),
+        "multimodal_status must report pending_units"
+    );
+}
+
+/// Provide minimal valid arguments for each tool so dispatch succeeds.
+fn minimal_arguments(tool: &str) -> Value {
+    match tool {
+        "query" => json!({"workspace_id": "ws", "query_text": "test"}),
+        "search" => json!({"workspace_id": "ws", "query_text": "test"}),
+        "ingest" => json!({"workspace_id": "ws", "source_uri": "file:///t.md"}),
+        "source" => json!({"workspace_id": "ws"}),
+        "reingest" => json!({"workspace_id": "ws", "source_uri": "file:///t.md"}),
+        "maintain" => json!({"workspace_id": "ws", "topic": "test"}),
+        "status" => json!({"workspace_id": "ws"}),
+        "hypergraph_search" => json!({"workspace_id": "ws", "query_text": "test"}),
+        "history" => json!({"workspace_id": "ws"}),
+        "memory_recall" => json!({"workspace_id": "ws", "query_text": "test"}),
+        "memory_capture" => json!({"workspace_id": "ws", "record": {
+            "workspace_id": "ws", "session_id": "s1", "kind": "decision",
+            "statement": "parity test", "confidence": "verified",
+            "rationale": "parity rationale", "evidence": [{"kind": "source_span", "evidence_id": "e1"}],
+        }}),
+        "memory_review" => json!({"workspace_id": "ws"}),
+        "multimodal_capture" => json!({"workspace_id": "ws", "units": []}),
+        "multimodal_index" => json!({"workspace_id": "ws"}),
+        "multimodal_search" => json!({"workspace_id": "ws", "query_text": "test"}),
+        "multimodal_status" => json!({"workspace_id": "ws"}),
+        "propose" => json!({"workspace_id": "ws", "request": {}, "proposal": {}}),
+        "confirm" => json!({"workspace_id": "ws", "interaction_id": "i1", "confirmed": true}),
+        _ => json!({}),
+    }
+}
