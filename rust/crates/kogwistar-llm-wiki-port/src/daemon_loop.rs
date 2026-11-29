@@ -7,6 +7,7 @@ pub struct DaemonLoop {
     pub poll_interval_secs: f64,
     running: AtomicBool,
     max_iterations: Option<usize>,
+    instance_id: String,
 }
 
 impl Clone for DaemonLoop {
@@ -15,6 +16,7 @@ impl Clone for DaemonLoop {
             poll_interval_secs: self.poll_interval_secs,
             running: AtomicBool::new(self.running.load(Ordering::Acquire)),
             max_iterations: self.max_iterations,
+            instance_id: self.instance_id.clone(),
         }
     }
 }
@@ -25,6 +27,7 @@ impl DaemonLoop {
             poll_interval_secs,
             running: AtomicBool::new(false),
             max_iterations: None,
+            instance_id: uuid::Uuid::new_v4().simple().to_string(),
         }
     }
 
@@ -33,16 +36,20 @@ impl DaemonLoop {
         self
     }
 
+    pub fn instance_id(&self) -> &str {
+        &self.instance_id
+    }
+
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::Acquire)
     }
 
-    /// Mirrors Python `stop()`: thread-safe, sets stop flag.
+    /// Mirrors Python : thread-safe, sets stop flag.
     pub fn stop(&self) {
         self.running.store(false, Ordering::Release);
     }
 
-    /// Mirrors Python `start()`: clears stop flag so loop may run.
+    /// Mirrors Python : clears stop flag so loop may run.
     pub fn start(&self) {
         self.running.store(true, Ordering::Release);
     }
@@ -71,49 +78,94 @@ impl DaemonLoop {
     }
 }
 
-/// Mirrors Python `MaintenanceDaemon` (grouped maintenance daemon runtime).
+/// Mirrors Python  (grouped maintenance daemon runtime).
 #[derive(Clone, Debug, Default)]
 pub struct MaintenanceDaemon {
     pub inner: DaemonLoop,
+    pub background_interval_secs: f64,
+    pub data_dir: Option<String>,
+    pub contact_providers: Vec<String>,
+    pub has_contact_authorizer: bool,
 }
 
 impl MaintenanceDaemon {
     pub fn new(poll_interval_secs: f64) -> Self {
         Self {
             inner: DaemonLoop::new(poll_interval_secs),
+            background_interval_secs: 600.0,
+            data_dir: None,
+            contact_providers: Vec::new(),
+            has_contact_authorizer: false,
         }
     }
+
+    pub fn with_background_interval(mut self, secs: f64) -> Self {
+        self.background_interval_secs = secs.max(1.0);
+        self
+    }
+
+    pub fn with_data_dir(mut self, path: impl Into<String>) -> Self {
+        self.data_dir = Some(path.into());
+        self
+    }
+
+    pub fn with_contact_providers(mut self, providers: Vec<String>, has_authorizer: bool) -> Self {
+        self.contact_providers = providers;
+        self.has_contact_authorizer = has_authorizer;
+        self
+    }
+
     pub fn start(&self) {
         self.inner.start();
     }
+
     pub fn stop(&self) {
         self.inner.stop();
     }
+
     pub fn is_running(&self) -> bool {
         self.inner.is_running()
     }
+
+    pub fn instance_id(&self) -> &str {
+        self.inner.instance_id()
+    }
 }
 
-/// Mirrors Python `ProjectionDaemon`.
+/// Mirrors Python .
 #[derive(Clone, Debug, Default)]
 pub struct ProjectionDaemon {
     pub inner: DaemonLoop,
+    pub vault_root: Option<String>,
 }
 
 impl ProjectionDaemon {
     pub fn new(poll_interval_secs: f64) -> Self {
         Self {
             inner: DaemonLoop::new(poll_interval_secs),
+            vault_root: None,
         }
     }
+
+    pub fn with_vault_root(mut self, path: impl Into<String>) -> Self {
+        self.vault_root = Some(path.into());
+        self
+    }
+
     pub fn start(&self) {
         self.inner.start();
     }
+
     pub fn stop(&self) {
         self.inner.stop();
     }
+
     pub fn is_running(&self) -> bool {
         self.inner.is_running()
+    }
+
+    pub fn instance_id(&self) -> &str {
+        self.inner.instance_id()
     }
 }
 
@@ -163,5 +215,29 @@ mod tests {
         proj.stop();
         assert!(!maint.is_running());
         assert!(!proj.is_running());
+    }
+
+    #[test]
+    fn maintenance_daemon_config() {
+        let maint = MaintenanceDaemon::new(10.0)
+            .with_background_interval(300.0)
+            .with_data_dir("/tmp/data")
+            .with_contact_providers(vec!["provider1".to_string()], true);
+        assert_eq!(maint.background_interval_secs, 300.0);
+        assert_eq!(maint.data_dir, Some("/tmp/data".to_string()));
+        assert_eq!(maint.contact_providers.len(), 1);
+        assert!(maint.has_contact_authorizer);
+    }
+
+    #[test]
+    fn projection_daemon_vault_root() {
+        let proj = ProjectionDaemon::new(10.0).with_vault_root("/vault");
+        assert_eq!(proj.vault_root, Some("/vault".to_string()));
+    }
+
+    #[test]
+    fn daemon_loop_instance_id() {
+        let loop_ = DaemonLoop::new(10.0);
+        assert!(!loop_.instance_id().is_empty());
     }
 }
