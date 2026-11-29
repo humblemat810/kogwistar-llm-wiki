@@ -9,7 +9,9 @@ pub mod cockpit;
 pub mod codex_bridge;
 pub mod compose;
 pub mod compose_tui;
+
 pub mod configuration;
+pub mod container_entrypoint;
 pub mod crosslink_context;
 pub mod crosslink_proposals;
 pub mod crosslink_reviews;
