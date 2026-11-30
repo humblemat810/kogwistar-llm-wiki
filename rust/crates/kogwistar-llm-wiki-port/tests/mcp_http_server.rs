@@ -8,12 +8,24 @@ use kogwistar_llm_wiki_port::mcp_http_server::McpHttpServer;
 use kogwistar_llm_wiki_port::mcp_runtime::InMemoryMcpGateway;
 
 fn http_post(port: u16, path: &str, body: &Value) -> Result<(u16, String, Value), String> {
+    let (status, content_type, _session_id, body) = http_post_with_session(port, path, body, None)?;
+    Ok((status, content_type, body))
+}
+
+fn http_post_with_session(
+    port: u16,
+    path: &str,
+    body: &Value,
+    session_id: Option<&str>,
+) -> Result<(u16, String, Option<String>, Value), String> {
     let mut stream =
         TcpStream::connect(("127.0.0.1", port)).map_err(|error| format!("connect: {error}"))?;
     let body_str = body.to_string();
+    let session_header = session_id
+        .map(|value| format!("Mcp-Session-Id: {value}\r\n"))
+        .unwrap_or_default();
     let request = format!(
-        "POST {} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        path,
+        "POST {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/json, text/event-stream\r\nContent-Type: application/json\r\n{session_header}Content-Length: {}\r\nConnection: close\r\n\r\n{}",
         body_str.len(),
         body_str
     );
@@ -43,9 +55,14 @@ fn http_post(port: u16, path: &str, body: &Value) -> Result<(u16, String, Value)
         .and_then(|line| line.split_once(':'))
         .map(|(_, value)| value.trim().to_owned())
         .unwrap_or_default();
+    let session_id = head
+        .lines()
+        .find(|line| line.to_lowercase().starts_with("mcp-session-id:"))
+        .and_then(|line| line.split_once(':'))
+        .map(|(_, value)| value.trim().to_owned());
     let body_value: Value =
         serde_json::from_str(body).map_err(|error| format!("bad json: {error}"))?;
-    Ok((status, content_type, body_value))
+    Ok((status, content_type, session_id, body_value))
 }
 
 fn http_get(port: u16, path: &str) -> Result<(u16, String, Value), String> {
@@ -113,28 +130,27 @@ fn real_http_session_initializes_lists_and_calls_tools() {
     let mut server = McpHttpServer::new("127.0.0.1", 0);
     let port = server.bind().expect("bind");
 
-    // Spawn server thread to handle 4 sequential connections
     let server_thread = thread::spawn(move || {
         for _ in 0..4 {
             server.serve_one(&gateway).expect("serve_one");
         }
     });
 
-    // Request 1: initialize
-    let (status, content_type, body) =
-        http_post(port, "/mcp", &initialize_request()).expect("initialize");
+    let (status, content_type, session_id, body) =
+        http_post_with_session(port, "/mcp", &initialize_request(), None).expect("initialize");
     assert_eq!(status, 200);
     assert_eq!(content_type, "application/json");
     assert_eq!(body["result"]["serverInfo"]["name"], "llm-wiki");
+    let session_id = session_id.expect("session id");
 
-    // Request 2: tools/list
-    let (status, _, body) = http_post(port, "/mcp", &tools_list_request()).expect("tools/list");
+    let (status, _, _, body) =
+        http_post_with_session(port, "/mcp", &tools_list_request(), Some(&session_id))
+            .expect("tools/list");
     assert_eq!(status, 200);
     let tools = body["result"]["tools"].as_array().expect("tools array");
     assert_eq!(tools.len(), 18);
 
-    // Request 3: tools/call ingest
-    let (status, _, body) = http_post(
+    let (status, _, _, body) = http_post_with_session(
         port,
         "/mcp",
         &tools_call_request(
@@ -146,19 +162,20 @@ fn real_http_session_initializes_lists_and_calls_tools() {
                 "raw_text": "http evidence over tcp",
             }),
         ),
+        Some(&session_id),
     )
     .expect("ingest call");
     assert_eq!(status, 200);
     assert_eq!(body["result"]["isError"], false);
 
-    // Request 4: tools/call search
-    let (status, _, body) = http_post(
+    let (status, _, _, body) = http_post_with_session(
         port,
         "/mcp",
         &tools_call_request(
             "search",
             json!({"workspace_id": "http-ws", "query_text": "http evidence"}),
         ),
+        Some(&session_id),
     )
     .expect("search call");
     assert_eq!(status, 200);

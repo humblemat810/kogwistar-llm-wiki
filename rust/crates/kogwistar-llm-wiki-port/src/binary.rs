@@ -81,7 +81,7 @@ pub fn run_cli_binary(
     let invocation = parse_cli_with_env(arguments, environment)?;
     if invocation.command == crate::cli::CliCommand::Mcp {
         let transport = invocation.first_argument("transport").unwrap_or("stdio");
-        if transport == "http" {
+        if matches!(transport, "http" | "streamable-http") {
             let host = invocation.first_argument("host").unwrap_or("0.0.0.0");
             let port: u16 = invocation
                 .first_argument("port")
