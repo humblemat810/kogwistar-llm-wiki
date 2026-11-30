@@ -3,7 +3,7 @@
 //! Mirrors the Python Streamable HTTP MCP session contract: initialize,
 //! tools/list, tools/call over POST /mcp with JSON-RPC bodies.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Mutex;
@@ -19,17 +19,16 @@ pub struct HttpServerConfig {
     pub port: u16,
 }
 
-#[derive(Clone, Debug, PartialEq)]
-enum SessionState {
-    Inactive,
-    Active(String),
-    Terminated,
+#[derive(Debug, Default)]
+struct SessionRegistry {
+    active: HashSet<String>,
+    initialized: bool,
 }
 
 pub struct McpHttpServer {
     listener: Option<TcpListener>,
     config: HttpServerConfig,
-    session: Mutex<SessionState>,
+    sessions: Mutex<SessionRegistry>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -72,7 +71,7 @@ impl McpHttpServer {
                 host: host.to_owned(),
                 port,
             },
-            session: Mutex::new(SessionState::Inactive),
+            sessions: Mutex::new(SessionRegistry::default()),
         }
     }
 
@@ -99,7 +98,9 @@ impl McpHttpServer {
                 Ok((stream, _peer)) => {
                     let request = read_request(&stream);
                     let response = match request {
-                        Ok(request) => Some(handle_http_stateful(&request, gateway, &self.session)),
+                        Ok(request) => {
+                            Some(handle_http_stateful(&request, gateway, &self.sessions))
+                        }
                         Err(error) => {
                             eprintln!("mcp http request error: {error}");
                             None
@@ -137,7 +138,7 @@ impl McpHttpServer {
         let request = read_request(&stream);
         let result = match request {
             Ok(request) => {
-                let response = handle_http_stateful(&request, gateway, &self.session);
+                let response = handle_http_stateful(&request, gateway, &self.sessions);
                 let parsed = if response.body.is_empty() {
                     Ok(None)
                 } else {
@@ -245,25 +246,36 @@ pub fn write_response(stream: &TcpStream, response: &HttpResponse) -> Result<(),
 /// Route an MCP HTTP request to the stdio handler and wrap the JSON-RPC
 /// response in an HTTP response.
 pub fn handle_http(request: &HttpRequest, gateway: &dyn McpGateway) -> HttpResponse {
-    let session = Mutex::new(SessionState::Inactive);
-    handle_http_stateful(request, gateway, &session)
+    let sessions = Mutex::new(SessionRegistry::default());
+    handle_http_stateful(request, gateway, &sessions)
 }
 
 fn handle_http_stateful(
     request: &HttpRequest,
     gateway: &dyn McpGateway,
-    session: &Mutex<SessionState>,
+    sessions: &Mutex<SessionRegistry>,
 ) -> HttpResponse {
     if request.path != "/mcp" {
         return HttpResponse::json(404, serde_json::json!({"error": "not found"}));
     }
     if request.method == "DELETE" {
-        let mut state = session.lock().expect("session lock poisoned");
-        if let Err((status, message)) = validate_session(request, &state) {
-            return HttpResponse::json(status, serde_json::json!({"error": message}));
+        let mut registry = sessions.lock().expect("session lock poisoned");
+        if !registry.initialized {
+            return HttpResponse::json(
+                405,
+                serde_json::json!({"error": "session termination not supported"}),
+            );
         }
-        *state = SessionState::Terminated;
-        return HttpResponse::json(200, Value::Null);
+        let Some(requested) = request.headers.get(SESSION_HEADER) else {
+            return HttpResponse::json(400, serde_json::json!({"error": "missing session id"}));
+        };
+        if !registry.active.remove(requested) {
+            return HttpResponse::json(
+                404,
+                serde_json::json!({"error": "invalid or expired session id"}),
+            );
+        }
+        return HttpResponse::json(200, Value::Null).with_header(SESSION_HEADER, requested);
     }
     if request.method != "POST" {
         return HttpResponse::json(405, serde_json::json!({"error": "method not allowed"}))
@@ -309,31 +321,35 @@ fn handle_http_stateful(
         }
     };
     let is_initialization = body.get("method").and_then(Value::as_str) == Some("initialize");
-    let mut state = session.lock().expect("session lock poisoned");
-    if is_initialization {
-        match &*state {
-            SessionState::Active(current) => {
-                if let Some(requested) = request.headers.get(SESSION_HEADER) {
-                    if requested != current {
-                        return HttpResponse::json(
-                            404,
-                            serde_json::json!({"error": "invalid or expired session id"}),
-                        );
-                    }
+    let mut registry = sessions.lock().expect("session lock poisoned");
+    let response_session = if is_initialization {
+        let session = match request.headers.get(SESSION_HEADER) {
+            Some(requested) => {
+                if !registry.active.contains(requested) {
+                    return HttpResponse::json(
+                        404,
+                        serde_json::json!({"error": "invalid or expired session id"}),
+                    );
                 }
+                requested.to_owned()
             }
-            SessionState::Inactive | SessionState::Terminated => {
-                *state = SessionState::Active(uuid::Uuid::new_v4().to_string());
+            None => {
+                let created = uuid::Uuid::new_v4().to_string();
+                registry.active.insert(created.clone());
+                created
+            }
+        };
+        registry.initialized = true;
+        Some(session)
+    } else {
+        match validate_session(&registry, request.headers.get(SESSION_HEADER)) {
+            Ok(session) => session,
+            Err((status, message)) => {
+                return HttpResponse::json(status, serde_json::json!({"error": message}));
             }
         }
-    } else if let Err((status, message)) = validate_session(request, &state) {
-        return HttpResponse::json(status, serde_json::json!({"error": message}));
-    }
-    let response_session = match &*state {
-        SessionState::Active(session) => Some(session.clone()),
-        SessionState::Inactive | SessionState::Terminated => None,
     };
-    drop(state);
+    drop(registry);
 
     let response = match handle_stdio_message(&body, gateway) {
         Ok(Some(response)) => HttpResponse::json(200, response),
@@ -347,21 +363,23 @@ fn handle_http_stateful(
 }
 
 fn validate_session(
-    request: &HttpRequest,
-    state: &SessionState,
-) -> Result<(), (u16, &'static str)> {
-    let SessionState::Active(active_session) = state else {
-        return if matches!(state, SessionState::Terminated) {
-            Err((404, "invalid or expired session id"))
-        } else {
-            Ok(())
+    registry: &SessionRegistry,
+    requested: Option<&String>,
+) -> Result<Option<String>, (u16, &'static str)> {
+    if !registry.initialized {
+        return match requested {
+            Some(_) => Err((404, "invalid or expired session id")),
+            None => Ok(None),
         };
-    };
-    let Some(requested) = request.headers.get(SESSION_HEADER) else {
-        return Err((400, "missing session id"));
-    };
-    if requested != active_session {
+    }
+    if registry.active.is_empty() {
         return Err((404, "invalid or expired session id"));
     }
-    Ok(())
+    let Some(requested) = requested else {
+        return Err((400, "missing session id"));
+    };
+    if !registry.active.contains(requested) {
+        return Err((404, "invalid or expired session id"));
+    }
+    Ok(Some(requested.to_owned()))
 }

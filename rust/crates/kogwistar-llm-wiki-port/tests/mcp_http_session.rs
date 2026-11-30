@@ -240,3 +240,101 @@ fn streamable_http_rejects_invalid_content_type_and_accepts_notifications() {
     assert_eq!(notification.status, 202);
     server_thread.join().expect("server thread");
 }
+
+#[test]
+fn independent_clients_receive_independent_sessions() {
+    let gateway = InMemoryMcpGateway::default();
+    let mut server = McpHttpServer::new("127.0.0.1", 0);
+    let port = server.bind().expect("bind");
+    let server_thread = thread::spawn(move || {
+        for _ in 0..7 {
+            server.serve_one(&gateway).expect("serve");
+        }
+    });
+
+    let first_init = request(
+        port,
+        "POST",
+        "/mcp",
+        Some(&initialize_body("2025-11-25")),
+        &[
+            ("Accept", "application/json, text/event-stream"),
+            ("Content-Type", "application/json"),
+        ],
+    );
+    let second_init = request(
+        port,
+        "POST",
+        "/mcp",
+        Some(&initialize_body("2025-11-25")),
+        &[
+            ("Accept", "application/json, text/event-stream"),
+            ("Content-Type", "application/json"),
+        ],
+    );
+    let first_session = header(&first_init, "mcp-session-id").expect("first session");
+    let second_session = header(&second_init, "mcp-session-id").expect("second session");
+    assert_ne!(first_session, second_session);
+
+    let first_list = request(
+        port,
+        "POST",
+        "/mcp",
+        Some(&json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})),
+        &[
+            ("Accept", "application/json, text/event-stream"),
+            ("Content-Type", "application/json"),
+            ("Mcp-Session-Id", first_session),
+        ],
+    );
+    assert_eq!(first_list.status, 200);
+
+    let second_list = request(
+        port,
+        "POST",
+        "/mcp",
+        Some(&json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list", "params": {}})),
+        &[
+            ("Accept", "application/json, text/event-stream"),
+            ("Content-Type", "application/json"),
+            ("Mcp-Session-Id", second_session),
+        ],
+    );
+    assert_eq!(second_list.status, 200);
+
+    let delete = request(
+        port,
+        "DELETE",
+        "/mcp",
+        None,
+        &[("Mcp-Session-Id", first_session)],
+    );
+    assert_eq!(delete.status, 200);
+
+    let expired_first = request(
+        port,
+        "POST",
+        "/mcp",
+        Some(&json!({"jsonrpc": "2.0", "id": 4, "method": "tools/list", "params": {}})),
+        &[
+            ("Accept", "application/json, text/event-stream"),
+            ("Content-Type", "application/json"),
+            ("Mcp-Session-Id", first_session),
+        ],
+    );
+    assert_eq!(expired_first.status, 404);
+
+    let live_second = request(
+        port,
+        "POST",
+        "/mcp",
+        Some(&json!({"jsonrpc": "2.0", "id": 5, "method": "tools/list", "params": {}})),
+        &[
+            ("Accept", "application/json, text/event-stream"),
+            ("Content-Type", "application/json"),
+            ("Mcp-Session-Id", second_session),
+        ],
+    );
+    assert_eq!(live_second.status, 200);
+    server_thread.join().expect("server thread");
+}
