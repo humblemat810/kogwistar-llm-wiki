@@ -21,4 +21,4 @@ ENV RUST_LOG=info \
 
 EXPOSE 8780
 
-ENTRYPOINT ["/usr/local/bin/mcp-server"]
+ENTRYPOINT ["/usr/local/bin/mcp-server", "mcp", "--transport", "http", "--port", "8780", "--workspace", "/workspace", "--host", "0.0.0.0"]

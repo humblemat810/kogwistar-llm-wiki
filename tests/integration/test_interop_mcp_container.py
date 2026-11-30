@@ -39,7 +39,7 @@ class TestInteropMcpContainer:
         py_id = subprocess.run(
             ["docker", "run", "-d", "--rm", "-p", f"{PYTHON_PORT}:8765",
              "-e", "KOGWISTAR_LLM_WIKI_RUST=python",
-             PYTHON_IMAGE, "mcp"],
+             PYTHON_IMAGE, "llm-wiki", "mcp", "--transport", "http", "--port", "8765", "--host", "0.0.0.0", "--workspace", "interop-ws"],
             check=True, capture_output=True, text=True,
         ).stdout.strip()
 

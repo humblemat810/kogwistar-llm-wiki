@@ -66,6 +66,35 @@ impl McpHttpServer {
         Ok(port)
     }
 
+    /// Accept and handle HTTP connections indefinitely.
+    /// Each connection is handled sequentially; the gateway persists across connections.
+    pub fn serve_forever(&self, gateway: &dyn McpGateway) -> Result<(), String> {
+        let listener = self
+            .listener
+            .as_ref()
+            .ok_or_else(|| "listener not bound".to_owned())?;
+        loop {
+            match listener.accept() {
+                Ok((stream, _peer)) => {
+                    let request = read_request(&stream);
+                    match request {
+                        Ok(request) => {
+                            let response = handle_http(&request, gateway);
+                            let _ = write_response(&stream, &response);
+                        }
+                        Err(error) => {
+                            eprintln!("mcp http read error: {error}");
+                        }
+                    }
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
+                }
+                Err(error) => {
+                    eprintln!("mcp http accept error: {error}");
+                }
+            }
+        }
+    }
+
     pub fn port(&self) -> Option<u16> {
         self.listener
             .as_ref()

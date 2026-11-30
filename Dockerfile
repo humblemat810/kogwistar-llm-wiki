@@ -131,6 +131,7 @@ RUN useradd --create-home --uid 10001 llmwiki \
     && chown 10001:10001 /app/.cache /app/.version_chain /app/.llm_cache \
        /app/.kg_extract /app/application_logs.db /var/lib/llm-wiki/logs \
        /var/lib/llm-wiki/parser-cache /var/lib/llm-wiki/kogwistar-cache
+RUN mkdir -p /var/lib/llm-wiki/conversation /var/lib/llm-wiki/workflow /var/lib/llm-wiki/knowledge /var/lib/llm-wiki/wisdom && chown 10001:10001 /var/lib/llm-wiki/conversation /var/lib/llm-wiki/workflow /var/lib/llm-wiki/knowledge /var/lib/llm-wiki/wisdom
 USER llmwiki
 
 # Catch namespace-package/split-install failures before the container enters

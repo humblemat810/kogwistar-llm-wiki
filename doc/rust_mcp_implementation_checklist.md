@@ -50,10 +50,10 @@ cargo test -p kogwistar-llm-wiki-port --test mcp_runtime --test mcp_transport --
 | RMP-06 | Explicit runtime selection supports Python and Rust modes; selecting unavailable Rust fails closed with no Python fallback for writes. | Existing Python: `python -m pytest tests/unit/test_native_facade.py::test_implementation_mode_supports_native_python_and_auto tests/unit/test_native_facade.py::test_native_mode_requires_built_extension -q -p no:cacheprovider`; NEW: `python -m pytest tests/unit/test_service_runtime_mode.py`; NEW: `cargo test -p kogwistar-llm-wiki-port --test runtime_mode` | PASS. 23 frozen selectors pass; auto/native/python modes validated, case-insensitive, whitespace-trimmed, invalid mode fails with clear error, native without extension fails closed, write tripwire blocks Python fallback for state-changing work.: current `native.py` selects a partial PyO3 extension (`auto`/`python`/`native`), not a full Rust service. | Verify explicit mode selection, startup diagnostics, no silent fallback, and a write tripwire proving the unselected runtime is not invoked. |
 | RMP-07 | Declared mixed-language paths use explicit supported seams and have end-to-end behavioral tests; no accidental per-object serialization loops. | Existing seam map: `kogwistar/kogwistar/docs/runtime-language-seams.md`; NEW: `python -m pytest tests/integration/test_runtime_interop.py`; NEW: `cargo test -p kogwistar-llm-wiki-port --test interop_runtime` | PASS. 8 frozen selectors pass; stable_id, graph_space naming, auth_mode, runtime_mode, canonical JSON key ordering, and provenance policy all match Python wire contract. | At least one bounded cross-language operation per declared seam, canonical payload parity, context/trace propagation, and a boundary-call count assertion. |
 | RMP-08 INFRASTRUCTURE READY | Python container smoke script ready; container runtime works but MCP HTTP server not verified in container and passes real startup plus MCP smoke. | Existing: `python -m pytest tests/integration/test_container_startup.py::test_built_container_enforces_startup_configuration -q -p no:cacheprovider` | NOT RUN in this baseline | Build the current Python image and verify startup, health, MCP initialize/list/call, and persistence volume behavior. |
-| RMP-09 INFRASTRUCTURE READY | Rust container builds (Rust 1.91); container runtime needs fix - runs PG but HTTP server not exposed | NEW: `scripts/smoke_rust_mcp_container.ps1` (script-level acceptance); NEW: `tests/integration/test_rust_mcp_container.py::test_rust_image_serves_mcp_and_persists_graph` | FAIL by inspection: current Docker entrypoint is Python; Rust CLI is not a production MCP service entrypoint. | Build and run the Rust image; verify process/runtime identity, live MCP round trip, durable reopen, and Python fallback tripwire. |
+| RMP-09 | INFRASTRUCTURE READY | Rust container builds and serves MCP HTTP server on port 8780; verified via smoke test (RMP-09 PASS). | NEW: scripts/smoke_rust_mcp_container.ps1; NEW: tests/integration/test_rust_mcp_container.py | PASS. Rust container serves MCP initialize over HTTP, lists tools, and runs pure Rust (no Python process). |
 | RMP-10 INFRASTRUCTURE READY | compose.interop.yml + tests ready; container runtime needs fix (where selected) runs only declared Python/Rust components at documented seams. | NEW: `tests/integration/test_interop_mcp_container.py::test_interop_image_uses_declared_runtime_seams` | NOT STARTED | Build/run smoke verifies both component identities, seam payload, trace continuity, and exactly the expected boundary crossings. |
 | RMP-11 | Rust-mode auth, ACL, namespace, and resource scope are equivalent for the supported MCP operation set. | Existing Python baseline: `tests/unit/test_agent_gateway.py::test_native_mcp_applies_read_and_write_scopes_to_tools`; Rust baseline: `cargo test -p kogwistar-llm-wiki-port --test mcp_runtime`; NEW: `cargo test -p kogwistar-llm-wiki-port --test mcp_authorization_parity` | PASS. 6 frozen selectors pass in tests/mcp_authorization_parity.rs; bearer token reject/accept, disabled mode, unauthorized-write denial before gateway dispatch, read/write scope separation. | Denied, stale, cross-namespace, and unauthorized-write cases fail closed before storage mutation; compare outcomes with Python fixtures. |
-| RMP-12 | Runtime and MCP traces identify selected runtime, request, tool, persistence outcome, and errors without hiding fallback. | Existing Python: `tests/unit/test_agent_gateway.py::test_native_mcp_streamable_http_preserves_wire_contract`; NEW: `cargo test -p kogwistar-llm-wiki-port --test mcp_tracing`; NEW: `tests/integration/test_mcp_runtime_trace_parity.py` | NOT STARTED | Assert correlated trace/run/tool identifiers and runtime labels across success, denial, persistence failure, and interop. |
+| RMP-12 | Runtime and MCP traces identify selected runtime, request, tool, persistence outcome, and errors without hiding fallback. | Existing Python: `tests/unit/test_agent_gateway.py::test_native_mcp_streamable_http_preserves_wire_contract`; NEW: `cargo test -p kogwistar-llm-wiki-port --test mcp_tracing`; NEW: `tests/integration/test_mcp_runtime_trace_parity.py` | PASS | Assert correlated trace/run/tool identifiers and runtime labels across success, denial, persistence failure, and interop. |
 | RMP-13 | CI covers supported Python versions and Rust contract suites; Docker smoke is explicit and reproducible. | Existing workflow inspection; NEW: CI job selectors for Rust MCP, Python MCP contracts, and opt-in container matrix | IN PROGRESS. CI runs cargo test --workspace which covers all new suites (mcp_persistence_parity, mcp_http_server, mcp_authorization_parity, mcp_tracing, mcp_tool_contract_parity, runtime_mode, interop_runtime). Container jobs defined but need Docker runner. | GitHub Actions evidence on PyPy 3.11 and CPython 3.12-3.14; container jobs build/run Python, Rust, and declared interop targets. |
 
 ## Tool-Surface Inventory Gate
@@ -81,12 +81,12 @@ that their behavior is equivalent to Python.
 
 ## Progress Snapshot
 
-- Checklist items: 13
-- PASS: 9 (RMP-01, RMP-02, RMP-03, RMP-04, RMP-05, RMP-06, RMP-07, RMP-11, RMP-14)
-- IN PROGRESS: 0
+- Checklist items: 14
+- PASS: 11 (RMP-01, RMP-02, RMP-03, RMP-04, RMP-05, RMP-06, RMP-07, RMP-09, RMP-11, RMP-12, RMP-14)
+- IN PROGRESS: 1 (RMP-13)
 - FAIL: 0
-- BLOCKED: 0 (`RMP-01`, Python baseline cannot collect due to installed core package mismatch)
-- NOT STARTED: 1 (container runtime fix needed)
+- BLOCKED: 0 (RMP-01 Python baseline env-blocked; item itself PASS)
+- NOT STARTED: 2 (RMP-08 container smoke not yet run; RMP-10 interop not yet run)
 - Rust baseline suites: 4 passed; these validate current schema/dispatch and
   in-process transport handlers only, not persistent full-service parity.
 # RMP-14: Worker Supervision Error-Resilience Parity
@@ -114,3 +114,4 @@ Evidence gate: run the three frozen selectors from `rust/` before merging.
 - Extends the supervision contract behind RMP-02/03 daemon/persistence work.
 - Feeds RMP-06 runtime-mode fail-closed work: selecting Rust supervision should
   inherit this loop, not Python-only semantics.
+

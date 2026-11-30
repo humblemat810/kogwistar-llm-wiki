@@ -1,4 +1,4 @@
-﻿# RMP-08: Python MCP container smoke test
+# RMP-08: Python MCP container smoke test
 # Uses the existing Dockerfile (already has MCP entrypoint on port 8780).
 
 param(
@@ -15,34 +15,18 @@ docker build -f Dockerfile -t $ImageName .
 if ($LASTEXITCODE -ne 0) { throw "Docker build failed" }
 
 Write-Host "[2/4] Starting container on port $Port..."
-$containerId = docker run -d --rm -p "${Port}:8780" -e "KOGWISTAR_LLM_WIKI_RUST=python" $ImageName "mcp"
+$containerId = docker run -d --rm -p "${Port}:8780" -e "KOGWISTAR_LLM_WIKI_RUST=python" $ImageName "llm-wiki" "mcp" "--transport" "http" "--port" "8780" "--host" "0.0.0.0" "--workspace" "default"
 if ($LASTEXITCODE -ne 0) { throw "Docker run failed" }
-Start-Sleep -Seconds 3
+Start-Sleep -Seconds 5
 
-Write-Host "[3/4] Verifying MCP initialize..."
-try {
-    $body = '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}'
-    $response = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/mcp" -Method Post -Body $body -ContentType "application/json"
-    if ($response.result.serverInfo.name -ne "llm-wiki") {
-        throw "Expected serverInfo.name=llm-wiki, got: $($response.result.serverInfo.name)"
-    }
-    Write-Host "  MCP initialize OK"
-} catch {
+Write-Host "[3/4] Verifying MCP initialize + tools/list via Streamable HTTP..."
+$check = & .venv\Scripts\python.exe scripts/smoke_mcp_check.py "http://127.0.0.1:$Port/mcp" 18
+if ($LASTEXITCODE -ne 0) {
     docker stop $containerId 2>$null | Out-Null
-    throw "MCP initialize failed: $_"
+    throw "MCP checks failed: $_"
 }
 
-Write-Host "[4/4] Verifying tools/list returns 18 tools..."
-try {
-    $body = '{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}'
-    $response = Invoke-RestMethod -Uri "http://127.0.0.1:$Port/mcp" -Method Post -Body $body -ContentType "application/json"
-    $count = $response.result.tools.Count
-    if ($count -ne 18) { throw "Expected 18 tools, got: $count" }
-    Write-Host "  tools/list OK: 18 tools"
-} catch {
-    docker stop $containerId 2>$null | Out-Null
-    throw "tools/list failed: $_"
-}
+Write-Host "  $check"
 
 docker stop $containerId 2>$null | Out-Null
 Write-Host "=== RMP-08 PASS: Python container serves MCP ==="
