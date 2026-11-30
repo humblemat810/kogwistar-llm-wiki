@@ -1,0 +1,49 @@
+# RMP-10: Python and Rust MCP runtimes with explicit protocol seams.
+
+services:
+  python-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    command:
+      - llm-wiki
+      - mcp
+      - --transport
+      - streamable-http
+      - --port
+      - "8780"
+      - --host
+      - 0.0.0.0
+      - --workspace
+      - rmp-interop
+    ports:
+      - "18765:8780"
+    environment:
+      KOGWISTAR_LLM_WIKI_RUST: python
+      LLM_WIKI_AUTH_MODE: disabled
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import socket;
+          socket.create_connection(('127.0.0.1', 8780), 3).close()
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  rust-mcp:
+    build:
+      context: .
+      dockerfile: Dockerfile.rust
+    ports:
+      - "18780:8780"
+    environment:
+      KOGWISTAR_LLM_WIKI_RUST: rust
+      RUST_LOG: info
+    healthcheck:
+      test: ["CMD-SHELL", "grep -q mcp-server /proc/1/comm"]
+      interval: 5s
+      timeout: 3s
+      retries: 12

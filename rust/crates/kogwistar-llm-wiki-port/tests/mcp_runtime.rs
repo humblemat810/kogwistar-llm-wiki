@@ -68,6 +68,76 @@ fn search_tool_returns_empty_hits_without_python() {
 }
 
 #[test]
+fn ingest_then_search_returns_grounded_hit() {
+    let gateway = InMemoryMcpGateway::default();
+    let ingested = dispatch(
+        "ingest",
+        &json!({
+            "workspace_id": "ws",
+            "source_uri": "file:///alpha.md",
+            "title": "Alpha source",
+            "raw_text": "alpha evidence is stored in this document",
+        }),
+        &gateway,
+    )
+    .unwrap();
+
+    let result = dispatch(
+        "search",
+        &json!({"workspace_id": "ws", "query_text": "alpha evidence"}),
+        &gateway,
+    )
+    .unwrap();
+
+    let nodes = result["nodes"].as_array().expect("lens nodes array");
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["label"], "Alpha source");
+    assert_eq!(
+        nodes[0]["payload"]["summary"],
+        "alpha evidence is stored in this document"
+    );
+    assert_eq!(
+        nodes[0]["payload"]["doc_id"],
+        ingested["source_document_id"]
+    );
+    let node_id = nodes[0]["id"].as_str().expect("node id must be a string");
+    assert!(
+        !node_id.is_empty() && node_id.len() >= 32,
+        "node ID must be a non-empty stable ID, got: {node_id}"
+    );
+    assert_ne!(
+        nodes[0]["id"], ingested["source_document_id"],
+        "node ID must be distinct from source_document_id (graph node, not source doc)"
+    );
+}
+
+#[test]
+fn search_is_workspace_scoped() {
+    let gateway = InMemoryMcpGateway::default();
+    dispatch(
+        "ingest",
+        &json!({
+            "workspace_id": "private-ws",
+            "source_uri": "file:///private.md",
+            "title": "Private alpha source",
+            "raw_text": "alpha private knowledge",
+        }),
+        &gateway,
+    )
+    .unwrap();
+
+    let result = dispatch(
+        "search",
+        &json!({"workspace_id": "other-ws", "query_text": "alpha"}),
+        &gateway,
+    )
+    .unwrap();
+
+    assert_eq!(result["workspace_id"], "other-ws");
+    assert_eq!(result["nodes"], json!([]));
+}
+
+#[test]
 fn ingest_tool_runs_end_to_end_without_python() {
     let runtime = InMemoryCliRuntime::default();
     let gateway = InMemoryMcpGateway::new(runtime);

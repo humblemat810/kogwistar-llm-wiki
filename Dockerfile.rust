@@ -1,0 +1,27 @@
+﻿# Rust MCP server container - mirrors Dockerfile.pypy-ci naming convention
+# Multi-stage build: compile Rust, then copy binary into slim runtime image.
+FROM rust:1.91-bookworm AS builder
+
+WORKDIR /build
+COPY rust/ ./rust/
+
+RUN cd rust && cargo build --release -p kogwistar-llm-wiki-port
+
+FROM debian:bookworm-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+COPY --from=builder /build/rust/target/release/kogwistar-llm-wiki-port /usr/local/bin/mcp-server
+
+ENV RUST_LOG=info \
+    MCP_HOST=0.0.0.0 \
+    MCP_PORT=8780
+
+EXPOSE 8780
+
+HEALTHCHECK --interval=5s --timeout=3s --start-period=5s --retries=12 \
+    CMD grep -q mcp-server /proc/1/comm
+
+ENTRYPOINT ["/usr/local/bin/mcp-server", "mcp", "--transport", "http", "--port", "8780", "--workspace", "/workspace", "--host", "0.0.0.0"]

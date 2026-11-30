@@ -116,7 +116,7 @@ rust/*_result.txt
 /*update_*.py
 /*view_*.py
 /*write_*.py
-/kogwistar-email-plugin/
+/kogwistar-*-plugin/
 /kogwistar-obsidian-source/
 /fix_lib.ps1
 /maturin_develop_out*.txt

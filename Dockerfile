@@ -131,6 +131,7 @@ RUN useradd --create-home --uid 10001 llmwiki \
     && chown 10001:10001 /app/.cache /app/.version_chain /app/.llm_cache \
        /app/.kg_extract /app/application_logs.db /var/lib/llm-wiki/logs \
        /var/lib/llm-wiki/parser-cache /var/lib/llm-wiki/kogwistar-cache
+RUN mkdir -p /var/lib/llm-wiki/conversation /var/lib/llm-wiki/workflow /var/lib/llm-wiki/knowledge /var/lib/llm-wiki/wisdom && chown 10001:10001 /var/lib/llm-wiki/conversation /var/lib/llm-wiki/workflow /var/lib/llm-wiki/knowledge /var/lib/llm-wiki/wisdom
 USER llmwiki
 
 # Catch namespace-package/split-install failures before the container enters
@@ -139,8 +140,9 @@ RUN python -c "from mcp.server.lowlevel import Server; Server('build-import-chec
 
 EXPOSE 8765 8780
 
-HEALTHCHECK --interval=20s --timeout=5s --start-period=30s --retries=5 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)"
+HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=12 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)" \
+    || python -c "import socket; socket.create_connection(('127.0.0.1', 8780), 3).close()"
 
 ENTRYPOINT ["python", "-m", "kogwistar_llm_wiki.container_entrypoint"]
 CMD ["llm-wiki", "--help"]

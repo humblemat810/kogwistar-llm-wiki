@@ -14,7 +14,8 @@ def test_root_package_uses_parser_published_distribution_name() -> None:
         requirement.startswith("graph-knowledge-doc-parser")
         for requirement in dependencies
     )
-    assert "graph-knowledge-doc-parser>=0.2.17,<0.3" in dependencies
+    assert "graph-knowledge-doc-parser>=0.2.22,<0.3" in dependencies
+    assert "kogwistar-obsidian-sink>=0.2.4,<0.3" in dependencies
     assert "kg-doc-parser" not in project["project"]["dependencies"]
     assert project["tool"]["uv"]["sources"]["graph-knowledge-doc-parser"] == {
         "path": "kg-doc-parser",
@@ -24,8 +25,8 @@ def test_root_package_uses_parser_published_distribution_name() -> None:
 
 def test_all_parser_checkout_workflows_use_the_published_parser_revision() -> None:
     root = Path(__file__).resolve().parents[2]
-    expected_revision = "76f38f9002b47ef07fda315e5cfa15d50d2eee45"
-    old_revision = "d59f7ad5044df8c059f22539f1fef973a713d531"
+    expected_revision = "89809f07c3f1b95fbe41f8fce7931585ab19598a"
+    old_revision = "76f38f9002b47ef07fda315e5cfa15d50d2eee45"
     parser_workflows = []
 
     for workflow_path in sorted((root / ".github" / "workflows").glob("*.yml")):

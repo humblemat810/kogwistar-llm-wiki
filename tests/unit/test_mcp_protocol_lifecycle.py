@@ -25,6 +25,23 @@ class _Gateway:
         }
 
 
+def _assert_trace_payload(
+    payload: dict[str, object],
+    *,
+    command: str,
+    workspace_id: str,
+    persistence_outcome: str,
+) -> None:
+    assert payload["tool"] == command
+    assert payload["workspace_id"] == workspace_id
+    assert payload["runtime"] == "python"
+    assert payload["command"] == command
+    assert payload["request_id"] is not None
+    assert isinstance(payload["trace_id"], str) and payload["trace_id"]
+    assert isinstance(payload["run_id"], str) and payload["run_id"]
+    assert payload["persistence_outcome"] == persistence_outcome
+
+
 def test_official_mcp_server_completes_real_session_lifecycle() -> None:
     gateway = _Gateway()
     server = AgentMcpServer(gateway)
@@ -53,14 +70,18 @@ def test_official_mcp_server_completes_real_session_lifecycle() -> None:
 
                 result = await client.call_tool("status", {"workspace_id": "demo"})
                 assert getattr(result, "isError", getattr(result, "is_error", False)) is False
-                assert (
+                payload = (
                     getattr(result, "structuredContent", None)
                     or getattr(result, "structured_content", None)
-                ) == {
-                    "tool": "status",
-                    "workspace_id": "demo",
-                    "ok": True,
-                }
+                )
+                assert isinstance(payload, dict)
+                _assert_trace_payload(
+                    payload,
+                    command="status",
+                    workspace_id="demo",
+                    persistence_outcome="not_applicable",
+                )
+                assert payload["ok"] is True
             task_group.cancel_scope.cancel()
 
     anyio.run(exercise)
@@ -89,28 +110,36 @@ def test_official_mcp_streamable_http_round_trip(monkeypatch: pytest.MonkeyPatch
                 await client.initialize()
                 result = await client.call_tool("status", {"workspace_id": "http-demo"})
                 assert getattr(result, "isError", getattr(result, "is_error", False)) is False
-                assert (
+                payload = (
                     getattr(result, "structuredContent", None)
                     or getattr(result, "structured_content", None)
-                ) == {
-                    "tool": "status",
-                    "workspace_id": "http-demo",
-                    "ok": True,
-                }
+                )
+                assert isinstance(payload, dict)
+                _assert_trace_payload(
+                    payload,
+                    command="status",
+                    workspace_id="http-demo",
+                    persistence_outcome="not_applicable",
+                )
+                assert payload["ok"] is True
                 write_result = await client.call_tool(
                     "maintain", {"workspace_id": "http-demo", "topic": "mcp"}
                 )
                 assert getattr(
                     write_result, "isError", getattr(write_result, "is_error", False)
                 ) is False
-                assert (
+                write_payload = (
                     getattr(write_result, "structuredContent", None)
                     or getattr(write_result, "structured_content", None)
-                ) == {
-                    "tool": "maintain",
-                    "workspace_id": "http-demo",
-                    "ok": True,
-                }
+                )
+                assert isinstance(write_payload, dict)
+                _assert_trace_payload(
+                    write_payload,
+                    command="maintain",
+                    workspace_id="http-demo",
+                    persistence_outcome="not_persisted",
+                )
+                assert write_payload["ok"] is True
 
     anyio.run(exercise)
     assert gateway.calls == [

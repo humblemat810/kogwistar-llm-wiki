@@ -3,6 +3,11 @@ use serde_json::Value;
 
 pub type McpSseResponse = (u16, Vec<(String, String)>, Value);
 
+const HANDSHAKE_PROTOCOL_VERSIONS: [&str; 4] =
+    ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
+const LATEST_HANDSHAKE_PROTOCOL_VERSION: &str = "2025-11-25";
+const RUNTIME_LABEL: &str = "rust";
+
 pub use crate::mcp_auth::{
     auth_mode, authenticate_bearer, bearer_from_headers, build_mcp_auth, headers_from_scope,
     McpAuthSettings,
@@ -46,27 +51,96 @@ pub fn dispatch(
     if !specs.iter().any(|spec| spec.name == name) {
         return Err(McpServerError::UnknownTool(name.to_owned()));
     }
-    gateway.call_mcp_tool(name, arguments)
+    let mut value = gateway.call_mcp_tool(name, arguments)?;
+    let trace = build_trace(name, arguments, persistence_outcome(name));
+    merge_trace_fields(&mut value, &trace);
+    Ok(value)
 }
 
 pub fn call_tool_result(result: Result<&Value, &McpServerError>, pretty: bool) -> Value {
+    call_tool_result_with_context(result, pretty, None)
+}
+
+pub fn call_tool_result_with_context(
+    result: Result<&Value, &McpServerError>,
+    pretty: bool,
+    context: Option<&Value>,
+) -> Value {
     match result {
         Ok(value) => {
+            let mut structured = value.clone();
+            if let Some(context) = context {
+                merge_trace_fields(&mut structured, context);
+            }
             let text = if pretty {
-                serde_json::to_string_pretty(value).unwrap_or_else(|_| value.to_string())
+                serde_json::to_string_pretty(&structured).unwrap_or_else(|_| structured.to_string())
             } else {
-                value.to_string()
+                structured.to_string()
             };
             serde_json::json!({
                 "content": [{"type": "text", "text": text}],
                 "isError": false,
-                "structuredContent": value,
+                "structuredContent": structured,
             })
         }
-        Err(error) => serde_json::json!({
-            "content": [{"type": "text", "text": error.to_string()}],
-            "isError": true,
-        }),
+        Err(error) => {
+            let mut structured = context.cloned().unwrap_or_else(|| serde_json::json!({}));
+            if let Some(object) = structured.as_object_mut() {
+                object.insert("error".to_owned(), Value::String(error.to_string()));
+                object.insert(
+                    "persistence_outcome".to_owned(),
+                    Value::String("failed".to_owned()),
+                );
+            }
+            serde_json::json!({
+                "content": [{"type": "text", "text": error.to_string()}],
+                "isError": true,
+                "structuredContent": structured,
+            })
+        }
+    }
+}
+
+fn negotiate_protocol_version(requested: Option<&str>) -> &'static str {
+    requested
+        .and_then(|version| {
+            HANDSHAKE_PROTOCOL_VERSIONS
+                .iter()
+                .copied()
+                .find(|candidate| *candidate == version)
+        })
+        .unwrap_or(LATEST_HANDSHAKE_PROTOCOL_VERSION)
+}
+
+fn persistence_outcome(command: &str) -> &'static str {
+    match command {
+        "ingest" | "reingest" | "confirm" | "memory_capture" | "multimodal_capture"
+        | "multimodal_index" => "committed",
+        "maintain" | "propose" => "not_persisted",
+        _ => "not_applicable",
+    }
+}
+
+fn build_trace(command: &str, arguments: &Value, outcome: &str) -> Value {
+    serde_json::json!({
+        "runtime": RUNTIME_LABEL,
+        "command": command,
+        "workspace_id": arguments.get("workspace_id").cloned().unwrap_or(Value::Null),
+        "trace_id": uuid::Uuid::new_v4().to_string(),
+        "run_id": uuid::Uuid::new_v4().to_string(),
+        "persistence_outcome": outcome,
+    })
+}
+
+fn merge_trace_fields(target: &mut Value, trace: &Value) {
+    let Some(target) = target.as_object_mut() else {
+        return;
+    };
+    let Some(trace) = trace.as_object() else {
+        return;
+    };
+    for (key, value) in trace {
+        target.entry(key.clone()).or_insert_with(|| value.clone());
     }
 }
 
@@ -83,14 +157,20 @@ pub fn handle_stdio_message(
         return Ok(None);
     }
     let response = match method {
-        "initialize" => crate::gateway_protocol::jsonrpc_result(
-            &id.unwrap_or(Value::Null),
-            &serde_json::json!({
-                "protocolVersion": "2025-03-26",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "llm-wiki", "version": "1.0.0"},
-            }),
-        ),
+        "initialize" => {
+            let requested = message
+                .get("params")
+                .and_then(|params| params.get("protocolVersion"))
+                .and_then(Value::as_str);
+            crate::gateway_protocol::jsonrpc_result(
+                &id.unwrap_or(Value::Null),
+                &serde_json::json!({
+                    "protocolVersion": negotiate_protocol_version(requested),
+                    "capabilities": {"tools": {}},
+                    "serverInfo": {"name": "llm-wiki", "version": "1.0.0"},
+                }),
+            )
+        }
         "tools/list" => crate::gateway_protocol::jsonrpc_result(
             &id.unwrap_or(Value::Null),
             &serde_json::json!({"tools": tool_specs().map_err(|error| McpServerError::Gateway(error.to_string()))?}),
@@ -106,14 +186,27 @@ pub fn handle_stdio_message(
                 .cloned()
                 .unwrap_or(Value::Object(Default::default()));
             match dispatch(name, &arguments, gateway) {
-                Ok(result) => crate::gateway_protocol::jsonrpc_result(
-                    &id.unwrap_or(Value::Null),
-                    &call_tool_result(Ok(&result), true),
-                ),
-                Err(error) => crate::gateway_protocol::jsonrpc_result(
-                    &id.unwrap_or(Value::Null),
-                    &call_tool_result(Err(&error), true),
-                ),
+                Ok(mut result) => {
+                    merge_trace_fields(
+                        &mut result,
+                        &serde_json::json!({"request_id": id.clone().unwrap_or(Value::Null)}),
+                    );
+                    crate::gateway_protocol::jsonrpc_result(
+                        &id.unwrap_or(Value::Null),
+                        &call_tool_result(Ok(&result), true),
+                    )
+                }
+                Err(error) => {
+                    let mut trace = build_trace(name, &arguments, "failed");
+                    merge_trace_fields(
+                        &mut trace,
+                        &serde_json::json!({"request_id": id.clone().unwrap_or(Value::Null)}),
+                    );
+                    crate::gateway_protocol::jsonrpc_result(
+                        &id.unwrap_or(Value::Null),
+                        &call_tool_result_with_context(Err(&error), true, Some(&trace)),
+                    )
+                }
             }
         }
         _ => crate::gateway_protocol::jsonrpc_error(

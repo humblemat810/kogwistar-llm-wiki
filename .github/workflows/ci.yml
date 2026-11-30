@@ -17,10 +17,10 @@ concurrency:
 env:
   # The application imports these sibling repositories at runtime. Keep CI
   # aligned with the revisions used by publish-dockerhub.yml.
-  KOGWISTAR_REVISION: 9f36d88a8148e7a643fa72ca49f955228f17308d
-  KG_DOC_PARSER_REVISION: 76f38f9002b47ef07fda315e5cfa15d50d2eee45
-  OBSIDIAN_SINK_REVISION: 38591e3155e522845cb3c05c1c2db94665ac26ab
-  OBSIDIAN_SOURCE_REVISION: 416be6cb4343dfad2328f7ff5657795bbcb83a58
+  KOGWISTAR_REVISION: e73e639a3e4bb14e2d5fb4846dda5435bcef2330
+  KG_DOC_PARSER_REVISION: 89809f07c3f1b95fbe41f8fce7931585ab19598a
+  OBSIDIAN_SINK_REVISION: 7e741ad6978eee999dfef80c4146a67189e70e6f
+  OBSIDIAN_SOURCE_REVISION: 9af1f445511a668f11d5d4c4b29452ea92e4f727
 
 jobs:
   python-tests:
@@ -373,6 +373,80 @@ jobs:
             echo "### Resource Report Comparison" >> "$GITHUB_STEP_SUMMARY"
             echo "All four runtime resource reports were not available." >> "$GITHUB_STEP_SUMMARY"
           fi
+
+  mcp-container-smoke:
+    name: MCP container smoke (${{ matrix.target }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: python
+          - target: rust
+          - target: interop
+    env:
+      PYTHONPATH: ${{ github.workspace }}/kogwistar:${{ github.workspace }}/src
+    steps:
+      - name: Checkout application
+        uses: actions/checkout@v7
+
+      - name: Checkout pinned Kogwistar
+        uses: actions/checkout@v7
+        with:
+          repository: humblemat810/kogwistar
+          ref: ${{ env.KOGWISTAR_REVISION }}
+          path: kogwistar
+          persist-credentials: false
+
+      - name: Checkout pinned parser
+        uses: actions/checkout@v7
+        with:
+          repository: humblemat810/kg-doc-parser
+          ref: ${{ env.KG_DOC_PARSER_REVISION }}
+          path: kg-doc-parser
+          persist-credentials: false
+
+      - name: Checkout pinned Obsidian sink
+        uses: actions/checkout@v7
+        with:
+          repository: humblemat810/kogwistar-obsidian-sink
+          ref: ${{ env.OBSIDIAN_SINK_REVISION }}
+          path: kogwistar-obsidian-sink
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+          cache: pip
+
+      - name: Install MCP test client
+        run: python -m pip install "mcp>=2.2,<3" pytest pyyaml
+
+      - name: Run Python MCP container gate
+        if: matrix.target == 'python'
+        run: >-
+          python -m pytest tests/integration/test_python_mcp_container.py
+          -q -p no:cacheprovider --confcutdir=tests/integration --tb=short
+
+      - name: Run Rust MCP container gate
+        if: matrix.target == 'rust'
+        run: >-
+          python -m pytest tests/integration/test_rust_mcp_container.py
+          -q -p no:cacheprovider --confcutdir=tests/integration --tb=short
+
+      - name: Run interop MCP container and trace gates
+        if: matrix.target == 'interop'
+        run: >-
+          python -m pytest
+          tests/integration/test_interop_mcp_container.py
+          tests/integration/test_mcp_runtime_trace_parity.py
+          -q -p no:cacheprovider --confcutdir=tests/integration --tb=short
+
+      - name: Print interop container logs
+        if: always() && matrix.target == 'interop'
+        run: docker compose -f compose.interop.yml logs --no-color || true
 
   rust:
     name: Root Rust port checks

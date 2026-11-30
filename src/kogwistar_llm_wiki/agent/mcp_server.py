@@ -22,6 +22,7 @@ from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Protocol, cast
+from uuid import uuid4
 
 from kogwistar.json_types import JsonValue
 from mcp import types
@@ -475,6 +476,62 @@ def _tool_specs() -> tuple[tuple[str, str, JsonObject], ...]:
     )
 
 
+
+
+def _persistence_outcome(command: str) -> str:
+    if command in {
+        "ingest",
+        "reingest",
+        "confirm",
+        "memory_capture",
+        "multimodal_capture",
+        "multimodal_index",
+    }:
+        return "committed"
+    if command in {"maintain", "propose"}:
+        return "not_persisted"
+    return "not_applicable"
+
+
+def _trace_payload(
+    command: str,
+    arguments: Mapping[str, object],
+    context: object,
+    persistence_outcome: str,
+) -> JsonObject:
+    payload: JsonObject = {
+        "runtime": "python",
+        "command": command,
+        "workspace_id": cast(JsonValue, arguments.get("workspace_id")),
+        "trace_id": str(uuid4()),
+        "run_id": str(uuid4()),
+        "persistence_outcome": persistence_outcome,
+    }
+    request_id = getattr(context, "request_id", None)
+    if isinstance(request_id, (str, int)):
+        payload["request_id"] = request_id
+    return payload
+
+
+def _merge_trace_payload(result: JsonObject, trace: JsonObject) -> None:
+    for key, value in trace.items():
+        result.setdefault(key, value)
+
+
+def _error_call_result(
+    command: str,
+    arguments: Mapping[str, object],
+    context: object,
+    error: Exception,
+) -> types.CallToolResult:
+    trace = _trace_payload(command, arguments, context, "failed")
+    trace["error"] = str(error)
+    return _make_call_result(
+        content=[types.TextContent(type="text", text=str(error))],
+        structured_content=trace,
+        is_error=True,
+    )
+
 class AgentMcpServer:
     """Protocol adapter backed by the official MCP low-level server."""
 
@@ -552,8 +609,9 @@ class AgentMcpServer:
         return types.ListToolsResult(tools=list(self._tools))
 
     async def _handle_call_tool(
-        self, _context: object, params: types.CallToolRequestParams
+        self, context: object, params: types.CallToolRequestParams
     ) -> types.CallToolResult:
+        arguments = params.arguments or {}
         try:
             identity = self._authenticate_request()
             result = self._dispatch(
@@ -562,10 +620,14 @@ class AgentMcpServer:
                 identity=identity,
             )
         except Exception as exc:
-            return _make_call_result(
-                content=[types.TextContent(type="text", text=str(exc))],
-                is_error=True,
-            )
+            return _error_call_result(params.name, arguments, context, exc)
+        trace = _trace_payload(
+            params.name,
+            arguments,
+            context,
+            _persistence_outcome(params.name),
+        )
+        _merge_trace_payload(result, trace)
         return _make_call_result(
             content=[types.TextContent(type="text", text=json.dumps(result, indent=2))],
             structured_content=result,
@@ -586,10 +648,14 @@ class AgentMcpServer:
                 identity=identity,
             )
         except Exception as exc:
-            return _make_call_result(
-                content=[types.TextContent(type="text", text=str(exc))],
-                is_error=True,
-            )
+            return _error_call_result(name, arguments, None, exc)
+        trace = _trace_payload(
+            name,
+            arguments,
+            None,
+            _persistence_outcome(name),
+        )
+        _merge_trace_payload(result, trace)
         return _make_call_result(
             content=[types.TextContent(type="text", text=json.dumps(result, indent=2))],
             structured_content=result,

@@ -37,6 +37,15 @@ flowchart LR
     REGISTRY --> TOOLS[Same tool handlers]
 ```
 
+## Rust Runtime Compatibility
+
+The root Rust port exposes the same `/mcp` tool contract through its production
+TCP listener. CI validates it with the official MCP 2.x SDK client (2.3.0 in the
+current run) and with the legacy `2024-11-05` handshake. The current handshake
+lane uses `2025-11-25`. Rust accepts both `http` and `streamable-http` CLI
+transport names, isolates concurrent client sessions, and never starts a Python
+fallback inside the native container.
+
 ## Upgrade Order
 
 1. Upgrade and merge Kogwistar core 0.5.0.

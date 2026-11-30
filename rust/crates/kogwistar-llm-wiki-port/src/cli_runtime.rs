@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
@@ -128,6 +128,35 @@ impl InMemoryCliRuntime {
         Ok(document)
     }
 
+    pub fn search(&self, workspace_id: &str, query_text: &str) -> Result<Value, CliRuntimeError> {
+        let documents = self
+            .documents
+            .get(workspace_id)
+            .cloned()
+            .unwrap_or_default();
+        let query_lower = query_text.to_lowercase();
+        let nodes: Vec<Value> = documents
+            .iter()
+            .filter(|doc| {
+                let label = doc.node.label.to_lowercase();
+                let summary = doc.node.summary.to_lowercase();
+                label.contains(&query_lower) || summary.contains(&query_lower)
+            })
+            .map(|doc| {
+                json!({
+                    "id": doc.node.id,
+                    "label": doc.node.label,
+                    "payload": {
+                        "summary": doc.node.summary.clone(),
+                        "doc_id": doc.source_unit.source_document_id.clone(),
+                    },
+                    "doc_id": doc.source_unit.source_document_id.clone(),
+                })
+            })
+            .collect();
+        Ok(json!({ "nodes": nodes }))
+    }
+
     pub fn report(
         &self,
         workspace_id: &str,
@@ -188,6 +217,44 @@ impl InMemoryCliRuntime {
             "sample_edges": [],
             "notes": ["in-memory CLI runtime"],
         }))
+    }
+}
+
+impl InMemoryCliRuntime {
+    /// Serialize all documents to a JSON file for durable reopen.
+    pub fn save_to_path(&self, path: &str) -> Result<(), CliRuntimeError> {
+        let snapshot: BTreeMap<String, Vec<IngestedDocument>> = self
+            .documents
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect();
+        let encoded = serde_json::to_string_pretty(&snapshot)
+            .map_err(|error| CliRuntimeError::Io(error.to_string()))?;
+        // Write to a temp file then atomically rename so partial writes
+        // never become visible to readers.
+        let temp_path = format!("{path}.tmp");
+        std::fs::write(&temp_path, encoded.as_bytes())
+            .map_err(|error| CliRuntimeError::Io(error.to_string()))?;
+        std::fs::rename(&temp_path, path)
+            .map_err(|error| CliRuntimeError::Io(error.to_string()))?;
+        Ok(())
+    }
+
+    /// Load documents from a JSON file previously written by save_to_path.
+    pub fn load_from_path(path: &str) -> Result<Self, CliRuntimeError> {
+        let raw = std::fs::read_to_string(path)
+            .map_err(|error| CliRuntimeError::Io(error.to_string()))?;
+        let snapshot: BTreeMap<String, Vec<IngestedDocument>> =
+            serde_json::from_str(&raw).map_err(|error| CliRuntimeError::Io(error.to_string()))?;
+        let mut runtime = Self::default();
+        for (workspace_id, documents) in snapshot {
+            runtime
+                .documents
+                .entry(workspace_id)
+                .or_default()
+                .extend(documents);
+        }
+        Ok(runtime)
     }
 }
 

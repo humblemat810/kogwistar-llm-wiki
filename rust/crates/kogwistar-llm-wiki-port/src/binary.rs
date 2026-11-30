@@ -5,6 +5,7 @@ use serde_json::{json, Value};
 
 use crate::cli::{parse_cli_with_env, CliError};
 use crate::cli_runtime::{run_cli, CliRuntimeError, InMemoryCliRuntime};
+use crate::mcp_http_server::McpHttpServer;
 use crate::mcp_runtime::InMemoryMcpGateway;
 use crate::mcp_server::{handle_stdio_message, McpServerError};
 
@@ -80,6 +81,22 @@ pub fn run_cli_binary(
     let invocation = parse_cli_with_env(arguments, environment)?;
     if invocation.command == crate::cli::CliCommand::Mcp {
         let transport = invocation.first_argument("transport").unwrap_or("stdio");
+        if matches!(transport, "http" | "streamable-http") {
+            let host = invocation.first_argument("host").unwrap_or("0.0.0.0");
+            let port: u16 = invocation
+                .first_argument("port")
+                .unwrap_or("8780")
+                .parse()
+                .map_err(|_| CliRuntimeError::InvalidChoice("port", "invalid".into()))?;
+            let mut server = McpHttpServer::new(host, port);
+            let _bound_port = server.bind().map_err(CliRuntimeError::Io)?;
+            let gateway = InMemoryMcpGateway::default();
+            loop {
+                if let Err(e) = server.serve_forever(&gateway) {
+                    eprintln!("mcp http server error: {e}");
+                }
+            }
+        }
         if transport != "stdio" {
             return Err(CliRuntimeError::InvalidChoice("transport", transport.to_owned()).into());
         }

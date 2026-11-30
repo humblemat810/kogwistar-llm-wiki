@@ -13,6 +13,40 @@ use crate::multimodal_projection::{
 };
 use crate::project_memory::{MemoryService, MemoryServiceConfig};
 
+const READ_TOOLS: &[&str] = &[
+    "query",
+    "search",
+    "source",
+    "status",
+    "hypergraph_search",
+    "history",
+    "memory_recall",
+    "memory_review",
+    "multimodal_search",
+    "multimodal_status",
+];
+
+const WRITE_TOOLS: &[&str] = &[
+    "ingest",
+    "reingest",
+    "maintain",
+    "propose",
+    "confirm",
+    "memory_capture",
+    "multimodal_capture",
+    "multimodal_index",
+];
+
+pub fn tool_scope(name: &str) -> &'static str {
+    if READ_TOOLS.contains(&name) {
+        "read"
+    } else if WRITE_TOOLS.contains(&name) {
+        "write"
+    } else {
+        "none"
+    }
+}
+
 fn opt_str(arguments: &Value, name: &str) -> Option<String> {
     arguments
         .get(name)
@@ -66,6 +100,8 @@ pub struct InMemoryMcpGateway {
     runtime: Mutex<InMemoryCliRuntime>,
     memory: Mutex<MemoryService>,
     multimodal: Mutex<InMemoryMultimodalProjectionStore>,
+    auth_required: bool,
+    identity: Mutex<Option<crate::configuration::identity::LlmWikiIdentity>>,
 }
 
 impl InMemoryMcpGateway {
@@ -76,12 +112,64 @@ impl InMemoryMcpGateway {
                 MemoryServiceConfig::from_env_or_defaults(Some(true)),
             )),
             multimodal: Mutex::new(InMemoryMultimodalProjectionStore::default()),
+            auth_required: false,
+            identity: Mutex::new(None),
         }
+    }
+
+    pub fn with_auth(mut self, required: bool) -> Self {
+        self.auth_required = required;
+        self
+    }
+
+    pub fn with_identity(self, identity: crate::configuration::identity::LlmWikiIdentity) -> Self {
+        *self.identity.lock().expect("identity lock") = Some(identity);
+        self
+    }
+}
+
+impl InMemoryMcpGateway {
+    /// Enforce per-tool scope against the current identity.
+    /// Returns true when the request is authorized, false when denied.
+    fn authorize_request(&self, workspace_id: &str, scope: &str) -> Result<bool, String> {
+        if scope == "none" {
+            return Ok(true);
+        }
+        if !self.auth_required {
+            return Ok(true);
+        }
+        let identity = self
+            .identity
+            .lock()
+            .map_err(|error| format!("identity lock: {error}"))?;
+        let identity_ref = identity.as_ref();
+        let acl = Value::Object(serde_json::Map::new());
+        crate::configuration::identity::authorize(identity_ref, Some(workspace_id), scope, &acl)
+            .map(|_| true)
+            .map_err(|error| error.message)
     }
 }
 
 impl McpGateway for InMemoryMcpGateway {
     fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<Value, McpServerError> {
+        // Authorization gate: classify tool scope and enforce identity + workspace ACL.
+        let scope = tool_scope(name);
+        let workspace_id = arguments
+            .get("workspace_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if scope != "none" {
+            let auth = self
+                .authorize_request(&workspace_id, scope)
+                .map_err(|error| McpServerError::Gateway(error.to_string()))?;
+            if !auth {
+                return Err(McpServerError::Gateway(format!(
+                    "forbidden: scope '{scope}' required for tool '{name}'"
+                )));
+            }
+        }
         match name {
             "status" => {
                 let workspace_id = arguments
@@ -94,13 +182,85 @@ impl McpGateway for InMemoryMcpGateway {
                     .report(workspace_id, "all", "summary", 20)
                     .map_err(|error| McpServerError::Gateway(error.to_string()))
             }
-            "query" => Ok(json!({
-                "answer": {
-                    "text": "No matching knowledge yet.",
-                    "workspace_id": arguments.get("workspace_id").unwrap_or(&Value::Null),
-                },
-                "session_id": arguments.get("session_id").unwrap_or(&Value::Null),
-            })),
+            "query" => {
+                let runtime = self.runtime.lock().expect("runtime lock poisoned");
+                let workspace_id = arguments
+                    .get("workspace_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let query_text = arguments
+                    .get("query_text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let search_result = runtime
+                    .search(workspace_id, query_text)
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
+                let nodes = search_result
+                    .get("nodes")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                if nodes.is_empty() {
+                    Ok(json!({
+                        "answer": {
+                            "text": "No matching knowledge yet.",
+                            "workspace_id": workspace_id,
+                        },
+                        "session_id": arguments.get("session_id").unwrap_or(&Value::Null),
+                    }))
+                } else {
+                    let first = &nodes[0];
+                    let summary = first.get("summary").and_then(Value::as_str).unwrap_or("");
+                    let doc_id = first.get("doc_id").cloned().unwrap_or(Value::Null);
+                    Ok(json!({
+                        "answer": {
+                            "text": summary,
+                            "workspace_id": workspace_id,
+                            "doc_id": doc_id,
+                        },
+                        "session_id": arguments.get("session_id").unwrap_or(&Value::Null),
+                    }))
+                }
+            }
+            "search" => {
+                let runtime = self.runtime.lock().expect("runtime lock poisoned");
+                let workspace_id = arguments
+                    .get("workspace_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default()
+                    .trim()
+                    .to_owned();
+                let query_text = arguments
+                    .get("query_text")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let search_result = runtime
+                    .search(&workspace_id, query_text)
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
+                let nodes = search_result
+                    .get("nodes")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
+                let hits: Vec<Value> = nodes
+                    .iter()
+                    .map(|node| {
+                        json!({
+                            "label": node.get("label").cloned().unwrap_or(Value::Null),
+                            "summary": node.get("summary").cloned().unwrap_or(Value::Null),
+                            "doc_id": node.get("doc_id").cloned().unwrap_or(Value::Null),
+                        })
+                    })
+                    .collect();
+                Ok(json!({
+                    "command": "search",
+                    "workspace_id": workspace_id,
+                    "query_text": query_text,
+                    "nodes": nodes,
+                    "hits": hits,
+                    "count": hits.len(),
+                }))
+            }
             "ingest" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
                 let source_uri = req_str(arguments, "source_uri")?;
@@ -136,20 +296,6 @@ impl McpGateway for InMemoryMcpGateway {
                     "source_document_id": document.source_unit.source_document_id,
                     "revision_id": document.source_unit.revision_id,
                     "status": "ingested",
-                }))
-            }
-            "search" => {
-                let workspace_id = req_str(arguments, "workspace_id")?;
-                let query_text = opt_str(arguments, "query_text").unwrap_or_default();
-                let mode =
-                    opt_str(arguments, "retrieval_mode").unwrap_or_else(|| "auto".to_owned());
-                Ok(json!({
-                    "command": "search",
-                    "workspace_id": workspace_id,
-                    "query_text": query_text,
-                    "mode": mode,
-                    "hits": [],
-                    "count": 0,
                 }))
             }
             "source" => {

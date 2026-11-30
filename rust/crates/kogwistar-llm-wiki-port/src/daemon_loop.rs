@@ -76,6 +76,49 @@ impl DaemonLoop {
         self.stop();
         count
     }
+
+    /// Mirrors Python BaseWorker.run_forever error-resilient supervision loop
+    /// from src/kogwistar_llm_wiki/worker.py: catch every poll error, log it
+    /// through on_error, continue the loop, and sleep poll_interval_secs
+    /// between iterations. Returns the number of successful iterations.
+    /// The max_iterations bound applies to the total number of poll attempts,
+    /// including errors, not just successful iterations.
+    pub fn run_forever_pass<F, E>(
+        &self,
+        mut poll: F,
+        mut on_error: E,
+        sleep_between_polls: impl Fn(f64),
+    ) -> usize
+    where
+        F: FnMut() -> Result<bool, String>,
+        E: FnMut(&str),
+    {
+        let mut count = 0usize;
+        let mut iterations = 0usize;
+        self.start();
+        while self.is_running() {
+            if let Some(max) = self.max_iterations {
+                if iterations >= max {
+                    break;
+                }
+            }
+            match poll() {
+                Ok(true) => {
+                    count += 1;
+                    iterations += 1;
+                    sleep_between_polls(self.poll_interval_secs);
+                }
+                Ok(false) => break,
+                Err(message) => {
+                    on_error(&message);
+                    iterations += 1;
+                    sleep_between_polls(self.poll_interval_secs);
+                }
+            }
+        }
+        self.stop();
+        count
+    }
 }
 
 /// Mirrors Python  (grouped maintenance daemon runtime).
@@ -239,5 +282,78 @@ mod tests {
     fn daemon_loop_instance_id() {
         let loop_ = DaemonLoop::new(10.0);
         assert!(!loop_.instance_id().is_empty());
+    }
+
+    #[test]
+    fn run_forever_pass_recovers_from_poll_errors() {
+        let loop_ = DaemonLoop::new(10.0).with_max_iterations(5);
+        let mut calls = 0usize;
+        let errors: std::sync::Arc<std::sync::Mutex<Vec<String>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let errors_for_poll = errors.clone();
+        let count = loop_.run_forever_pass(
+            || {
+                calls += 1;
+                if calls == 2 {
+                    return Err("poll blew up".to_owned());
+                }
+                Ok(true)
+            },
+            move |message| {
+                errors_for_poll
+                    .lock()
+                    .expect("error log lock")
+                    .push(message.to_owned());
+            },
+            |_| {},
+        );
+        assert_eq!(count, 4);
+        assert_eq!(
+            errors.lock().expect("error log lock").as_slice(),
+            ["poll blew up"]
+        );
+        assert!(!loop_.is_running());
+    }
+
+    #[test]
+    fn run_forever_pass_stops_when_poll_reports_done() {
+        let loop_ = DaemonLoop::new(10.0);
+        let mut calls = 0usize;
+        let count = loop_.run_forever_pass(
+            || {
+                calls += 1;
+                Ok(calls < 3)
+            },
+            |message| {
+                let _ = message;
+            },
+            |_| {},
+        );
+        assert_eq!(count, 2);
+        assert!(!loop_.is_running());
+    }
+
+    #[test]
+    fn run_forever_pass_sleeps_between_iterations() {
+        let loop_ = DaemonLoop::new(2.5).with_max_iterations(3);
+        let sleeps: std::sync::Arc<std::sync::Mutex<Vec<f64>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sleeps_for_poll = sleeps.clone();
+        let count = loop_.run_forever_pass(
+            || Ok(true),
+            |message| {
+                let _ = message;
+            },
+            move |interval| {
+                sleeps_for_poll
+                    .lock()
+                    .expect("sleep log lock")
+                    .push(interval);
+            },
+        );
+        assert_eq!(count, 3);
+        let recorded = sleeps.lock().expect("sleep log lock");
+        assert_eq!(recorded.as_slice(), [2.5, 2.5, 2.5]);
+        assert!(!loop_.is_running());
     }
 }
