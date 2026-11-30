@@ -1,0 +1,43 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import yaml
+
+
+WORKFLOW = Path(".github/workflows/ci.yml")
+
+
+def _workflow() -> dict[str, object]:
+    return yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))
+
+
+def test_ci_declares_supported_python_and_rust_contract_gates() -> None:
+    workflow = _workflow()
+    jobs = workflow["jobs"]
+    python_matrix = jobs["python-tests"]["strategy"]["matrix"]["include"]
+    assert {
+        "cpython312",
+        "cpython313",
+        "cpython314",
+        "pypy311",
+    } <= {entry["label"] for entry in python_matrix}
+    rust_steps = jobs["rust"]["steps"]
+    assert any(
+        step.get("run") == "cargo test --workspace --all-targets --locked"
+        for step in rust_steps
+    )
+
+
+def test_ci_declares_reproducible_mcp_container_matrix() -> None:
+    workflow = _workflow()
+    jobs = workflow["jobs"]
+    container_job = jobs["mcp-container-smoke"]
+    matrix = container_job["strategy"]["matrix"]["include"]
+    assert {entry["target"] for entry in matrix} == {"python", "rust", "interop"}
+    steps = container_job["steps"]
+    commands = [step.get("run", "") for step in steps]
+    assert any("test_python_mcp_container.py" in command for command in commands)
+    assert any("test_rust_mcp_container.py" in command for command in commands)
+    assert any("test_interop_mcp_container.py" in command for command in commands)
+    assert any("docker compose" in command for command in commands)

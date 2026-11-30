@@ -1,40 +1,54 @@
-﻿# RMP-10: Interop container mode — Python + Rust at declared seams.
-# Both containers serve the same MCP tool surface; the Python container
-# handles LLM-heavy operations while the Rust container handles durable
-# graph mutations. Shared volume ensures durable data visibility.
-
-version: "3.9"
+# RMP-10: Python and Rust MCP runtimes with explicit protocol seams.
 
 services:
   python-mcp:
     build:
       context: .
       dockerfile: Dockerfile
-    container_name: llm-wiki-python-mcp
+    command:
+      - llm-wiki
+      - mcp
+      - --transport
+      - streamable-http
+      - --port
+      - "8780"
+      - --host
+      - 0.0.0.0
+      - --workspace
+      - rmp-interop
     ports:
-      - "18765:8765"
+      - "18765:8780"
     environment:
-      - KOGWISTAR_LLM_WIKI_RUST=python
-      - LLM_WIKI_AUTH_MODE=disabled
-    command: ["mcp"]
+      KOGWISTAR_LLM_WIKI_RUST: python
+      LLM_WIKI_AUTH_MODE: disabled
+    volumes:
+      - python-data:/var/lib/llm-wiki
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)"]
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import socket;
+          socket.create_connection(('127.0.0.1', 8780), 3).close()
       interval: 5s
       timeout: 3s
-      retries: 3
+      retries: 12
 
   rust-mcp:
     build:
       context: .
       dockerfile: Dockerfile.rust
-    container_name: llm-wiki-rust-mcp
     ports:
       - "18780:8780"
     environment:
-      - KOGWISTAR_LLM_WIKI_RUST=native
-      - RUST_LOG=info
+      KOGWISTAR_LLM_WIKI_RUST: rust
+      RUST_LOG: info
     healthcheck:
-      test: ["CMD", "sh", "-c", "test -f /proc/1/status"]
+      test: ["CMD-SHELL", "grep -q mcp-server /proc/1/comm"]
       interval: 5s
       timeout: 3s
-      retries: 3
+      retries: 12
+
+volumes:
+  python-data:

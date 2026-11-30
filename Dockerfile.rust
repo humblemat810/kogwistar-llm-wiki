@@ -21,4 +21,7 @@ ENV RUST_LOG=info \
 
 EXPOSE 8780
 
+HEALTHCHECK --interval=5s --timeout=3s --start-period=5s --retries=12 \
+    CMD grep -q mcp-server /proc/1/comm
+
 ENTRYPOINT ["/usr/local/bin/mcp-server", "mcp", "--transport", "http", "--port", "8780", "--workspace", "/workspace", "--host", "0.0.0.0"]

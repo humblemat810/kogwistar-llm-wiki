@@ -140,8 +140,9 @@ RUN python -c "from mcp.server.lowlevel import Server; Server('build-import-chec
 
 EXPOSE 8765 8780
 
-HEALTHCHECK --interval=20s --timeout=5s --start-period=30s --retries=5 \
-    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)"
+HEALTHCHECK --interval=5s --timeout=5s --start-period=10s --retries=12 \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/healthz', timeout=3)" \
+    || python -c "import socket; socket.create_connection(('127.0.0.1', 8780), 3).close()"
 
 ENTRYPOINT ["python", "-m", "kogwistar_llm_wiki.container_entrypoint"]
 CMD ["llm-wiki", "--help"]

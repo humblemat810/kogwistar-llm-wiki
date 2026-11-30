@@ -1,63 +1,140 @@
-import json 
-import subprocess  
-import time  
-import urllib.request  
-import pytest  
-PYTHON_PORT = 18770  
-RUST_PORT = 18771  
-PYTHON_IMAGE = 'kogwistar-llm-wiki-python-trace-parity'  
-RUST_IMAGE = 'kogwistar-llm-wiki-rust-trace-parity' 
-def _mcp_call(port, method, params, call_id=1):  
-    body = json.dumps({'jsonrpc': '2.0', 'id': call_id, 'method': method, 'params': params})  
-    req = urllib.request.Request(f'http://127.0.0.1:{port}/mcp', data=body.encode(), headers={'Content-Type': 'application/json'})  
-    return json.loads(urllib.request.urlopen(req, timeout=10).read())  
-PYTHON_PORT = 18770 
-@pytest.mark.integration  
-@pytest.mark.docker  
-class TestMcpRuntimeTraceParity:  
-    'RMP-12: correlated trace identifiers across Python and Rust runtimes.'  
-    @pytest.fixture(scope='class')  
-    def containers(self, request):  
-        'Build and start both containers.'  
-        subprocess.run(['docker', 'build', '-f', 'Dockerfile', '-t', PYTHON_IMAGE, '.'], check=True, capture_output=True)  
-        subprocess.run(['docker', 'build', '-f', 'Dockerfile.rust', '-t', RUST_IMAGE, '.'], check=True, capture_output=True)  
-        py_id = subprocess.run(['docker', 'run', '-d', '--rm', '-p', f'{PYTHON_PORT}:8780', '-e', 'KOGWISTAR_LLM_WIKI_RUST=python', PYTHON_IMAGE, 'llm-wiki', 'mcp', '--transport', 'http', '--port', '8780', '--host', '0.0.0.0', '--workspace', 'trace-ws'], check=True, capture_output=True, text=True).stdout.strip()  
-        rust_id = subprocess.run(['docker', 'run', '-d', '--rm', '-p', f'{RUST_PORT}:8780', '-e', 'KOGWISTAR_LLM_WIKI_RUST=native', RUST_IMAGE], check=True, capture_output=True, text=True).stdout.strip()  
-        time.sleep(3)  
-        yield {'python': py_id, 'rust': rust_id}  
-        subprocess.run(['docker', 'stop', py_id], capture_output=True)  
-        subprocess.run(['docker', 'stop', rust_id], capture_output=True) 
-    def _assert_trace_fields(self, result, runtime_label):  
-        'Every trace-bearing response must carry runtime, command, workspace_id.'  
-        assert isinstance(result, dict), f'expected dict result, got {type(result)}'  
-        assert result.get('runtime') == runtime_label, f'runtime label mismatch: {result.get(\"runtime\")} != {runtime_label}'  
-        assert 'command' in result, 'trace must include command'  
-        assert 'workspace_id' in result, 'trace must include workspace_id' 
-    def test_success_trace_has_runtime_and_tool(self, containers):  
-        'Ingest success returns trace with runtime label and tool name.'  
-        for port, label in ((PYTHON_PORT, 'python'), (RUST_PORT, 'rust')):  
-            result = _mcp_call(port, 'tools/call', {'name': 'ingest', 'arguments': {'workspace_id': 'trace-ws', 'source_uri': 'file:///trace-parity.md', 'title': 'Trace parity source', 'raw_text': 'trace parity evidence'}}, call_id=1)  
-            assert result.get('result', {}).get('isError') is False, f'{label} ingest failed: {result}'  
-            self._assert_trace_fields(result.get('result', {}), label) 
-    def test_denial_trace_reports_unknown_tool(self, containers):  
-        'Unknown tool returns error trace without hiding the failure.'  
-        for port, label in ((PYTHON_PORT, 'python'), (RUST_PORT, 'rust')):  
-            result = _mcp_call(port, 'tools/call', {'name': 'nonexistent_tool_xyz', 'arguments': {}}, call_id=2)  
-            assert result.get('error') is not None or result.get('result', {}).get('isError') is True, f'{label} unknown tool must error: {result}'  
-    def test_persistence_failure_trace_surfaces_error(self, containers):  
-        'Missing required argument triggers explicit error trace.'  
-        for port, label in ((PYTHON_PORT, 'python'), (RUST_PORT, 'rust')):  
-            result = _mcp_call(port, 'tools/call', {'name': 'ingest', 'arguments': {'workspace_id': 'trace-ws'}}, call_id=3)  
-            assert result.get('error') is not None or result.get('result', {}).get('isError') is True, f'{label} missing arg must error: {result}' 
-    def test_cross_workspace_trace_isolation(self, containers):  
-        'Search in one workspace does not leak trace data from another.'  
-        rust_result = _mcp_call(RUST_PORT, 'tools/call', {'name': 'search', 'arguments': {'workspace_id': 'other-ws', 'query_text': 'trace parity evidence'}}, call_id=4)  
-        search_result = rust_result.get('result', {})  
-        assert search_result.get('count', 0) == 0, f\"cross-workspace search must return 0, got {search_result.get('count')}\"  
-        self._assert_trace_fields(search_result, 'rust')  
-    def test_trace_runtime_label_matches_selection(self, containers):  
-        'Python container reports python runtime, Rust container reports rust runtime.'  
-        py_init = _mcp_call(PYTHON_PORT, 'initialize', {}, call_id=5)  
-        rust_init = _mcp_call(RUST_PORT, 'initialize', {}, call_id=6)  
-        assert py_init['result']['serverInfo']['name'] == 'llm-wiki'  
-        assert rust_init['result']['serverInfo']['name'] == 'llm-wiki' 
+from __future__ import annotations
+
+import subprocess
+from typing import Any
+
+import pytest
+
+from tests._helpers.mcp_http import McpHttpClient
+
+COMPOSE_FILE = "compose.interop.yml"
+PORTS = {"python": 18765, "rust": 18780}
+
+
+def _compose(*args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["docker", "compose", "-f", COMPOSE_FILE, *args],
+        check=check,
+        capture_output=True,
+        text=True,
+    )
+
+
+@pytest.fixture(scope="class")
+def trace_containers():
+    _compose("down", "-v", "--remove-orphans", check=False)
+    try:
+        _compose("up", "-d", "--build")
+        urls = {
+            label: f"http://127.0.0.1:{port}/mcp"
+            for label, port in PORTS.items()
+        }
+        for url in urls.values():
+            McpHttpClient(url).wait_until_ready(timeout=90)
+        yield urls
+    finally:
+        logs = _compose("logs", "--no-color", check=False)
+        if logs.stdout.strip():
+            print(logs.stdout)
+        _compose("down", "-v", "--remove-orphans", check=False)
+
+
+def _result(response: dict[str, Any]) -> dict[str, Any]:
+    payload = response["payload"]
+    return payload.get("result", payload)
+
+
+def _structured(response: dict[str, Any]) -> dict[str, Any]:
+    result = _result(response)
+    structured = result.get("structuredContent", result)
+    assert isinstance(structured, dict)
+    return structured
+
+
+@pytest.mark.integration
+@pytest.mark.docker
+class TestMcpRuntimeTraceParity:
+    def test_success_trace_has_runtime_request_run_and_tool(self, trace_containers):
+        for label, url in trace_containers.items():
+            client = McpHttpClient(url)
+            client.initialize("2025-11-25")
+            response = client.call_tool(
+                "ingest",
+                {
+                    "workspace_id": "trace-ws",
+                    "source_uri": f"https://example.com/{label}-trace.md",
+                    "title": "Trace parity source",
+                    "raw_text": "trace parity evidence",
+                },
+                call_id=101,
+            )
+            result = _result(response)
+            assert result["isError"] is False
+            structured = _structured(response)
+            assert structured["runtime"] == label
+            assert structured["command"] == "ingest"
+            assert structured["workspace_id"] == "trace-ws"
+            assert structured["request_id"] == 101
+            assert structured["trace_id"]
+            assert structured["run_id"]
+            assert structured["persistence_outcome"] == "committed"
+
+    def test_denial_trace_does_not_hide_failure(self, trace_containers):
+        for label, url in trace_containers.items():
+            client = McpHttpClient(url)
+            client.initialize("2025-11-25")
+            response = client.call_tool(
+                "nonexistent_tool_xyz",
+                {},
+                call_id=102,
+            )
+            result = _result(response)
+            assert result.get("error") is not None or result.get("isError") is True
+            structured = result.get("structuredContent")
+            if isinstance(structured, dict):
+                assert structured["runtime"] == label
+                assert structured["request_id"] == 102
+                assert structured["persistence_outcome"] == "failed"
+
+    def test_persistence_failure_does_not_hide_failure(self, trace_containers):
+        for label, url in trace_containers.items():
+            client = McpHttpClient(url)
+            client.initialize("2025-11-25")
+            response = client.call_tool(
+                "ingest",
+                {"workspace_id": "trace-ws"},
+                call_id=103,
+            )
+            result = _result(response)
+            assert result.get("error") is not None or result.get("isError") is True
+            structured = result.get("structuredContent")
+            if isinstance(structured, dict):
+                assert structured["runtime"] == label
+                assert structured["request_id"] == 103
+                assert structured["persistence_outcome"] == "failed"
+
+    def test_cross_workspace_trace_isolation(self, trace_containers):
+        client = McpHttpClient(trace_containers["rust"])
+        client.initialize("2025-11-25")
+        response = client.call_tool(
+            "search",
+            {"workspace_id": "other-ws", "query_text": "trace parity evidence"},
+            call_id=104,
+        )
+        structured = _structured(response)
+        assert structured["count"] == 0
+        assert structured["workspace_id"] == "other-ws"
+        assert structured["runtime"] == "rust"
+
+    def test_trace_runtime_label_matches_selection(self, trace_containers):
+        for label, url in trace_containers.items():
+            client = McpHttpClient(url)
+            client.initialize("2025-11-25")
+            response = client.call_tool(
+                "status",
+                {"workspace_id": "trace-ws"},
+                call_id=105,
+            )
+            structured = _structured(response)
+            assert structured["runtime"] == label
+            assert structured["command"] == "status"
