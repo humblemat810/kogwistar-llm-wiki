@@ -36,6 +36,16 @@ def test_ci_declares_reproducible_mcp_container_matrix() -> None:
     matrix = container_job["strategy"]["matrix"]["include"]
     assert {entry["target"] for entry in matrix} == {"python", "rust", "interop"}
     steps = container_job["steps"]
+    pinned_checkouts = {
+        step["with"]["path"]: step["with"]["repository"]
+        for step in steps
+        if step.get("name", "").startswith("Checkout pinned")
+    }
+    assert pinned_checkouts == {
+        "kogwistar": "humblemat810/kogwistar",
+        "kg-doc-parser": "humblemat810/kg-doc-parser",
+        "kogwistar-obsidian-sink": "humblemat810/kogwistar-obsidian-sink",
+    }
     commands = [step.get("run", "") for step in steps]
     assert any("test_python_mcp_container.py" in command for command in commands)
     assert any("test_rust_mcp_container.py" in command for command in commands)
