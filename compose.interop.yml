@@ -21,8 +21,6 @@ services:
     environment:
       KOGWISTAR_LLM_WIKI_RUST: python
       LLM_WIKI_AUTH_MODE: disabled
-    volumes:
-      - python-data:/var/lib/llm-wiki
     healthcheck:
       test:
         - CMD
@@ -49,6 +47,3 @@ services:
       interval: 5s
       timeout: 3s
       retries: 12
-
-volumes:
-  python-data:

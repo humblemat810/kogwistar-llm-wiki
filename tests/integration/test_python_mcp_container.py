@@ -28,6 +28,14 @@ class PythonContainer:
         return f"http://127.0.0.1:{MCP_PORT}/mcp"
 
     def stop(self) -> None:
+        logs = subprocess.run(
+            ["docker", "logs", self.container_id],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        if logs.stdout.strip():
+            print(logs.stdout)
         subprocess.run(
             ["docker", "stop", "-t", "10", self.container_id],
             check=False,
@@ -47,7 +55,6 @@ class PythonContainer:
                 "docker",
                 "run",
                 "-d",
-                "--rm",
                 "-p",
                 f"{MCP_PORT}:8780",
                 "--mount",
@@ -73,8 +80,32 @@ class PythonContainer:
             text=True,
         )
         self.container_id = result.stdout.strip()
-        McpHttpClient(self.url).wait_until_ready(timeout=90)
-        _wait_until_healthy(self.container_id)
+        try:
+            McpHttpClient(self.url).wait_until_ready(timeout=90)
+            _wait_until_healthy(self.container_id)
+        except Exception as error:
+            state = subprocess.run(
+                [
+                    "docker",
+                    "inspect",
+                    "--format",
+                    "{{.State.Status}} {{.State.ExitCode}} {{.State.Error}}",
+                    self.container_id,
+                ],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            logs = subprocess.run(
+                ["docker", "logs", self.container_id],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+            raise RuntimeError(
+                f"Python MCP container failed to start: {state.stdout.strip()}\n"
+                f"{logs.stdout}{logs.stderr}"
+            ) from error
 
 
 @pytest.fixture(scope="class")
@@ -92,19 +123,31 @@ def python_container():
         capture_output=True,
         text=True,
     )
+    subprocess.run(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "--user",
+            "0",
+            "--entrypoint",
+            "chown",
+            "--volume",
+            f"{volume_name}:/var/lib/llm-wiki",
+            IMAGE_NAME,
+            "-R",
+            "10001:10001",
+            "/var/lib/llm-wiki",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
     container = PythonContainer(container_id="", volume_name=volume_name)
     try:
         container.start()
         yield container
     finally:
-        logs = subprocess.run(
-            ["docker", "logs", container.container_id],
-            check=False,
-            capture_output=True,
-            text=True,
-        )
-        if logs.stdout.strip():
-            print(logs.stdout)
         container.stop()
         subprocess.run(
             ["docker", "volume", "rm", "-f", volume_name],
