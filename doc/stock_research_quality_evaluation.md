@@ -4,7 +4,7 @@
 
 This evaluation covers the `stock-research` workspace only. The deployment uses
 the combined REST, Streamable MCP, and maintenance service with PostgreSQL/
-pgvector and Grafana. No email service is part of this deployment.
+pgvector and Grafana. No source-specific messaging service is part of this deployment.
 
 The ingested topic is NVIDIA, AMD, AI infrastructure, machine learning,
 accelerators, chips, and public-company finance. Source material is stored in

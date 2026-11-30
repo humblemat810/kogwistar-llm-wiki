@@ -1,6 +1,6 @@
 ﻿# Rust Parity Audit — kogwistar-llm-wiki (M5/M6)
 
-Scope: root repo rust port only (`rust/`). Do NOT touch vendored `kogwistar/`, `kg-doc-parser/`, obsidian source/sink, email-plugin. llm-wiki Python source is unchanged; Rust port adds mirror modules + tests.
+Scope: root repo rust port only (`rust/`). Do NOT touch vendored `kogwistar/`, `kg-doc-parser/`, obsidian source/sink, or source-specific plugins. llm-wiki Python source is unchanged; Rust port adds mirror modules + tests.
 
 CI baseline (from `rust/`): `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace` all pass.
 

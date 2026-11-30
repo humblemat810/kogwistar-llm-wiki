@@ -2,7 +2,7 @@
 
 Root repo: C:\Users\chanh\Documents\kogwistar-llm-wiki (branch fix/update-parser-sink-pins)
 Rust workspace: rust/
-Scope: root repo rust port only. Do NOT touch vendored kogwistar/, kg-doc-parser/, obsidian source/sink, email-plugin.
+Scope: root repo rust port only. Do NOT touch vendored kogwistar/, kg-doc-parser/, obsidian source/sink, or source-specific plugins.
 
 CI baseline (from rust/): `cargo fmt --all -- --check`, Rust 1.91.1 `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --all-targets --locked` all pass. GitHub Actions CI run `46396575721` also passes the Python/Rust/interop Docker matrix.
 

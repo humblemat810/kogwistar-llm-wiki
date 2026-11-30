@@ -1,7 +1,7 @@
 ﻿# ADR Grant Plan — kogwistar-llm-wiki Rust Port (M5–M7)
 
 ## Decision
-Execute the Rust port of `kogwistar-llm-wiki` (root repo, branch `rustport`, `rust/`) only. Do NOT rewrite `kogwistar-core` (llm-wiki Python source) unless a Rust-equivalent capability is genuinely missing. Do NOT touch vendored `kogwistar/`, `kg-doc-parser/`, obsidian source/sink, email-plugin unless a separate, explicit audit grants it.
+Execute the Rust port of `kogwistar-llm-wiki` (root repo, branch `rustport`, `rust/`) only. Do NOT rewrite `kogwistar-core` (llm-wiki Python source) unless a Rust-equivalent capability is genuinely missing. Do NOT touch vendored `kogwistar/`, `kg-doc-parser/`, obsidian source/sink, or source-specific plugins unless a separate, explicit audit grants it.
 
 ## Granted scope (this repo)
 
@@ -10,7 +10,7 @@ Execute the Rust port of `kogwistar-llm-wiki` (root repo, branch `rustport`, `ru
 | `rust/` Rust port modules + tests | Yes (M1–M7) | — |
 | `doc/rust_port_tracklist.md`, `doc/rust_parity_audit.md` | Yes | — |
 | `src/kogwistar_llm_wiki/` Python source | No | Do not change llm-wiki Python |
-| Vendored `kogwistar/`, `kg-doc-parser/`, obsidian source/sink, email-plugin | No (read-only audit only) | No changes without separate grant |
+| Vendored `kogwistar/`, `kg-doc-parser/`, obsidian source/sink, source-specific plugins | No (read-only audit only) | No changes without separate grant |
 
 ## Milestone plan
 
