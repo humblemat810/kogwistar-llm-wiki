@@ -51,3 +51,11 @@ def test_ci_declares_reproducible_mcp_container_matrix() -> None:
     assert any("test_rust_mcp_container.py" in command for command in commands)
     assert any("test_interop_mcp_container.py" in command for command in commands)
     assert any("docker compose" in command for command in commands)
+    pytest_commands = [
+        command for command in commands if "python -m pytest" in command
+    ]
+    assert len(pytest_commands) == 3
+    assert all(
+        "--confcutdir=tests/integration" in command
+        for command in pytest_commands
+    )

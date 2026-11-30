@@ -428,13 +428,13 @@ jobs:
         if: matrix.target == 'python'
         run: >-
           python -m pytest tests/integration/test_python_mcp_container.py
-          -q -p no:cacheprovider --tb=short
+          -q -p no:cacheprovider --confcutdir=tests/integration --tb=short
 
       - name: Run Rust MCP container gate
         if: matrix.target == 'rust'
         run: >-
           python -m pytest tests/integration/test_rust_mcp_container.py
-          -q -p no:cacheprovider --tb=short
+          -q -p no:cacheprovider --confcutdir=tests/integration --tb=short
 
       - name: Run interop MCP container and trace gates
         if: matrix.target == 'interop'
@@ -442,7 +442,7 @@ jobs:
           python -m pytest
           tests/integration/test_interop_mcp_container.py
           tests/integration/test_mcp_runtime_trace_parity.py
-          -q -p no:cacheprovider --tb=short
+          -q -p no:cacheprovider --confcutdir=tests/integration --tb=short
 
       - name: Print interop container logs
         if: always() && matrix.target == 'interop'
