@@ -6,6 +6,7 @@ import yaml
 
 
 WORKFLOW = Path(".github/workflows/ci.yml")
+CORE_REVISION = "e73e639a3e4bb14e2d5fb4846dda5435bcef2330"
 
 
 def _workflow() -> dict[str, object]:
@@ -27,6 +28,21 @@ def test_ci_declares_supported_python_and_rust_contract_gates() -> None:
         step.get("run") == "cargo test --workspace --all-targets --locked"
         for step in rust_steps
     )
+
+
+
+def test_workflows_pin_the_bumped_kogwistar_core() -> None:
+    workflow_files = sorted(Path(".github/workflows").glob("*.yml"))
+    pinned_workflows = [
+        path
+        for path in workflow_files
+        if "KOGWISTAR_REVISION" in path.read_text(encoding="utf-8")
+    ]
+    assert pinned_workflows
+    for path in pinned_workflows:
+        content = path.read_text(encoding="utf-8")
+        assert CORE_REVISION in content, path
+        assert "9f36d88a8148e7a643fa72ca49f955228f17308d" not in content, path
 
 
 def test_ci_declares_reproducible_mcp_container_matrix() -> None:
