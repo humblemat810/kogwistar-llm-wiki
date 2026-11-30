@@ -4,7 +4,7 @@ Root repo: C:\Users\chanh\Documents\kogwistar-llm-wiki (branch fix/update-parser
 Rust workspace: rust/
 Scope: root repo rust port only. Do NOT touch vendored kogwistar/, kg-doc-parser/, obsidian source/sink, email-plugin.
 
-CI baseline (from rust/): cargo fmt --all -- --check, cargo clippy --workspace --all-targets -- -D warnings, cargo test --workspace all pass.
+CI baseline (from rust/): `cargo fmt --all -- --check`, Rust 1.91.1 `cargo clippy --workspace --all-targets --locked -- -D warnings`, and `cargo test --workspace --all-targets --locked` all pass. GitHub Actions CI run `46396575721` also passes the Python/Rust/interop Docker matrix.
 
 Python fallback contracts live in src/kogwistar_llm_wiki/. Each Rust slice mirrors a Python contract and adds a Rust test before expanding the next module.
 
@@ -17,7 +17,7 @@ Python fallback contracts live in src/kogwistar_llm_wiki/. Each Rust slice mirro
 | M3 | Recovery isolation: checkpoint fallback, service-health repair actions, workspace-filtered run-history contracts | done |
 | M4 | Workbench: bounded lens projections, semantic-lens snapshots, cockpit action/patch proposal validation, review artifacts | done |
 | M5 | Larger parity slices: embedding adapters, runtime contracts, multimodal projections, grounding, source-unit handling, archive restore/event-chain, disambiguation, service ops, reconciliation, patch policy, codex bridge, structured runner, compose TUI, project-memory APIs, daemon/projection/maintenance lifecycle loops | done |
-| M6 | Full rust parity audit + CI gates (fmt/clippy/test green) | open | RMP-04 no production Rust HTTP listener; RMP-09 Docker entrypoint runs Postgres not MCP server; RMP-10 not started; RMP-12 PASS; RMP-13 in progress
+| M6 | Full rust parity audit + CI gates (fmt/clippy/test green) | done | RMP-04/08/09/10/12/13 closed with live TCP, official MCP 2.x, Python/Rust containers, compose interop, trace parity, and successful GitHub Actions run `46396575721`. |
 | M7 | Version bump + publish new package to PyPI so downstream can pip install | done |
 | M9 | End-to-end Rust CLI + MCP server pathway: command parser, dispatch contracts, MCP tool registry/auth/transport, daemon/longrun/otel support | done |
 | M11 | Remaining Python-only contracts: parsing durable I/O, maintenance migration, daemons supervision, workbench HTTP/API/background, embeddings remote I/O, configuration bearer/JWT, cli runtime, agent host + MCP server, container entrypoint, otel, projections worker_impl | done |
@@ -47,12 +47,12 @@ Each tasklet: ID | description | Rust file(s) | test gate | status
 - T11.17 | agent MCP server (SDK adapter transport dispatch) | mcp_server.rs, mcp_runtime.rs | tests/mcp_*.rs | done
 
 
-### M12 � container + tracing + CI closure (open)
+### M12 — container + tracing + CI closure (done)
 
-- T12.1 | container entrypoint serves MCP HTTP server on port 8780 | container_entrypoint.rs, mcp_http_server.rs | scripts/smoke_rust_mcp_container.ps1, tests/integration/test_rust_mcp_container.py | open
-- T12.2 | MCP tracing parity: correlated trace/run/tool IDs across success/denial/failure/interop | mcp_tracing.rs | tests/mcp_tracing.rs, tests/integration/test_mcp_runtime_trace_parity.py | Rust PASS (mcp_tracing); Python parity test added
-- T12.3 | CI Docker matrix: Python/Rust/interop container build+smoke | .github/workflows/ | Docker runner jobs | in progress
+- T12.1 | container entrypoint serves MCP HTTP server on port 8780 | container_entrypoint.rs, mcp_http_server.rs | scripts/smoke_rust_mcp_container.ps1, tests/integration/test_rust_mcp_container.py | done — 5/5 Rust-container selectors pass; official MCP 2.x lifecycle and legacy/current handshakes pass
+- T12.2 | MCP tracing parity: correlated trace/run/tool IDs across success/denial/failure/interop | mcp_server.rs, mcp_tracing.rs | tests/mcp_tracing.rs, tests/integration/test_mcp_runtime_trace_parity.py | done — 5/5 Rust, 2/2 Python SDK, and 5/5 container trace selectors pass
+- T12.3 | CI Docker matrix: Python/Rust/interop container build+smoke | .github/workflows/ci.yml | tests/integration/test_rmp_ci_contract.py, GitHub Actions run `46396575721` | done — local contract 3/3; all Python, Rust, and interop runner lanes pass
 
 ## Coarse worklist (addition)
 
-| M12 | Container MCP server, tracing parity, CI Docker matrix | open |
+| M12 | Container MCP server, tracing parity, CI Docker matrix | done |
