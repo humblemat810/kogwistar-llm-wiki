@@ -139,9 +139,8 @@ fn negotiate_protocol_version(requested: Option<&str>) -> &'static str {
 
 fn persistence_outcome(command: &str) -> &'static str {
     match command {
-        "ingest" | "reingest" | "confirm" | "memory_capture" | "multimodal_capture"
-        | "multimodal_index" => "committed",
-        "maintain" | "propose" => "not_persisted",
+        "ingest" | "reingest" | "confirm" | "maintain" | "propose" | "memory_capture"
+        | "multimodal_capture" | "multimodal_index" => "committed",
         _ => "not_applicable",
     }
 }
@@ -167,6 +166,29 @@ fn merge_trace_fields(target: &mut Value, trace: &Value) {
     for (key, value) in trace {
         target.entry(key.clone()).or_insert_with(|| value.clone());
     }
+}
+
+fn emit_trace(trace: &Value) {
+    let field = |name: &str| {
+        trace
+            .get(name)
+            .map(|value| {
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| value.to_string())
+            })
+            .unwrap_or_else(|| "null".to_owned())
+    };
+    eprintln!(
+        "mcp_trace runtime={} request_id={} command={} trace_id={} run_id={} persistence_outcome={}",
+        field("runtime"),
+        field("request_id"),
+        field("command"),
+        field("trace_id"),
+        field("run_id"),
+        field("persistence_outcome"),
+    );
 }
 
 pub fn handle_stdio_message(
@@ -224,6 +246,7 @@ pub fn handle_stdio_message_with_context(
                         &mut result,
                         &serde_json::json!({"request_id": id.clone().unwrap_or(Value::Null)}),
                     );
+                    emit_trace(&result);
                     crate::gateway_protocol::jsonrpc_result(
                         &id.unwrap_or(Value::Null),
                         &call_tool_result(Ok(&result), true),
@@ -235,6 +258,7 @@ pub fn handle_stdio_message_with_context(
                         &mut trace,
                         &serde_json::json!({"request_id": id.clone().unwrap_or(Value::Null)}),
                     );
+                    emit_trace(&trace);
                     crate::gateway_protocol::jsonrpc_result(
                         &id.unwrap_or(Value::Null),
                         &call_tool_result_with_context(Err(&error), true, Some(&trace)),

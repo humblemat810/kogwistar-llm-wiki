@@ -157,7 +157,7 @@ fn real_http_session_initializes_lists_and_calls_tools() {
             "ingest",
             json!({
                 "workspace_id": "http-ws",
-                "source_uri": "file:///http.md",
+                "source_uri": "https://example.com/http.md",
                 "title": "Http source",
                 "raw_text": "http evidence over tcp",
             }),
@@ -260,7 +260,7 @@ fn real_http_server_handles_large_payload() {
                     "name": "ingest",
                     "arguments": {
                         "workspace_id": "large-ws",
-                        "source_uri": "file:///large.md",
+                        "source_uri": "https://example.com/large.md",
                         "title": "Large source",
                         "raw_text": large_text,
                     }

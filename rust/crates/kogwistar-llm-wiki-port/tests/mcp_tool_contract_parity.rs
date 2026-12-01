@@ -55,16 +55,24 @@ fn every_declared_tool_has_scope_classification() {
 fn every_supported_tool_dispatches_without_python() {
     let gateway = InMemoryMcpGateway::new(InMemoryCliRuntime::default());
     let specs = tool_specs().expect("tool specs parse");
+    let mut interaction_id = None;
 
     for spec in &specs {
-        let arguments = minimal_arguments(&spec.name);
+        let mut arguments = minimal_arguments(&spec.name);
+        if spec.name == "confirm" {
+            arguments["interaction_id"] = json!(interaction_id.as_deref().unwrap_or("missing"));
+        }
         let result = dispatch(&spec.name, &arguments, &gateway);
-        assert!(
-            result.is_ok(),
-            "tool {} must dispatch without Python, got error: {:?}",
-            spec.name,
-            result.err()
-        );
+        let value = match result {
+            Ok(value) => value,
+            Err(error) => panic!(
+                "tool {} must dispatch without Python, got error: {error}",
+                spec.name
+            ),
+        };
+        if spec.name == "propose" {
+            interaction_id = value["interaction_id"].as_str().map(str::to_owned);
+        }
     }
 }
 
@@ -91,7 +99,7 @@ fn read_tools_return_data_and_write_tools_mutate() {
         "ingest",
         &json!({
             "workspace_id": "parity-ws",
-            "source_uri": "file:///parity.md",
+            "source_uri": "https://example.com/parity.md",
             "title": "Parity source",
             "raw_text": "parity evidence for tool contract",
         }),
@@ -162,9 +170,9 @@ fn minimal_arguments(tool: &str) -> Value {
     match tool {
         "query" => json!({"workspace_id": "ws", "query_text": "test"}),
         "search" => json!({"workspace_id": "ws", "query_text": "test"}),
-        "ingest" => json!({"workspace_id": "ws", "source_uri": "file:///t.md"}),
+        "ingest" => json!({"workspace_id": "ws", "source_uri": "https://example.com/t.md"}),
         "source" => json!({"workspace_id": "ws"}),
-        "reingest" => json!({"workspace_id": "ws", "source_uri": "file:///t.md"}),
+        "reingest" => json!({"workspace_id": "ws", "source_uri": "https://example.com/t.md"}),
         "maintain" => json!({"workspace_id": "ws", "topic": "test"}),
         "status" => json!({"workspace_id": "ws"}),
         "hypergraph_search" => json!({"workspace_id": "ws", "query_text": "test"}),

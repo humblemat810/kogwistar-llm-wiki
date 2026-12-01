@@ -88,7 +88,7 @@ class TestRustMcpContainer:
                         "ingest",
                         {
                             "workspace_id": "rmp-rust",
-                            "source_uri": "file:///rmp-rust.md",
+                            "source_uri": "https://example.com/rmp-rust.md",
                             "title": "RMP Rust",
                             "raw_text": "rust container evidence",
                         },
@@ -116,7 +116,7 @@ class TestRustMcpContainer:
         assert response["headers"].get("mcp-session-id")
 
     def test_trace_fields_survive_container_transport(self, rust_container):
-        _, url = rust_container
+        container_id, url = rust_container
         client = McpHttpClient(url)
         client.initialize("2025-11-25")
         response = client.call_tool(
@@ -129,6 +129,17 @@ class TestRustMcpContainer:
         assert structured["command"] == "search"
         assert structured["workspace_id"] == "rmp-rust"
         assert structured["persistence_outcome"] == "not_applicable"
+        logs = subprocess.run(
+            ["docker", "logs", container_id],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        log_output = logs.stdout + logs.stderr
+        assert "mcp_trace runtime=rust" in log_output
+        assert "request_id=3" in log_output
+        assert structured["trace_id"] in log_output
+        assert structured["run_id"] in log_output
 
 
     def test_auth_required_rejects_missing_and_wrong_bearer(self, rust_container):

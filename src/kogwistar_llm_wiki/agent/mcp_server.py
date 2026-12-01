@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 from collections.abc import (
     AsyncIterator,
@@ -39,6 +40,8 @@ from ..memory import MemoryRecord
 from .gateway import AgentGateway
 
 JsonObject = dict[str, JsonValue]
+
+logger = logging.getLogger(__name__)
 
 _MCP_REQUEST_HEADERS: ContextVar[dict[str, str] | None] = ContextVar(
     "llm_wiki_mcp_request_headers", default=None
@@ -518,6 +521,17 @@ def _merge_trace_payload(result: JsonObject, trace: JsonObject) -> None:
         result.setdefault(key, value)
 
 
+def _log_trace(trace: JsonObject) -> None:
+    logger.info(
+        "mcp_trace runtime=python request_id=%s command=%s trace_id=%s run_id=%s persistence_outcome=%s",
+        trace.get("request_id"),
+        trace.get("command"),
+        trace.get("trace_id"),
+        trace.get("run_id"),
+        trace.get("persistence_outcome"),
+    )
+
+
 def _error_call_result(
     command: str,
     arguments: Mapping[str, object],
@@ -526,6 +540,7 @@ def _error_call_result(
 ) -> types.CallToolResult:
     trace = _trace_payload(command, arguments, context, "failed")
     trace["error"] = str(error)
+    _log_trace(trace)
     return _make_call_result(
         content=[types.TextContent(type="text", text=str(error))],
         structured_content=trace,
@@ -628,6 +643,7 @@ class AgentMcpServer:
             _persistence_outcome(params.name),
         )
         _merge_trace_payload(result, trace)
+        _log_trace(result)
         return _make_call_result(
             content=[types.TextContent(type="text", text=json.dumps(result, indent=2))],
             structured_content=result,
@@ -656,6 +672,7 @@ class AgentMcpServer:
             _persistence_outcome(name),
         )
         _merge_trace_payload(result, trace)
+        _log_trace(result)
         return _make_call_result(
             content=[types.TextContent(type="text", text=json.dumps(result, indent=2))],
             structured_content=result,

@@ -8,7 +8,7 @@ use kogwistar_llm_wiki_port::models::IngestPipelineRequest;
 fn ingest_request(workspace_id: &str, title: &str, raw_text: &str) -> IngestPipelineRequest {
     IngestPipelineRequest {
         workspace_id: workspace_id.to_owned(),
-        source_uri: format!("file:///{title}.md"),
+        source_uri: format!("https://example.com/{title}.md"),
         title: title.to_owned(),
         raw_text: raw_text.to_owned(),
         source_format: "text".to_owned(),
