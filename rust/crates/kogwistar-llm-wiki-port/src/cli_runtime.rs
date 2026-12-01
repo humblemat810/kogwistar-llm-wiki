@@ -128,6 +128,50 @@ impl InMemoryCliRuntime {
         Ok(document)
     }
 
+    pub fn source(
+        &self,
+        workspace_id: &str,
+        source_uri: &str,
+        source_document_id: &str,
+    ) -> Result<Value, CliRuntimeError> {
+        let documents = self
+            .documents
+            .get(workspace_id)
+            .cloned()
+            .unwrap_or_default();
+        let source_document_id = source_document_id.trim();
+        let source_uri = source_uri.trim();
+        let document = documents.iter().find(|document| {
+            (!source_document_id.is_empty()
+                && document.source_unit.source_document_id == source_document_id)
+                || (!source_uri.is_empty()
+                    && document
+                        .node
+                        .metadata
+                        .get("source_uri")
+                        .and_then(|value| value.as_str())
+                        == Some(source_uri))
+        });
+        if let Some(document) = document {
+            return Ok(json!({
+                "found": true,
+                "workspace_id": workspace_id,
+                "source_document_id": document.source_unit.source_document_id,
+                "source_uri": document.node.metadata.get("source_uri"),
+                "title": document.node.metadata.get("title"),
+                "revision_id": document.source_unit.revision_id,
+                "source_digest": document.source_unit.source_digest,
+                "node": document.node,
+            }));
+        }
+        Ok(json!({
+            "found": false,
+            "workspace_id": workspace_id,
+            "source_document_id": if source_document_id.is_empty() { Value::Null } else { Value::String(source_document_id.to_owned()) },
+            "source_uri": if source_uri.is_empty() { Value::Null } else { Value::String(source_uri.to_owned()) },
+        }))
+    }
+
     pub fn search(&self, workspace_id: &str, query_text: &str) -> Result<Value, CliRuntimeError> {
         let documents = self
             .documents

@@ -1,11 +1,13 @@
 use serde_json::{json, Map, Value};
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::cli_runtime::InMemoryCliRuntime;
+use crate::cli_runtime::{CliRuntimeError, InMemoryCliRuntime};
+use crate::configuration::identity::LlmWikiIdentity;
 use crate::ids::stable_id;
-use crate::mcp_server::{McpGateway, McpServerError};
+use crate::mcp_server::{McpCallContext, McpGateway, McpServerError};
 use crate::models::{IngestPipelineRequest, ProvenancePolicy};
 use crate::multimodal_projection::{
     embed_pending, FakeMultimodalEncoder, InMemoryMultimodalProjectionStore, MultimodalEncoder,
@@ -102,6 +104,7 @@ pub struct InMemoryMcpGateway {
     multimodal: Mutex<InMemoryMultimodalProjectionStore>,
     auth_required: bool,
     identity: Mutex<Option<crate::configuration::identity::LlmWikiIdentity>>,
+    store_path: Option<PathBuf>,
 }
 
 impl InMemoryMcpGateway {
@@ -114,7 +117,23 @@ impl InMemoryMcpGateway {
             multimodal: Mutex::new(InMemoryMultimodalProjectionStore::default()),
             auth_required: false,
             identity: Mutex::new(None),
+            store_path: None,
         }
+    }
+
+    pub fn persistent(path: &Path) -> Result<Self, CliRuntimeError> {
+        let runtime = if path.exists() {
+            InMemoryCliRuntime::load_from_path(
+                path.to_str()
+                    .ok_or_else(|| CliRuntimeError::Io("invalid store path".to_owned()))?,
+            )?
+        } else {
+            InMemoryCliRuntime::default()
+        };
+        Ok(Self {
+            store_path: Some(path.to_path_buf()),
+            ..Self::new(runtime)
+        })
     }
 
     pub fn with_auth(mut self, required: bool) -> Self {
@@ -131,18 +150,26 @@ impl InMemoryMcpGateway {
 impl InMemoryMcpGateway {
     /// Enforce per-tool scope against the current identity.
     /// Returns true when the request is authorized, false when denied.
-    fn authorize_request(&self, workspace_id: &str, scope: &str) -> Result<bool, String> {
+    fn authorize_request(
+        &self,
+        workspace_id: &str,
+        scope: &str,
+        request_identity: Option<&LlmWikiIdentity>,
+    ) -> Result<bool, String> {
         if scope == "none" {
             return Ok(true);
         }
-        if !self.auth_required {
+        if !self.auth_required && request_identity.is_none() {
             return Ok(true);
         }
         let identity = self
             .identity
             .lock()
             .map_err(|error| format!("identity lock: {error}"))?;
-        let identity_ref = identity.as_ref();
+        let identity_ref = request_identity.or(identity.as_ref());
+        if identity_ref.is_none() {
+            return Err("forbidden: authenticated identity is required".to_owned());
+        }
         let acl = Value::Object(serde_json::Map::new());
         crate::configuration::identity::authorize(identity_ref, Some(workspace_id), scope, &acl)
             .map(|_| true)
@@ -150,8 +177,13 @@ impl InMemoryMcpGateway {
     }
 }
 
-impl McpGateway for InMemoryMcpGateway {
-    fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<Value, McpServerError> {
+impl InMemoryMcpGateway {
+    fn call_mcp_tool_impl(
+        &self,
+        name: &str,
+        arguments: &Value,
+        request_identity: Option<&LlmWikiIdentity>,
+    ) -> Result<Value, McpServerError> {
         // Authorization gate: classify tool scope and enforce identity + workspace ACL.
         let scope = tool_scope(name);
         let workspace_id = arguments
@@ -162,7 +194,7 @@ impl McpGateway for InMemoryMcpGateway {
             .to_owned();
         if scope != "none" {
             let auth = self
-                .authorize_request(&workspace_id, scope)
+                .authorize_request(&workspace_id, scope, request_identity)
                 .map_err(|error| McpServerError::Gateway(error.to_string()))?;
             if !auth {
                 return Err(McpServerError::Gateway(format!(
@@ -170,7 +202,7 @@ impl McpGateway for InMemoryMcpGateway {
                 )));
             }
         }
-        match name {
+        let result = match name {
             "status" => {
                 let workspace_id = arguments
                     .get("workspace_id")
@@ -300,13 +332,14 @@ impl McpGateway for InMemoryMcpGateway {
             }
             "source" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
-                Ok(json!({
-                    "command": "source",
-                    "workspace_id": workspace_id,
-                    "source_uri": opt_str(arguments, "source_uri"),
-                    "source_document_id": opt_str(arguments, "source_document_id"),
-                    "found": false,
-                }))
+                let runtime = self.runtime.lock().expect("runtime lock poisoned");
+                runtime
+                    .source(
+                        &workspace_id,
+                        &opt_str(arguments, "source_uri").unwrap_or_default(),
+                        &opt_str(arguments, "source_document_id").unwrap_or_default(),
+                    )
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))
             }
             "reingest" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
@@ -568,6 +601,32 @@ impl McpGateway for InMemoryMcpGateway {
                 }))
             }
             _ => Err(McpServerError::Gateway(format!("unsupported tool: {name}"))),
+        };
+        if result.is_ok() && tool_scope(name) == "write" {
+            if let Some(path) = self.store_path.as_ref() {
+                let runtime = self.runtime.lock().expect("runtime lock poisoned");
+                runtime
+                    .save_to_path(path.to_str().ok_or_else(|| {
+                        McpServerError::Gateway("invalid MCP store path".to_owned())
+                    })?)
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
+            }
         }
+        result
+    }
+}
+
+impl McpGateway for InMemoryMcpGateway {
+    fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<Value, McpServerError> {
+        self.call_mcp_tool_impl(name, arguments, None)
+    }
+
+    fn call_mcp_tool_with_context(
+        &self,
+        name: &str,
+        arguments: &Value,
+        context: &McpCallContext,
+    ) -> Result<Value, McpServerError> {
+        self.call_mcp_tool_impl(name, arguments, context.identity.as_ref())
     }
 }

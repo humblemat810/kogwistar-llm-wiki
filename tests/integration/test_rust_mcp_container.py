@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import subprocess
 import time
+import uuid
 import anyio
 import pytest
 from mcp import ClientSession
@@ -128,6 +129,130 @@ class TestRustMcpContainer:
         assert structured["command"] == "search"
         assert structured["workspace_id"] == "rmp-rust"
         assert structured["persistence_outcome"] == "not_applicable"
+
+
+    def test_auth_required_rejects_missing_and_wrong_bearer(self, rust_container):
+        _, _ = rust_container
+        name = f"rmp-rust-auth-{uuid.uuid4().hex}"
+        port = 18782
+        container_id = subprocess.run(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--name",
+                name,
+                "-p",
+                f"{port}:8780",
+                "-e",
+                "LLM_WIKI_AUTH_MODE=static_token",
+                "-e",
+                "LLM_WIKI_MCP_AUTH_REQUIRED=true",
+                "-e",
+                "LLM_WIKI_MCP_TOKEN=expected-token",
+                IMAGE_NAME,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            client = McpHttpClient(url)
+            client.wait_until_ready(timeout=60)
+            client.initialize("2025-11-25")
+            with pytest.raises(RuntimeError, match="401"):
+                client.call_tool("status", {"workspace_id": "auth-ws"})
+            with pytest.raises(RuntimeError, match="401"):
+                client.call_tool(
+                    "status",
+                    {"workspace_id": "auth-ws"},
+                    authorization="Bearer wrong-token",
+                )
+            response = client.call_tool(
+                "status",
+                {"workspace_id": "auth-ws"},
+                authorization="Bearer expected-token",
+            )
+            assert response["payload"]["result"]["isError"] is False
+        finally:
+            subprocess.run(
+                ["docker", "rm", "-f", container_id],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+
+    def test_ingest_survives_container_restart(self, rust_container):
+        _, _ = rust_container
+        name = f"rmp-rust-persistence-{uuid.uuid4().hex}"
+        port = 18783
+        container_id = subprocess.run(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--name",
+                name,
+                "-p",
+                f"{port}:8780",
+                "-e",
+                "KOGWISTAR_DATA_DIR=/var/lib/llm-wiki",
+                IMAGE_NAME,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            client = McpHttpClient(url)
+            client.wait_until_ready(timeout=60)
+            client.initialize("2025-11-25")
+            ingest = client.call_tool(
+                "ingest",
+                {
+                    "workspace_id": "persistent-ws",
+                    "source_uri": "https://example.com/persistent.md",
+                    "title": "Persistent source",
+                    "raw_text": "persistent Rust container evidence",
+                },
+            )
+            assert ingest["payload"]["result"]["isError"] is False
+            source_document_id = ingest["payload"]["result"]["structuredContent"][
+                "source_document_id"
+            ]
+
+            subprocess.run(
+                ["docker", "stop", "-t", "10", container_id],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run(
+                ["docker", "start", container_id],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            restarted = McpHttpClient(url)
+            restarted.wait_until_ready(timeout=60)
+            restarted.initialize("2025-11-25")
+            source = restarted.call_tool(
+                "source",
+                {
+                    "workspace_id": "persistent-ws",
+                    "source_document_id": source_document_id,
+                },
+            )
+            assert source["payload"]["result"]["structuredContent"]["found"] is True
+        finally:
+            subprocess.run(
+                ["docker", "rm", "-f", container_id],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
 
     def test_no_python_process_in_container(self, rust_container):
         container_id, _ = rust_container

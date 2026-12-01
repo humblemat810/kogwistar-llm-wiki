@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::configuration::identity::LlmWikiIdentity;
+
 pub type McpSseResponse = (u16, Vec<(String, String)>, Value);
 
 const HANDSHAKE_PROTOCOL_VERSIONS: [&str; 4] =
@@ -38,8 +40,22 @@ impl std::fmt::Display for McpServerError {
 
 impl std::error::Error for McpServerError {}
 
+#[derive(Clone, Debug, Default)]
+pub struct McpCallContext {
+    pub identity: Option<LlmWikiIdentity>,
+}
+
 pub trait McpGateway {
     fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<Value, McpServerError>;
+
+    fn call_mcp_tool_with_context(
+        &self,
+        name: &str,
+        arguments: &Value,
+        _context: &McpCallContext,
+    ) -> Result<Value, McpServerError> {
+        self.call_mcp_tool(name, arguments)
+    }
 }
 
 pub fn dispatch(
@@ -47,11 +63,20 @@ pub fn dispatch(
     arguments: &Value,
     gateway: &dyn McpGateway,
 ) -> Result<Value, McpServerError> {
+    dispatch_with_context(name, arguments, gateway, &McpCallContext::default())
+}
+
+pub fn dispatch_with_context(
+    name: &str,
+    arguments: &Value,
+    gateway: &dyn McpGateway,
+    context: &McpCallContext,
+) -> Result<Value, McpServerError> {
     let specs = tool_specs().map_err(|error| McpServerError::Gateway(error.to_string()))?;
     if !specs.iter().any(|spec| spec.name == name) {
         return Err(McpServerError::UnknownTool(name.to_owned()));
     }
-    let mut value = gateway.call_mcp_tool(name, arguments)?;
+    let mut value = gateway.call_mcp_tool_with_context(name, arguments, context)?;
     let trace = build_trace(name, arguments, persistence_outcome(name));
     merge_trace_fields(&mut value, &trace);
     Ok(value)
@@ -148,6 +173,14 @@ pub fn handle_stdio_message(
     message: &Value,
     gateway: &dyn McpGateway,
 ) -> Result<Option<Value>, McpServerError> {
+    handle_stdio_message_with_context(message, gateway, &McpCallContext::default())
+}
+
+pub fn handle_stdio_message_with_context(
+    message: &Value,
+    gateway: &dyn McpGateway,
+    context: &McpCallContext,
+) -> Result<Option<Value>, McpServerError> {
     let method = message
         .get("method")
         .and_then(Value::as_str)
@@ -185,7 +218,7 @@ pub fn handle_stdio_message(
                 .get("arguments")
                 .cloned()
                 .unwrap_or(Value::Object(Default::default()));
-            match dispatch(name, &arguments, gateway) {
+            match dispatch_with_context(name, &arguments, gateway, context) {
                 Ok(mut result) => {
                     merge_trace_fields(
                         &mut result,

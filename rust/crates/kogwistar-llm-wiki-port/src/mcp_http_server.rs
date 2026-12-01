@@ -10,13 +10,44 @@ use std::sync::Mutex;
 
 use serde_json::Value;
 
-use crate::mcp_server::{handle_stdio_message, McpGateway};
+use crate::mcp_auth::{auth_mode, authenticate_bearer, build_mcp_auth, McpAuthSettings};
+use crate::mcp_server::{handle_stdio_message_with_context, McpCallContext, McpGateway};
 
 const SESSION_HEADER: &str = "mcp-session-id";
 
 pub struct HttpServerConfig {
     pub host: String,
     pub port: u16,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct McpHttpAuth {
+    settings: Option<McpAuthSettings>,
+    environment: BTreeMap<String, String>,
+}
+
+impl McpHttpAuth {
+    pub fn from_environment(environment: &BTreeMap<String, String>) -> Result<Self, String> {
+        let settings = build_mcp_auth(environment).map_err(|error| error.to_string())?;
+        Ok(Self {
+            settings,
+            environment: environment.clone(),
+        })
+    }
+
+    fn authenticate(&self, headers: &BTreeMap<String, String>) -> Result<McpCallContext, String> {
+        let Some(_) = self.settings.as_ref() else {
+            return Ok(McpCallContext::default());
+        };
+        let authorization = headers.get("authorization").map(String::as_str);
+        let identity = authenticate_bearer(authorization, &self.environment)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "bearer token is required".to_owned())?;
+        let mode = auth_mode(&self.environment);
+        Ok(McpCallContext {
+            identity: Some(identity.into_llm_wiki_identity(&mode)),
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -29,6 +60,7 @@ pub struct McpHttpServer {
     listener: Option<TcpListener>,
     config: HttpServerConfig,
     sessions: Mutex<SessionRegistry>,
+    auth: McpHttpAuth,
 }
 
 #[derive(Debug, PartialEq)]
@@ -72,7 +104,13 @@ impl McpHttpServer {
                 port,
             },
             sessions: Mutex::new(SessionRegistry::default()),
+            auth: McpHttpAuth::default(),
         }
+    }
+
+    pub fn with_auth(mut self, auth: McpHttpAuth) -> Self {
+        self.auth = auth;
+        self
     }
 
     pub fn bind(&mut self) -> Result<u16, String> {
@@ -98,9 +136,12 @@ impl McpHttpServer {
                 Ok((stream, _peer)) => {
                     let request = read_request(&stream);
                     let response = match request {
-                        Ok(request) => {
-                            Some(handle_http_stateful(&request, gateway, &self.sessions))
-                        }
+                        Ok(request) => Some(handle_http_stateful(
+                            &request,
+                            gateway,
+                            &self.sessions,
+                            &self.auth,
+                        )),
                         Err(error) => {
                             eprintln!("mcp http request error: {error}");
                             None
@@ -138,7 +179,7 @@ impl McpHttpServer {
         let request = read_request(&stream);
         let result = match request {
             Ok(request) => {
-                let response = handle_http_stateful(&request, gateway, &self.sessions);
+                let response = handle_http_stateful(&request, gateway, &self.sessions, &self.auth);
                 let parsed = if response.body.is_empty() {
                     Ok(None)
                 } else {
@@ -247,13 +288,14 @@ pub fn write_response(stream: &TcpStream, response: &HttpResponse) -> Result<(),
 /// response in an HTTP response.
 pub fn handle_http(request: &HttpRequest, gateway: &dyn McpGateway) -> HttpResponse {
     let sessions = Mutex::new(SessionRegistry::default());
-    handle_http_stateful(request, gateway, &sessions)
+    handle_http_stateful(request, gateway, &sessions, &McpHttpAuth::default())
 }
 
 fn handle_http_stateful(
     request: &HttpRequest,
     gateway: &dyn McpGateway,
     sessions: &Mutex<SessionRegistry>,
+    auth: &McpHttpAuth,
 ) -> HttpResponse {
     if request.path != "/mcp" {
         return HttpResponse::json(404, serde_json::json!({"error": "not found"}));
@@ -320,7 +362,11 @@ fn handle_http_stateful(
             )
         }
     };
-    let is_initialization = body.get("method").and_then(Value::as_str) == Some("initialize");
+    let method = body
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let is_initialization = method == "initialize";
     let mut registry = sessions.lock().expect("session lock poisoned");
     let response_session = if is_initialization {
         let session = match request.headers.get(SESSION_HEADER) {
@@ -351,7 +397,29 @@ fn handle_http_stateful(
     };
     drop(registry);
 
-    let response = match handle_stdio_message(&body, gateway) {
+    let context = if matches!(method, "tools/list" | "tools/call") {
+        match auth.authenticate(&request.headers) {
+            Ok(context) => context,
+            Err(message) => {
+                let mut response = HttpResponse::json(
+                    401,
+                    serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": body.get("id").cloned().unwrap_or(Value::Null),
+                        "error": {"code": -32001, "message": message},
+                    }),
+                );
+                if let Some(session) = response_session.as_ref() {
+                    response = response.with_header(SESSION_HEADER, session);
+                }
+                return response;
+            }
+        }
+    } else {
+        McpCallContext::default()
+    };
+
+    let response = match handle_stdio_message_with_context(&body, gateway, &context) {
         Ok(Some(response)) => HttpResponse::json(200, response),
         Ok(None) => HttpResponse::json(202, serde_json::json!({})),
         Err(error) => HttpResponse::json(500, serde_json::json!({"error": error.to_string()})),
