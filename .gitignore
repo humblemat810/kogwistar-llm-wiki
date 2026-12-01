@@ -141,3 +141,5 @@ tracklist_content.md
 # Rust port scratch files
 *.rs.tmp
 
+# Scratch/noise files held outside tracked history pending review or deletion.
+/pending delete/
