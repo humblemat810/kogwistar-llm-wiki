@@ -3,10 +3,11 @@
 //! Mirrors the Python Streamable HTTP MCP session contract: initialize,
 //! tools/list, tools/call over POST /mcp with JSON-RPC bodies.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Mutex;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
@@ -60,8 +61,9 @@ struct SessionRegistry {
 pub struct McpHttpServer {
     listener: Option<TcpListener>,
     config: HttpServerConfig,
-    sessions: Mutex<SessionRegistry>,
+    sessions: Arc<Mutex<SessionRegistry>>,
     auth: McpHttpAuth,
+    legacy_sessions: Arc<Mutex<HashMap<String, Sender<String>>>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -104,8 +106,9 @@ impl McpHttpServer {
                 host: host.to_owned(),
                 port,
             },
-            sessions: Mutex::new(SessionRegistry::default()),
+            sessions: Arc::new(Mutex::new(SessionRegistry::default())),
             auth: McpHttpAuth::default(),
+            legacy_sessions: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -157,6 +160,29 @@ impl McpHttpServer {
                     eprintln!("mcp http accept error: {error}");
                 }
             }
+        }
+    }
+
+    pub fn serve_forever_arc(&self, gateway: Arc<dyn McpGateway>) -> Result<(), String> {
+        let listener = self
+            .listener
+            .as_ref()
+            .ok_or_else(|| "listener not bound".to_owned())?;
+        loop {
+            let (stream, _peer) = listener
+                .accept()
+                .map_err(|error| format!("accept failed: {error}"))?;
+            let gateway = Arc::clone(&gateway);
+            let sessions = Arc::clone(&self.sessions);
+            let auth = self.auth.clone();
+            let legacy_sessions = Arc::clone(&self.legacy_sessions);
+            std::thread::spawn(move || {
+                if let Err(error) =
+                    serve_connection_arc(stream, gateway, sessions, auth, legacy_sessions)
+                {
+                    eprintln!("mcp http connection error: {error}");
+                }
+            });
         }
     }
 
@@ -436,6 +462,111 @@ fn handle_http_stateful(
         Some(session) => response.with_header(SESSION_HEADER, &session),
         None => response,
     }
+}
+
+fn serve_connection_arc(
+    mut stream: TcpStream,
+    gateway: Arc<dyn McpGateway>,
+    sessions: Arc<Mutex<SessionRegistry>>,
+    auth: McpHttpAuth,
+    legacy_sessions: Arc<Mutex<HashMap<String, Sender<String>>>>,
+) -> Result<(), String> {
+    let request = read_request(&stream)?;
+    if request.method == "GET" && request.path == "/sse" {
+        return serve_legacy_sse(stream, legacy_sessions);
+    }
+    if request.method == "POST"
+        && (request.path == "/messages" || request.path.starts_with("/messages?"))
+    {
+        let response = handle_legacy_message(&request, gateway.as_ref(), &auth, &legacy_sessions)?;
+        write_http_response(&mut stream, &response)?;
+        return Ok(());
+    }
+    let response = handle_http_stateful(&request, gateway.as_ref(), sessions.as_ref(), &auth);
+    write_http_response(&mut stream, &response)
+}
+
+fn serve_legacy_sse(
+    mut stream: TcpStream,
+    sessions: Arc<Mutex<HashMap<String, Sender<String>>>>,
+) -> Result<(), String> {
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let (sender, receiver) = mpsc::channel::<String>();
+    sessions
+        .lock()
+        .expect("legacy session lock poisoned")
+        .insert(session_id.clone(), sender);
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: endpoint\ndata: /messages?session_id={session_id}\n\n"
+    );
+    stream
+        .write_all(head.as_bytes())
+        .map_err(|error| error.to_string())?;
+    stream.flush().map_err(|error| error.to_string())?;
+    while let Ok(message) = receiver.recv() {
+        let event = format!("event: message\ndata: {message}\n\n");
+        if stream
+            .write_all(event.as_bytes())
+            .and_then(|_| stream.flush())
+            .is_err()
+        {
+            break;
+        }
+    }
+    sessions
+        .lock()
+        .expect("legacy session lock poisoned")
+        .remove(&session_id);
+    Ok(())
+}
+
+fn handle_legacy_message(
+    request: &HttpRequest,
+    gateway: &dyn McpGateway,
+    auth: &McpHttpAuth,
+    sessions: &Mutex<HashMap<String, Sender<String>>>,
+) -> Result<HttpResponse, String> {
+    let session_id = request
+        .path
+        .split_once('?')
+        .and_then(|(_, query)| {
+            query.split('&').find_map(|pair| {
+                let (name, value) = pair.split_once('=')?;
+                (name == "session_id").then_some(value.to_owned())
+            })
+        })
+        .ok_or_else(|| "missing legacy session id".to_owned())?;
+    let sender = sessions
+        .lock()
+        .expect("legacy session lock poisoned")
+        .get(&session_id)
+        .cloned()
+        .ok_or_else(|| "invalid or expired legacy session id".to_owned())?;
+    let body: Value =
+        serde_json::from_str(&request.body).map_err(|error| format!("bad json: {error}"))?;
+    let method = body
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let mut context = if matches!(method, "tools/list" | "tools/call") {
+        auth.authenticate(&request.headers)
+            .map_err(|error| error.to_string())?
+    } else {
+        McpCallContext::default()
+    };
+    context.trace_id = request.headers.get("x-trace-id").cloned();
+    if let Some(response) = handle_stdio_message_with_context(&body, gateway, &context)
+        .map_err(|error| error.to_string())?
+    {
+        sender
+            .send(response.to_string())
+            .map_err(|_| "legacy SSE session closed".to_owned())?;
+    }
+    Ok(HttpResponse::json(202, serde_json::json!({})))
+}
+
+fn write_http_response(stream: &mut TcpStream, response: &HttpResponse) -> Result<(), String> {
+    write_response(stream, response)
 }
 
 fn validate_session(

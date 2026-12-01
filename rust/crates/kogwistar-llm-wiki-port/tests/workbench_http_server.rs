@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use kogwistar_llm_wiki_port::models::JsonObject;
 use kogwistar_llm_wiki_port::workbench::workbench_http::{
-    create_workbench_server, AgentGateway, TelemetrySink, WorkbenchApi,
+    create_workbench_server, AgentGateway, TelemetrySink, WorkbenchApi, WorkbenchHttpAuth,
 };
 
 struct FakeApi;
@@ -82,6 +82,7 @@ fn workbench_server_serves_health_capabilities_and_tool_calls() {
     let server = create_workbench_server(
         Arc::new(FakeApi),
         Arc::new(FakeGateway),
+        WorkbenchHttpAuth::default(),
         "127.0.0.1",
         0,
         Vec::new(),

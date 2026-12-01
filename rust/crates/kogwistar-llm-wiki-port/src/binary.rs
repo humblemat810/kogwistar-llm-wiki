@@ -7,12 +7,13 @@ use serde_json::{json, Value};
 
 use crate::cli::{parse_cli_with_env, CliError};
 use crate::cli_runtime::{run_cli, CliRuntimeError, InMemoryCliRuntime};
+use crate::configuration::resource_authorizer::resource_authorizer_from_env_vars;
 use crate::mcp_http_server::{McpHttpAuth, McpHttpServer};
 use crate::mcp_runtime::InMemoryMcpGateway;
-use crate::mcp_server::{dispatch, handle_stdio_message, tool_specs, McpServerError};
+use crate::mcp_server::{dispatch, handle_stdio_message, tool_specs, McpGateway, McpServerError};
 use crate::models::JsonObject;
 use crate::workbench::workbench_http::{
-    serve_workbench, AgentGateway, TelemetrySink, WorkbenchApi,
+    serve_workbench, AgentGateway, TelemetrySink, WorkbenchApi, WorkbenchHttpAuth,
 };
 
 #[derive(Debug)]
@@ -135,11 +136,26 @@ impl TelemetrySink for RuntimeTelemetry {
     fn span(&self, _name: &str, _attributes: HashMap<String, String>) {}
 }
 
+fn ensure_resource_authorizer_supported(
+    environment: &BTreeMap<String, String>,
+) -> Result<(), CliRuntimeError> {
+    let configured = resource_authorizer_from_env_vars(environment)
+        .map_err(|error| CliRuntimeError::Io(error.to_string()))?;
+    if configured.is_some() {
+        return Err(CliRuntimeError::Io(
+            "LLM_WIKI_RESOURCE_AUTHORIZER requires a Python callback and is unavailable in the pure Rust runtime"
+                .to_owned(),
+        ));
+    }
+    Ok(())
+}
+
 pub fn run_cli_binary(
     arguments: &[String],
     environment: &BTreeMap<String, String>,
 ) -> Result<Value, BinaryError> {
     let invocation = parse_cli_with_env(arguments, environment)?;
+    ensure_resource_authorizer_supported(environment)?;
     if invocation.command == crate::cli::CliCommand::Workbench {
         let gateway = Arc::new(build_mcp_gateway(&invocation, environment)?);
         let workbench_gateway = Arc::new(RuntimeWorkbenchGateway { gateway });
@@ -152,6 +168,7 @@ pub fn run_cli_binary(
         serve_workbench(
             Arc::new(RuntimeWorkbenchApi),
             workbench_gateway,
+            WorkbenchHttpAuth::from_environment(environment).map_err(CliRuntimeError::Io)?,
             host,
             port,
             Vec::new(),
@@ -171,11 +188,14 @@ pub fn run_cli_binary(
             .parse()
             .map_err(|_| CliRuntimeError::InvalidChoice("port", "invalid".into()))?;
         let workbench_api = Arc::new(RuntimeWorkbenchApi);
+        let workbench_auth =
+            WorkbenchHttpAuth::from_environment(environment).map_err(CliRuntimeError::Io)?;
         let workbench_host = host.to_owned();
         std::thread::spawn(move || {
             if let Err(error) = serve_workbench(
                 workbench_api,
                 workbench_gateway,
+                workbench_auth,
                 &workbench_host,
                 workbench_port,
                 Vec::new(),
@@ -191,8 +211,9 @@ pub fn run_cli_binary(
         let auth = McpHttpAuth::from_environment(environment).map_err(CliRuntimeError::Io)?;
         let mut server = McpHttpServer::new(host, mcp_port).with_auth(auth);
         let _bound_port = server.bind().map_err(CliRuntimeError::Io)?;
+        let gateway: Arc<dyn McpGateway> = gateway;
         loop {
-            if let Err(error) = server.serve_forever(gateway.as_ref()) {
+            if let Err(error) = server.serve_forever_arc(Arc::clone(&gateway)) {
                 eprintln!("mcp http server error: {error}");
             }
         }
@@ -209,9 +230,10 @@ pub fn run_cli_binary(
             let auth = McpHttpAuth::from_environment(environment).map_err(CliRuntimeError::Io)?;
             let mut server = McpHttpServer::new(host, port).with_auth(auth);
             let _bound_port = server.bind().map_err(CliRuntimeError::Io)?;
-            let gateway = build_mcp_gateway(&invocation, environment)?;
+            let gateway: Arc<dyn McpGateway> =
+                Arc::new(build_mcp_gateway(&invocation, environment)?);
             loop {
-                if let Err(error) = server.serve_forever(&gateway) {
+                if let Err(error) = server.serve_forever_arc(Arc::clone(&gateway)) {
                     eprintln!("mcp http server error: {error}");
                 }
             }
@@ -319,6 +341,19 @@ mod tests {
         ];
         let value = run_cli_binary(&arguments, &BTreeMap::new()).unwrap();
         assert_eq!(value["mode"], "demo-memory-single-process");
+    }
+
+    #[test]
+    fn configured_python_resource_authorizer_fails_closed_in_pure_rust() {
+        let environment = BTreeMap::from([(
+            "LLM_WIKI_RESOURCE_AUTHORIZER".to_owned(),
+            "example_resource:authorize".to_owned(),
+        )]);
+        let error =
+            ensure_resource_authorizer_supported(&environment).expect_err("must fail closed");
+        assert!(error
+            .to_string()
+            .contains("unavailable in the pure Rust runtime"));
     }
 
     #[test]

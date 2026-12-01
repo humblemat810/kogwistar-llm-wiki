@@ -6,6 +6,7 @@ import uuid
 import anyio
 import pytest
 from mcp import ClientSession
+from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
 from tests._helpers.mcp_http import McpHttpClient
@@ -102,6 +103,31 @@ class TestRustMcpContainer:
                     assert payload["runtime"] == "rust"
                     assert payload["command"] == "ingest"
                     assert payload["workspace_id"] == "rmp-rust"
+
+        anyio.run(exercise)
+
+
+    def test_legacy_sse_client_completes_lifecycle(self, rust_container):
+        _, url = rust_container
+        sse_url = url.replace("/mcp", "/sse")
+
+        async def exercise() -> None:
+            async with sse_client(sse_url) as streams:
+                read_stream, write_stream = streams[:2]
+                async with ClientSession(read_stream, write_stream) as client:
+                    initialization = await client.initialize()
+                    server_info = getattr(initialization, "serverInfo", None) or getattr(
+                        initialization, "server_info", None
+                    )
+                    assert server_info is not None
+                    assert server_info.name == "llm-wiki"
+                    tools = await client.list_tools()
+                    assert len(tools.tools) == 18
+                    result = await client.call_tool(
+                        "status",
+                        {"workspace_id": "rmp-rust"},
+                    )
+                    assert getattr(result, "isError", getattr(result, "is_error", False)) is False
 
         anyio.run(exercise)
 

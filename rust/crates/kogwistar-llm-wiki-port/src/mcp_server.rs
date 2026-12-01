@@ -47,7 +47,7 @@ pub struct McpCallContext {
     pub trace_id: Option<String>,
 }
 
-pub trait McpGateway {
+pub trait McpGateway: Send + Sync {
     fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<Value, McpServerError>;
 
     fn call_mcp_tool_with_context(
@@ -387,7 +387,7 @@ pub fn tool_specs() -> Result<Vec<McpToolSpec>, serde_json::Error> {
     let mut specs = Vec::new();
     for raw_spec in raw_specs {
         let tuples = serde_json::from_str::<Vec<(String, String, Value)>>(raw_spec)?;
-        specs.extend(tuples.into_iter());
+        specs.extend(tuples);
     }
     Ok(specs
         .into_iter()

@@ -1,10 +1,11 @@
 //! Workbench HTTP transport mirroring Python .
 
 use crate::configuration::identity::IdentityError;
+use crate::mcp_auth::{authenticate_bearer, build_mcp_auth, McpAuthSettings};
 use crate::models::JsonObject;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
@@ -173,6 +174,31 @@ pub struct AgentSkill {
     pub output_modes: Vec<String>,
 }
 
+#[derive(Clone, Debug, Default)]
+pub struct WorkbenchHttpAuth {
+    settings: Option<McpAuthSettings>,
+    environment: BTreeMap<String, String>,
+}
+
+impl WorkbenchHttpAuth {
+    pub fn from_environment(environment: &BTreeMap<String, String>) -> Result<Self, String> {
+        let settings = build_mcp_auth(environment).map_err(|error| error.to_string())?;
+        Ok(Self {
+            settings,
+            environment: environment.clone(),
+        })
+    }
+
+    fn authenticate(&self, headers: &HashMap<String, String>) -> Result<(), String> {
+        if self.settings.is_none() {
+            return Ok(());
+        }
+        let authorization = headers.get("authorization").map(String::as_str);
+        authenticate_bearer(authorization, &self.environment).map_err(|error| error.to_string())?;
+        Ok(())
+    }
+}
+
 /// HTTP request context for handler.
 #[derive(Clone, Debug)]
 pub struct HttpRequestContext {
@@ -196,12 +222,14 @@ pub fn build_workbench_handler(
     api: Arc<dyn WorkbenchApi>,
     gateway: Option<Arc<dyn AgentGateway>>,
     extensions: Vec<Box<dyn WorkbenchExtension>>,
+    auth: WorkbenchHttpAuth,
 ) -> Box<dyn HttpHandler> {
     let gateway = gateway.unwrap_or_else(|| Arc::new(UnavailableGateway));
     Box::new(CoreWorkbenchHandler {
         api,
         gateway,
         _extensions: extensions,
+        auth,
     })
 }
 
@@ -232,6 +260,7 @@ struct CoreWorkbenchHandler {
     api: Arc<dyn WorkbenchApi>,
     gateway: Arc<dyn AgentGateway>,
     _extensions: Vec<Box<dyn WorkbenchExtension>>,
+    auth: WorkbenchHttpAuth,
 }
 
 impl CoreWorkbenchHandler {
@@ -242,6 +271,9 @@ impl CoreWorkbenchHandler {
 
 impl HttpHandler for CoreWorkbenchHandler {
     fn handle(&self, ctx: HttpRequestContext) -> HttpResponse {
+        if let Err(error) = self.auth.authenticate(&ctx.headers) {
+            return json_response(401, &json!({"error": error}));
+        }
         let (path, _) = ctx.path.split_once('?').unwrap_or((ctx.path.as_str(), ""));
         let workspace_id = workspace_from_query(&ctx.query, "default");
         match (ctx.method.as_str(), path) {
@@ -546,6 +578,7 @@ impl WorkbenchHttpServer {
 pub fn create_workbench_server(
     api: Arc<dyn WorkbenchApi>,
     gateway: Arc<dyn AgentGateway>,
+    auth: WorkbenchHttpAuth,
     host: &str,
     port: u16,
     extensions: Vec<Box<dyn WorkbenchExtension>>,
@@ -554,6 +587,7 @@ pub fn create_workbench_server(
         api,
         gateway,
         _extensions: extensions,
+        auth,
     });
     WorkbenchHttpServer::bind(host, port, handler)
 }
@@ -562,11 +596,12 @@ pub fn create_workbench_server(
 pub fn serve_workbench(
     api: Arc<dyn WorkbenchApi>,
     gateway: Arc<dyn AgentGateway>,
+    auth: WorkbenchHttpAuth,
     host: &str,
     port: u16,
     extensions: Vec<Box<dyn WorkbenchExtension>>,
 ) -> Result<(), String> {
-    let server = create_workbench_server(api, gateway, host, port, extensions)?;
+    let server = create_workbench_server(api, gateway, auth, host, port, extensions)?;
     server.serve_forever()
 }
 
@@ -689,6 +724,19 @@ mod tests {
         assert_eq!(API_VERSION, "v1");
         assert_eq!(CAPABILITIES_SCHEMA_VERSION, "1");
         assert_eq!(MCP_READ_TOOLS.len(), 8);
+    }
+
+    #[test]
+    fn workbench_auth_rejects_missing_bearer() {
+        let environment = BTreeMap::from([
+            ("LLM_WIKI_AUTH_MODE".to_owned(), "static_token".to_owned()),
+            ("LLM_WIKI_MCP_AUTH_REQUIRED".to_owned(), "true".to_owned()),
+            ("LLM_WIKI_MCP_TOKEN".to_owned(), "secret".to_owned()),
+        ]);
+        let auth = WorkbenchHttpAuth::from_environment(&environment).expect("auth");
+        assert!(auth.authenticate(&HashMap::new()).is_err());
+        let headers = HashMap::from([("authorization".to_owned(), "Bearer secret".to_owned())]);
+        assert!(auth.authenticate(&headers).is_ok());
     }
 
     #[test]
