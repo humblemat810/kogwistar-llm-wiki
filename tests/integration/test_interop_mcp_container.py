@@ -96,6 +96,7 @@ class TestInteropMcpContainer:
 
     def test_seam_payload_and_trace_contract_match(self, interop_containers):
         payloads: dict[str, dict[str, Any]] = {}
+        boundary_crossings = 0
         for label in ("python", "rust"):
             client = McpHttpClient(interop_containers[label])
             client.initialize("2025-11-25")
@@ -103,13 +104,16 @@ class TestInteropMcpContainer:
                 "status",
                 {"workspace_id": "rmp-interop"},
                 call_id=41,
+                extra_headers={"X-Trace-Id": "rmp-interop-trace"},
             )
+            boundary_crossings += 1
             payload = _structured(response)
             payloads[label] = payload
             assert payload["runtime"] == label
             assert payload["command"] == "status"
             assert payload["workspace_id"] == "rmp-interop"
             assert payload["request_id"] == 41
+            assert payload["trace_id"] == "rmp-interop-trace"
             assert payload["persistence_outcome"] == "not_applicable"
         trace_keys = {
             "runtime",
@@ -122,6 +126,7 @@ class TestInteropMcpContainer:
         }
         assert trace_keys <= set(payloads["python"])
         assert trace_keys <= set(payloads["rust"])
+        assert boundary_crossings == 2
 
     def test_each_container_contains_only_its_selected_runtime(self, interop_containers):
         python_processes = _compose(

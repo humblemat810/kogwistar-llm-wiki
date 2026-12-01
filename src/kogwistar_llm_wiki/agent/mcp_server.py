@@ -502,11 +502,17 @@ def _trace_payload(
     context: object,
     persistence_outcome: str,
 ) -> JsonObject:
+    request_headers = _MCP_REQUEST_HEADERS.get() or {}
+    trace_id = (
+        request_headers.get("x-trace-id")
+        or request_headers.get("x-request-id")
+        or str(uuid4())
+    )
     payload: JsonObject = {
         "runtime": "python",
         "command": command,
         "workspace_id": cast(JsonValue, arguments.get("workspace_id")),
-        "trace_id": str(uuid4()),
+        "trace_id": trace_id,
         "run_id": str(uuid4()),
         "persistence_outcome": persistence_outcome,
     }

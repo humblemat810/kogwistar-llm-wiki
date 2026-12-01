@@ -8,6 +8,7 @@ pub type McpSseResponse = (u16, Vec<(String, String)>, Value);
 const HANDSHAKE_PROTOCOL_VERSIONS: [&str; 4] =
     ["2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25"];
 const LATEST_HANDSHAKE_PROTOCOL_VERSION: &str = "2025-11-25";
+const MODERN_PROTOCOL_VERSION: &str = "2026-07-28";
 const RUNTIME_LABEL: &str = "rust";
 
 pub use crate::mcp_auth::{
@@ -43,6 +44,7 @@ impl std::error::Error for McpServerError {}
 #[derive(Clone, Debug, Default)]
 pub struct McpCallContext {
     pub identity: Option<LlmWikiIdentity>,
+    pub trace_id: Option<String>,
 }
 
 pub trait McpGateway {
@@ -77,7 +79,12 @@ pub fn dispatch_with_context(
         return Err(McpServerError::UnknownTool(name.to_owned()));
     }
     let mut value = gateway.call_mcp_tool_with_context(name, arguments, context)?;
-    let trace = build_trace(name, arguments, persistence_outcome(name));
+    let trace = build_trace(
+        name,
+        arguments,
+        persistence_outcome(name),
+        context.trace_id.as_deref(),
+    );
     merge_trace_fields(&mut value, &trace);
     Ok(value)
 }
@@ -145,12 +152,12 @@ fn persistence_outcome(command: &str) -> &'static str {
     }
 }
 
-fn build_trace(command: &str, arguments: &Value, outcome: &str) -> Value {
+fn build_trace(command: &str, arguments: &Value, outcome: &str, trace_id: Option<&str>) -> Value {
     serde_json::json!({
         "runtime": RUNTIME_LABEL,
         "command": command,
         "workspace_id": arguments.get("workspace_id").cloned().unwrap_or(Value::Null),
-        "trace_id": uuid::Uuid::new_v4().to_string(),
+        "trace_id": trace_id.map(str::to_owned).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
         "run_id": uuid::Uuid::new_v4().to_string(),
         "persistence_outcome": outcome,
     })
@@ -226,6 +233,35 @@ pub fn handle_stdio_message_with_context(
                 }),
             )
         }
+        "server/discover" => {
+            let meta = message
+                .get("params")
+                .and_then(|params| params.get("_meta"))
+                .and_then(Value::as_object);
+            let required = [
+                "io.modelcontextprotocol/protocolVersion",
+                "io.modelcontextprotocol/clientCapabilities",
+            ];
+            let valid = meta.is_some_and(|meta| required.iter().all(|key| meta.contains_key(*key)));
+            if !valid {
+                crate::gateway_protocol::jsonrpc_error(
+                    &id.unwrap_or(Value::Null),
+                    -32602,
+                    "params._meta must carry the modern protocol version and client capabilities",
+                    None,
+                )
+            } else {
+                crate::gateway_protocol::jsonrpc_result(
+                    &id.unwrap_or(Value::Null),
+                    &serde_json::json!({
+                        "supportedVersions": [MODERN_PROTOCOL_VERSION],
+                        "capabilities": {"tools": {"listChanged": false}},
+                        "instructions": "Kogwistar LLM-Wiki Rust MCP server",
+                        "resultType": "complete",
+                    }),
+                )
+            }
+        }
         "tools/list" => crate::gateway_protocol::jsonrpc_result(
             &id.unwrap_or(Value::Null),
             &serde_json::json!({"tools": tool_specs().map_err(|error| McpServerError::Gateway(error.to_string()))?}),
@@ -253,7 +289,8 @@ pub fn handle_stdio_message_with_context(
                     )
                 }
                 Err(error) => {
-                    let mut trace = build_trace(name, &arguments, "failed");
+                    let mut trace =
+                        build_trace(name, &arguments, "failed", context.trace_id.as_deref());
                     merge_trace_fields(
                         &mut trace,
                         &serde_json::json!({"request_id": id.clone().unwrap_or(Value::Null)}),

@@ -46,6 +46,7 @@ impl McpHttpAuth {
         let mode = auth_mode(&self.environment);
         Ok(McpCallContext {
             identity: Some(identity.into_llm_wiki_identity(&mode)),
+            trace_id: None,
         })
     }
 }
@@ -367,8 +368,14 @@ fn handle_http_stateful(
         .and_then(Value::as_str)
         .unwrap_or_default();
     let is_initialization = method == "initialize";
+    let is_modern = request
+        .headers
+        .get("mcp-protocol-version")
+        .is_some_and(|version| version == "2026-07-28");
     let mut registry = sessions.lock().expect("session lock poisoned");
-    let response_session = if is_initialization {
+    let response_session = if is_modern {
+        None
+    } else if is_initialization {
         let session = match request.headers.get(SESSION_HEADER) {
             Some(requested) => {
                 if !registry.active.contains(requested) {
@@ -397,7 +404,7 @@ fn handle_http_stateful(
     };
     drop(registry);
 
-    let context = if matches!(method, "tools/list" | "tools/call") {
+    let mut context = if matches!(method, "tools/list" | "tools/call") {
         match auth.authenticate(&request.headers) {
             Ok(context) => context,
             Err(message) => {
@@ -418,6 +425,7 @@ fn handle_http_stateful(
     } else {
         McpCallContext::default()
     };
+    context.trace_id = request.headers.get("x-trace-id").cloned();
 
     let response = match handle_stdio_message_with_context(&body, gateway, &context) {
         Ok(Some(response)) => HttpResponse::json(200, response),

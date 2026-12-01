@@ -1,6 +1,7 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 
@@ -8,7 +9,11 @@ use crate::cli::{parse_cli_with_env, CliError};
 use crate::cli_runtime::{run_cli, CliRuntimeError, InMemoryCliRuntime};
 use crate::mcp_http_server::{McpHttpAuth, McpHttpServer};
 use crate::mcp_runtime::InMemoryMcpGateway;
-use crate::mcp_server::{handle_stdio_message, McpServerError};
+use crate::mcp_server::{dispatch, handle_stdio_message, tool_specs, McpServerError};
+use crate::models::JsonObject;
+use crate::workbench::workbench_http::{
+    serve_workbench, AgentGateway, TelemetrySink, WorkbenchApi,
+};
 
 #[derive(Debug)]
 pub enum BinaryError {
@@ -75,11 +80,123 @@ where
         .collect()
 }
 
+struct RuntimeWorkbenchApi;
+
+impl WorkbenchApi for RuntimeWorkbenchApi {
+    fn readiness(&self) -> JsonObject {
+        JsonObject::from([
+            ("ready".to_owned(), Value::Bool(true)),
+            (
+                "service".to_owned(),
+                Value::String("kogwistar-llm-wiki".to_owned()),
+            ),
+        ])
+    }
+
+    fn close(&self) {}
+}
+
+struct RuntimeWorkbenchGateway {
+    gateway: Arc<InMemoryMcpGateway>,
+}
+
+impl AgentGateway for RuntimeWorkbenchGateway {
+    fn mcp_tool_names(&self) -> Vec<String> {
+        tool_specs()
+            .unwrap_or_default()
+            .into_iter()
+            .map(|spec| spec.name)
+            .collect()
+    }
+
+    fn telemetry(&self) -> Arc<dyn TelemetrySink> {
+        Arc::new(RuntimeTelemetry)
+    }
+
+    fn call_mcp_tool(&self, name: &str, arguments: &JsonObject) -> Result<JsonObject, String> {
+        let arguments = serde_json::to_value(arguments).map_err(|error| error.to_string())?;
+        let result =
+            dispatch(name, &arguments, self.gateway.as_ref()).map_err(|error| error.to_string())?;
+        Ok(result
+            .as_object()
+            .map(|object| {
+                object
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+}
+
+struct RuntimeTelemetry;
+
+impl TelemetrySink for RuntimeTelemetry {
+    fn span(&self, _name: &str, _attributes: HashMap<String, String>) {}
+}
+
 pub fn run_cli_binary(
     arguments: &[String],
     environment: &BTreeMap<String, String>,
 ) -> Result<Value, BinaryError> {
     let invocation = parse_cli_with_env(arguments, environment)?;
+    if invocation.command == crate::cli::CliCommand::Workbench {
+        let gateway = Arc::new(build_mcp_gateway(&invocation, environment)?);
+        let workbench_gateway = Arc::new(RuntimeWorkbenchGateway { gateway });
+        let host = invocation.first_argument("host").unwrap_or("127.0.0.1");
+        let port: u16 = invocation
+            .first_argument("port")
+            .unwrap_or("8765")
+            .parse()
+            .map_err(|_| CliRuntimeError::InvalidChoice("port", "invalid".into()))?;
+        serve_workbench(
+            Arc::new(RuntimeWorkbenchApi),
+            workbench_gateway,
+            host,
+            port,
+            Vec::new(),
+        )
+        .map_err(CliRuntimeError::Io)?;
+        return Ok(json!({"status": "stopped", "command": "workbench"}));
+    }
+    if invocation.command == crate::cli::CliCommand::Serve {
+        let gateway = Arc::new(build_mcp_gateway(&invocation, environment)?);
+        let workbench_gateway = Arc::new(RuntimeWorkbenchGateway {
+            gateway: Arc::clone(&gateway),
+        });
+        let host = invocation.first_argument("host").unwrap_or("127.0.0.1");
+        let workbench_port: u16 = invocation
+            .first_argument("port")
+            .unwrap_or("8765")
+            .parse()
+            .map_err(|_| CliRuntimeError::InvalidChoice("port", "invalid".into()))?;
+        let workbench_api = Arc::new(RuntimeWorkbenchApi);
+        let workbench_host = host.to_owned();
+        std::thread::spawn(move || {
+            if let Err(error) = serve_workbench(
+                workbench_api,
+                workbench_gateway,
+                &workbench_host,
+                workbench_port,
+                Vec::new(),
+            ) {
+                eprintln!("workbench server error: {error}");
+            }
+        });
+        let mcp_port: u16 = invocation
+            .first_argument("mcp_port")
+            .unwrap_or("8780")
+            .parse()
+            .map_err(|_| CliRuntimeError::InvalidChoice("mcp_port", "invalid".into()))?;
+        let auth = McpHttpAuth::from_environment(environment).map_err(CliRuntimeError::Io)?;
+        let mut server = McpHttpServer::new(host, mcp_port).with_auth(auth);
+        let _bound_port = server.bind().map_err(CliRuntimeError::Io)?;
+        loop {
+            if let Err(error) = server.serve_forever(gateway.as_ref()) {
+                eprintln!("mcp http server error: {error}");
+            }
+        }
+    }
     if invocation.command == crate::cli::CliCommand::Mcp {
         let transport = invocation.first_argument("transport").unwrap_or("stdio");
         if matches!(transport, "http" | "streamable-http") {
@@ -94,8 +211,8 @@ pub fn run_cli_binary(
             let _bound_port = server.bind().map_err(CliRuntimeError::Io)?;
             let gateway = build_mcp_gateway(&invocation, environment)?;
             loop {
-                if let Err(e) = server.serve_forever(&gateway) {
-                    eprintln!("mcp http server error: {e}");
+                if let Err(error) = server.serve_forever(&gateway) {
+                    eprintln!("mcp http server error: {error}");
                 }
             }
         }
@@ -103,7 +220,7 @@ pub fn run_cli_binary(
             return Err(CliRuntimeError::InvalidChoice("transport", transport.to_owned()).into());
         }
         let mut stdin = std::io::stdin().lock();
-        let mut stdout = std::io::stdout().lock();
+        let mut stdout = std::io::stdout();
         let gateway = build_mcp_gateway(&invocation, environment)?;
         let requests = run_mcp_stdio_lines_with_gateway(&mut stdin, &mut stdout, &gateway)?;
         return Ok(json!({"requests": requests, "transport": "stdio"}));

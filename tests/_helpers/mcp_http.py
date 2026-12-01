@@ -22,6 +22,7 @@ class McpHttpClient:
         session_id: str | None | object = ...,
         protocol_version: str | None = None,
         authorization: str | None = None,
+        extra_headers: dict[str, str] | None = None,
         accept: str | None = "application/json, text/event-stream",
         content_type: str | None = "application/json",
     ) -> dict[str, Any]:
@@ -40,6 +41,8 @@ class McpHttpClient:
             headers["MCP-Protocol-Version"] = protocol_version
         if authorization:
             headers["Authorization"] = authorization
+        if extra_headers:
+            headers.update(extra_headers)
         request = urllib.request.Request(self.url, data=body, headers=headers)
         try:
             response = urllib.request.urlopen(request, timeout=self.timeout)
@@ -102,12 +105,14 @@ class McpHttpClient:
         *,
         call_id: int | str = 3,
         authorization: str | None = None,
+        extra_headers: dict[str, str] | None = None,
     ) -> dict[str, Any]:
         return self.request(
             "tools/call",
             {"name": name, "arguments": arguments},
             call_id=call_id,
             authorization=authorization,
+            extra_headers=extra_headers,
         )
 
     def wait_until_ready(self, *, timeout: float = 60.0) -> None:
