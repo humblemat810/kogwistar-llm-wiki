@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import subprocess
 import time
+import uuid
 import anyio
 import pytest
 from mcp import ClientSession
+from mcp.client.sse import sse_client
 from mcp.client.streamable_http import streamable_http_client
 
 from tests._helpers.mcp_http import McpHttpClient
@@ -87,7 +89,7 @@ class TestRustMcpContainer:
                         "ingest",
                         {
                             "workspace_id": "rmp-rust",
-                            "source_uri": "file:///rmp-rust.md",
+                            "source_uri": "https://example.com/rmp-rust.md",
                             "title": "RMP Rust",
                             "raw_text": "rust container evidence",
                         },
@@ -104,6 +106,31 @@ class TestRustMcpContainer:
 
         anyio.run(exercise)
 
+
+    def test_legacy_sse_client_completes_lifecycle(self, rust_container):
+        _, url = rust_container
+        sse_url = url.replace("/mcp", "/sse")
+
+        async def exercise() -> None:
+            async with sse_client(sse_url) as streams:
+                read_stream, write_stream = streams[:2]
+                async with ClientSession(read_stream, write_stream) as client:
+                    initialization = await client.initialize()
+                    server_info = getattr(initialization, "serverInfo", None) or getattr(
+                        initialization, "server_info", None
+                    )
+                    assert server_info is not None
+                    assert server_info.name == "llm-wiki"
+                    tools = await client.list_tools()
+                    assert len(tools.tools) == 18
+                    result = await client.call_tool(
+                        "status",
+                        {"workspace_id": "rmp-rust"},
+                    )
+                    assert getattr(result, "isError", getattr(result, "is_error", False)) is False
+
+        anyio.run(exercise)
+
     @pytest.mark.parametrize("protocol_version", ["2024-11-05", "2025-11-25"])
     def test_legacy_and_current_handshake_versions_are_supported(
         self, rust_container, protocol_version
@@ -115,7 +142,7 @@ class TestRustMcpContainer:
         assert response["headers"].get("mcp-session-id")
 
     def test_trace_fields_survive_container_transport(self, rust_container):
-        _, url = rust_container
+        container_id, url = rust_container
         client = McpHttpClient(url)
         client.initialize("2025-11-25")
         response = client.call_tool(
@@ -128,6 +155,141 @@ class TestRustMcpContainer:
         assert structured["command"] == "search"
         assert structured["workspace_id"] == "rmp-rust"
         assert structured["persistence_outcome"] == "not_applicable"
+        logs = subprocess.run(
+            ["docker", "logs", container_id],
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        log_output = logs.stdout + logs.stderr
+        assert "mcp_trace runtime=rust" in log_output
+        assert "request_id=3" in log_output
+        assert structured["trace_id"] in log_output
+        assert structured["run_id"] in log_output
+
+
+    def test_auth_required_rejects_missing_and_wrong_bearer(self, rust_container):
+        _, _ = rust_container
+        name = f"rmp-rust-auth-{uuid.uuid4().hex}"
+        port = 18782
+        container_id = subprocess.run(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--name",
+                name,
+                "-p",
+                f"{port}:8780",
+                "-e",
+                "LLM_WIKI_AUTH_MODE=static_token",
+                "-e",
+                "LLM_WIKI_MCP_AUTH_REQUIRED=true",
+                "-e",
+                "LLM_WIKI_MCP_TOKEN=expected-token",
+                IMAGE_NAME,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            client = McpHttpClient(url)
+            client.wait_until_ready(timeout=60)
+            client.initialize("2025-11-25")
+            with pytest.raises(RuntimeError, match="401"):
+                client.call_tool("status", {"workspace_id": "auth-ws"})
+            with pytest.raises(RuntimeError, match="401"):
+                client.call_tool(
+                    "status",
+                    {"workspace_id": "auth-ws"},
+                    authorization="Bearer wrong-token",
+                )
+            response = client.call_tool(
+                "status",
+                {"workspace_id": "auth-ws"},
+                authorization="Bearer expected-token",
+            )
+            assert response["payload"]["result"]["isError"] is False
+        finally:
+            subprocess.run(
+                ["docker", "rm", "-f", container_id],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
+
+    def test_ingest_survives_container_restart(self, rust_container):
+        _, _ = rust_container
+        name = f"rmp-rust-persistence-{uuid.uuid4().hex}"
+        port = 18783
+        container_id = subprocess.run(
+            [
+                "docker",
+                "run",
+                "-d",
+                "--name",
+                name,
+                "-p",
+                f"{port}:8780",
+                "-e",
+                "KOGWISTAR_DATA_DIR=/var/lib/llm-wiki",
+                IMAGE_NAME,
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        url = f"http://127.0.0.1:{port}/mcp"
+        try:
+            client = McpHttpClient(url)
+            client.wait_until_ready(timeout=60)
+            client.initialize("2025-11-25")
+            ingest = client.call_tool(
+                "ingest",
+                {
+                    "workspace_id": "persistent-ws",
+                    "source_uri": "https://example.com/persistent.md",
+                    "title": "Persistent source",
+                    "raw_text": "persistent Rust container evidence",
+                },
+            )
+            assert ingest["payload"]["result"]["isError"] is False
+            source_document_id = ingest["payload"]["result"]["structuredContent"][
+                "source_document_id"
+            ]
+
+            subprocess.run(
+                ["docker", "stop", "-t", "10", container_id],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            subprocess.run(
+                ["docker", "start", container_id],
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            restarted = McpHttpClient(url)
+            restarted.wait_until_ready(timeout=60)
+            restarted.initialize("2025-11-25")
+            source = restarted.call_tool(
+                "source",
+                {
+                    "workspace_id": "persistent-ws",
+                    "source_document_id": source_document_id,
+                },
+            )
+            assert source["payload"]["result"]["structuredContent"]["found"] is True
+        finally:
+            subprocess.run(
+                ["docker", "rm", "-f", container_id],
+                check=False,
+                capture_output=True,
+                text=True,
+            )
 
     def test_no_python_process_in_container(self, rust_container):
         container_id, _ = rust_container

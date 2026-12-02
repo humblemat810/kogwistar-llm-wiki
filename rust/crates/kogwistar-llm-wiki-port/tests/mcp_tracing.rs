@@ -29,7 +29,7 @@ fn success_trace_includes_runtime_and_tool() {
             "name": "ingest",
             "arguments": {
                 "workspace_id": "trace-ws",
-                "source_uri": "file:///trace.md",
+                "source_uri": "https://example.com/trace.md",
                 "title": "Trace source",
                 "raw_text": "trace evidence",
             },
@@ -104,7 +104,7 @@ fn search_trace_carries_workspace_and_count() {
             "name": "ingest",
             "arguments": {
                 "workspace_id": "trace-ws",
-                "source_uri": "file:///trace.md",
+                "source_uri": "https://example.com/trace.md",
                 "title": "Trace source",
                 "raw_text": "trace evidence",
             },
@@ -141,7 +141,7 @@ fn cross_workspace_search_does_not_leak_trace() {
             "name": "ingest",
             "arguments": {
                 "workspace_id": "private-ws",
-                "source_uri": "file:///private.md",
+                "source_uri": "https://example.com/private.md",
                 "title": "Private",
                 "raw_text": "private data",
             },

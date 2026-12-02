@@ -1,11 +1,12 @@
 use serde_json::{json, Map, Value};
 
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::cli_runtime::InMemoryCliRuntime;
-use crate::ids::stable_id;
-use crate::mcp_server::{McpGateway, McpServerError};
+use crate::cli_runtime::{CliRuntimeError, InMemoryCliRuntime};
+use crate::configuration::identity::LlmWikiIdentity;
+use crate::mcp_server::{McpCallContext, McpGateway, McpServerError};
 use crate::models::{IngestPipelineRequest, ProvenancePolicy};
 use crate::multimodal_projection::{
     embed_pending, FakeMultimodalEncoder, InMemoryMultimodalProjectionStore, MultimodalEncoder,
@@ -52,6 +53,67 @@ fn opt_str(arguments: &Value, name: &str) -> Option<String> {
         .get(name)
         .and_then(Value::as_str)
         .map(str::to_owned)
+}
+
+fn validate_agent_source_uri(source_uri: &str) -> Result<(), McpServerError> {
+    let value = source_uri.trim();
+    let bytes = value.as_bytes();
+    if value.is_empty()
+        || bytes.contains(&92)
+        || (bytes.len() >= 2 && bytes[1] == b':' && bytes[0].is_ascii_alphabetic())
+    {
+        return Err(McpServerError::Gateway(
+            "local filesystem source_uri values are not accepted".to_owned(),
+        ));
+    }
+    let parsed = reqwest::Url::parse(value).map_err(|_| {
+        McpServerError::Gateway(
+            "local filesystem and executable source_uri schemes are not accepted".to_owned(),
+        )
+    })?;
+    let scheme = parsed.scheme().to_ascii_lowercase();
+    if matches!(scheme.as_str(), "file" | "data" | "javascript") {
+        return Err(McpServerError::Gateway(
+            "local filesystem and executable source_uri schemes are not accepted".to_owned(),
+        ));
+    }
+    if matches!(scheme.as_str(), "http" | "https")
+        && (parsed.host_str().is_none()
+            || !parsed.username().is_empty()
+            || parsed.password().is_some()
+            || parsed.fragment().is_some())
+    {
+        return Err(McpServerError::Gateway(
+            "source_uri must be a credential-free http(s) URL".to_owned(),
+        ));
+    }
+    Ok(())
+}
+
+fn ingest_request(arguments: &Value) -> Result<IngestPipelineRequest, McpServerError> {
+    let workspace_id = req_str(arguments, "workspace_id")?;
+    let source_uri = req_str(arguments, "source_uri")?;
+    validate_agent_source_uri(&source_uri)?;
+    let raw_text = opt_str(arguments, "raw_text").unwrap_or_default();
+    let title = opt_str(arguments, "title").unwrap_or_default();
+    let provenance = to_json_object(arguments.get("provenance").unwrap_or(&Value::Null));
+    Ok(IngestPipelineRequest {
+        workspace_id,
+        source_uri,
+        title,
+        raw_text,
+        source_format: "text".to_owned(),
+        operation_mode: "parse_first".to_owned(),
+        parser_mode: "heuristic".to_owned(),
+        parser_lane: "page_index".to_owned(),
+        promotion_mode: "sync".to_owned(),
+        auto_accept_threshold: 0.85,
+        llm_provider: opt_str(arguments, "llm_provider"),
+        llm_model: opt_str(arguments, "llm_model"),
+        provenance_policy: ProvenancePolicy::Optional,
+        provenance,
+        parse_limits: BTreeMap::new(),
+    })
 }
 
 fn req_str(arguments: &Value, name: &str) -> Result<String, McpServerError> {
@@ -102,6 +164,7 @@ pub struct InMemoryMcpGateway {
     multimodal: Mutex<InMemoryMultimodalProjectionStore>,
     auth_required: bool,
     identity: Mutex<Option<crate::configuration::identity::LlmWikiIdentity>>,
+    store_path: Option<PathBuf>,
 }
 
 impl InMemoryMcpGateway {
@@ -114,7 +177,23 @@ impl InMemoryMcpGateway {
             multimodal: Mutex::new(InMemoryMultimodalProjectionStore::default()),
             auth_required: false,
             identity: Mutex::new(None),
+            store_path: None,
         }
+    }
+
+    pub fn persistent(path: &Path) -> Result<Self, CliRuntimeError> {
+        let runtime = if path.exists() {
+            InMemoryCliRuntime::load_from_path(
+                path.to_str()
+                    .ok_or_else(|| CliRuntimeError::Io("invalid store path".to_owned()))?,
+            )?
+        } else {
+            InMemoryCliRuntime::default()
+        };
+        Ok(Self {
+            store_path: Some(path.to_path_buf()),
+            ..Self::new(runtime)
+        })
     }
 
     pub fn with_auth(mut self, required: bool) -> Self {
@@ -131,18 +210,26 @@ impl InMemoryMcpGateway {
 impl InMemoryMcpGateway {
     /// Enforce per-tool scope against the current identity.
     /// Returns true when the request is authorized, false when denied.
-    fn authorize_request(&self, workspace_id: &str, scope: &str) -> Result<bool, String> {
+    fn authorize_request(
+        &self,
+        workspace_id: &str,
+        scope: &str,
+        request_identity: Option<&LlmWikiIdentity>,
+    ) -> Result<bool, String> {
         if scope == "none" {
             return Ok(true);
         }
-        if !self.auth_required {
+        if !self.auth_required && request_identity.is_none() {
             return Ok(true);
         }
         let identity = self
             .identity
             .lock()
             .map_err(|error| format!("identity lock: {error}"))?;
-        let identity_ref = identity.as_ref();
+        let identity_ref = request_identity.or(identity.as_ref());
+        if identity_ref.is_none() {
+            return Err("forbidden: authenticated identity is required".to_owned());
+        }
         let acl = Value::Object(serde_json::Map::new());
         crate::configuration::identity::authorize(identity_ref, Some(workspace_id), scope, &acl)
             .map(|_| true)
@@ -150,8 +237,13 @@ impl InMemoryMcpGateway {
     }
 }
 
-impl McpGateway for InMemoryMcpGateway {
-    fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<Value, McpServerError> {
+impl InMemoryMcpGateway {
+    fn call_mcp_tool_impl(
+        &self,
+        name: &str,
+        arguments: &Value,
+        request_identity: Option<&LlmWikiIdentity>,
+    ) -> Result<Value, McpServerError> {
         // Authorization gate: classify tool scope and enforce identity + workspace ACL.
         let scope = tool_scope(name);
         let workspace_id = arguments
@@ -162,7 +254,7 @@ impl McpGateway for InMemoryMcpGateway {
             .to_owned();
         if scope != "none" {
             let auth = self
-                .authorize_request(&workspace_id, scope)
+                .authorize_request(&workspace_id, scope, request_identity)
                 .map_err(|error| McpServerError::Gateway(error.to_string()))?;
             if !auth {
                 return Err(McpServerError::Gateway(format!(
@@ -170,7 +262,7 @@ impl McpGateway for InMemoryMcpGateway {
                 )));
             }
         }
-        match name {
+        let result = match name {
             "status" => {
                 let workspace_id = arguments
                     .get("workspace_id")
@@ -262,29 +354,8 @@ impl McpGateway for InMemoryMcpGateway {
                 }))
             }
             "ingest" => {
-                let workspace_id = req_str(arguments, "workspace_id")?;
-                let source_uri = req_str(arguments, "source_uri")?;
-                let raw_text = opt_str(arguments, "raw_text").unwrap_or_default();
-                let title = opt_str(arguments, "title").unwrap_or_default();
-                let provenance =
-                    to_json_object(arguments.get("provenance").unwrap_or(&Value::Null));
-                let request = IngestPipelineRequest {
-                    workspace_id,
-                    source_uri: source_uri.clone(),
-                    title,
-                    raw_text,
-                    source_format: "text".to_owned(),
-                    operation_mode: "parse_first".to_owned(),
-                    parser_mode: "heuristic".to_owned(),
-                    parser_lane: "page_index".to_owned(),
-                    promotion_mode: "sync".to_owned(),
-                    auto_accept_threshold: 0.85,
-                    llm_provider: opt_str(arguments, "llm_provider"),
-                    llm_model: opt_str(arguments, "llm_model"),
-                    provenance_policy: ProvenancePolicy::Optional,
-                    provenance,
-                    parse_limits: BTreeMap::new(),
-                };
+                let request = ingest_request(arguments)?;
+                let source_uri = request.source_uri.clone();
                 let mut runtime = self.runtime.lock().expect("runtime lock poisoned");
                 let document = runtime
                     .ingest(request)
@@ -300,61 +371,84 @@ impl McpGateway for InMemoryMcpGateway {
             }
             "source" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
-                Ok(json!({
-                    "command": "source",
-                    "workspace_id": workspace_id,
-                    "source_uri": opt_str(arguments, "source_uri"),
-                    "source_document_id": opt_str(arguments, "source_document_id"),
-                    "found": false,
-                }))
+                let runtime = self.runtime.lock().expect("runtime lock poisoned");
+                runtime
+                    .source(
+                        &workspace_id,
+                        &opt_str(arguments, "source_uri").unwrap_or_default(),
+                        &opt_str(arguments, "source_document_id").unwrap_or_default(),
+                    )
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))
             }
             "reingest" => {
-                let workspace_id = req_str(arguments, "workspace_id")?;
+                let request = ingest_request(arguments)?;
+                let source_uri = request.source_uri.clone();
+                let mut runtime = self.runtime.lock().expect("runtime lock poisoned");
+                let document = runtime
+                    .reingest(request)
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
                 Ok(json!({
                     "command": "reingest",
-                    "workspace_id": workspace_id,
-                    "source_uri": opt_str(arguments, "source_uri"),
-                    "source_document_id": opt_str(arguments, "source_document_id"),
-                    "status": "accepted",
+                    "workspace_id": arguments.get("workspace_id").unwrap_or(&Value::Null),
+                    "source_uri": source_uri,
+                    "source_document_id": document.source_unit.source_document_id,
+                    "revision_id": document.source_unit.revision_id,
+                    "status": "reingested",
                 }))
             }
             "maintain" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
+                let topic = opt_str(arguments, "topic").unwrap_or_default();
+                let objective = opt_str(arguments, "objective").unwrap_or_default();
+                let max_rounds = opt_usize(arguments, "max_rounds");
+                let mut runtime = self.runtime.lock().expect("runtime lock poisoned");
+                let job = runtime.queue_maintenance(&workspace_id, &topic, &objective, max_rounds);
                 Ok(json!({
                     "command": "maintain",
                     "workspace_id": workspace_id,
-                    "topic": opt_str(arguments, "topic"),
-                    "objective": opt_str(arguments, "objective"),
-                    "max_rounds": opt_usize(arguments, "max_rounds"),
-                    "status": "accepted",
-                    "accepted": false,
-                    "reason": "maintenance worker graph-patch replacement requires candidate payload",
+                    "topic": topic,
+                    "objective": objective,
+                    "max_rounds": max_rounds,
+                    "status": "queued",
+                    "job_ids": [job.get("job_id").cloned().unwrap_or(Value::Null)],
+                    "budgets": {},
+                    "skipped_source_document_ids": [],
                 }))
             }
             "hypergraph_search" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
+                let query_text = opt_str(arguments, "query_text").unwrap_or_default();
+                let runtime = self.runtime.lock().expect("runtime lock poisoned");
+                let search = runtime
+                    .search(&workspace_id, &query_text)
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
+                let hits = search
+                    .get("nodes")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default();
                 Ok(json!({
                     "command": "hypergraph_search",
                     "workspace_id": workspace_id,
-                    "query_text": opt_str(arguments, "query_text"),
+                    "query_text": query_text,
                     "hop_limit": opt_usize(arguments, "hop_limit"),
                     "max_nodes": opt_usize(arguments, "max_nodes"),
                     "max_edges": opt_usize(arguments, "max_edges"),
                     "max_hyperedges": opt_usize(arguments, "max_hyperedges"),
-                    "hits": [],
-                    "count": 0,
+                    "hits": hits,
+                    "count": hits.len(),
                 }))
             }
             "history" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
-                Ok(json!({
-                    "command": "history",
-                    "workspace_id": workspace_id,
-                    "session_id": opt_str(arguments, "session_id"),
-                    "limit": opt_usize(arguments, "limit"),
-                    "events": [],
-                    "count": 0,
-                }))
+                let session_id = opt_str(arguments, "session_id");
+                let limit = opt_usize(arguments, "limit").unwrap_or(50);
+                let runtime = self.runtime.lock().expect("runtime lock poisoned");
+                let mut result = runtime.history(&workspace_id, session_id.as_deref(), limit);
+                if let Some(object) = result.as_object_mut() {
+                    object.insert("command".to_owned(), Value::String("history".to_owned()));
+                }
+                Ok(result)
             }
             "memory_recall" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
@@ -544,14 +638,19 @@ impl McpGateway for InMemoryMcpGateway {
                 }))
             }
             "propose" => {
+                let workspace_id = req_str(arguments, "workspace_id")?;
                 let request = arguments.get("request").cloned().unwrap_or(Value::Null);
                 let proposal = arguments.get("proposal").cloned().unwrap_or(Value::Null);
-                let proposal_id = stable_id("kogwistar_llm_wiki.proposal", &[]).to_string();
+                let mut runtime = self.runtime.lock().expect("runtime lock poisoned");
+                let interaction = runtime
+                    .propose(&workspace_id, &request, &proposal)
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
                 Ok(json!({
                     "command": "propose",
+                    "workspace_id": workspace_id,
                     "request": request,
                     "proposal": proposal,
-                    "proposal_id": proposal_id,
+                    "interaction_id": interaction.get("interaction_id").cloned().unwrap_or(Value::Null),
                     "status": "proposed",
                 }))
             }
@@ -559,15 +658,45 @@ impl McpGateway for InMemoryMcpGateway {
                 let workspace_id = req_str(arguments, "workspace_id")?;
                 let interaction_id = req_str(arguments, "interaction_id")?;
                 let confirmed = opt_bool(arguments, "confirmed");
+                let mut runtime = self.runtime.lock().expect("runtime lock poisoned");
+                let interaction = runtime
+                    .confirm(&workspace_id, &interaction_id, confirmed)
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
                 Ok(json!({
                     "command": "confirm",
                     "workspace_id": workspace_id,
                     "interaction_id": interaction_id,
                     "confirmed": confirmed,
-                    "status": if confirmed { "confirmed" } else { "declined" },
+                    "status": interaction.get("status").cloned().unwrap_or(Value::Null),
                 }))
             }
             _ => Err(McpServerError::Gateway(format!("unsupported tool: {name}"))),
+        };
+        if result.is_ok() && tool_scope(name) == "write" {
+            if let Some(path) = self.store_path.as_ref() {
+                let runtime = self.runtime.lock().expect("runtime lock poisoned");
+                runtime
+                    .save_to_path(path.to_str().ok_or_else(|| {
+                        McpServerError::Gateway("invalid MCP store path".to_owned())
+                    })?)
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
+            }
         }
+        result
+    }
+}
+
+impl McpGateway for InMemoryMcpGateway {
+    fn call_mcp_tool(&self, name: &str, arguments: &Value) -> Result<Value, McpServerError> {
+        self.call_mcp_tool_impl(name, arguments, None)
+    }
+
+    fn call_mcp_tool_with_context(
+        &self,
+        name: &str,
+        arguments: &Value,
+        context: &McpCallContext,
+    ) -> Result<Value, McpServerError> {
+        self.call_mcp_tool_impl(name, arguments, context.identity.as_ref())
     }
 }

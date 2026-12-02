@@ -1,6 +1,7 @@
 // T5.14 project memory contracts - mirroring Python memory/service.py
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::cmp::Reverse;
 use std::collections::BTreeMap;
 
 pub type JsonObject = BTreeMap<String, Value>;
@@ -311,7 +312,7 @@ impl MemoryService {
                 && confidence.is_none_or(|c| format!("{:?}", r.confidence).to_lowercase() == c)
                 && lifecycle_status.is_none_or(|s| r.lifecycle_status.as_deref() == Some(s))
         });
-        records.sort_by(|a, b| b.created_at_ms.cmp(&a.created_at_ms));
+        records.sort_by_key(|r| Reverse(r.created_at_ms));
         let maximum = limit.unwrap_or(50);
         let selected: Vec<&MemoryRecord> = records.into_iter().take(maximum).collect();
         let payload: Vec<Value> = selected

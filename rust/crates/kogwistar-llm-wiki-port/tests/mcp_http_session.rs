@@ -338,3 +338,50 @@ fn independent_clients_receive_independent_sessions() {
     assert_eq!(live_second.status, 200);
     server_thread.join().expect("server thread");
 }
+
+#[test]
+fn incoming_trace_id_is_preserved_in_tool_result() {
+    let gateway = InMemoryMcpGateway::default();
+    let mut server = McpHttpServer::new("127.0.0.1", 0);
+    let port = server.bind().expect("bind");
+    let server_thread = thread::spawn(move || {
+        for _ in 0..2 {
+            server.serve_one(&gateway).expect("serve");
+        }
+    });
+
+    let initialize = request(
+        port,
+        "POST",
+        "/mcp",
+        Some(&initialize_body("2025-11-25")),
+        &[
+            ("Accept", "application/json, text/event-stream"),
+            ("Content-Type", "application/json"),
+        ],
+    );
+    let session_id = header(&initialize, "mcp-session-id").expect("session id");
+    let response = request(
+        port,
+        "POST",
+        "/mcp",
+        Some(&json!({
+            "jsonrpc": "2.0",
+            "id": 2,
+            "method": "tools/call",
+            "params": {"name": "status", "arguments": {"workspace_id": "trace-ws"}},
+        })),
+        &[
+            ("Accept", "application/json, text/event-stream"),
+            ("Content-Type", "application/json"),
+            ("Mcp-Session-Id", session_id),
+            ("X-Trace-Id", "incoming-trace-id"),
+        ],
+    );
+    assert_eq!(response.status, 200);
+    assert_eq!(
+        response.body["result"]["structuredContent"]["trace_id"],
+        "incoming-trace-id"
+    );
+    server_thread.join().expect("server thread");
+}

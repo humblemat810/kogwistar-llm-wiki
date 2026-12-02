@@ -141,7 +141,7 @@ fn auth_denial_prevents_storage_mutation() {
         "ingest",
         &json!({
             "workspace_id": "ws-a",
-            "source_uri": "file:///denied.md",
+            "source_uri": "https://example.com/denied.md",
             "title": "Denied",
             "raw_text": "should not persist",
         }),
@@ -169,7 +169,7 @@ fn cross_workspace_rejection_denies_write() {
         "ingest",
         &json!({
             "workspace_id": "ws-b",
-            "source_uri": "file:///cross.md",
+            "source_uri": "https://example.com/cross.md",
             "title": "Cross",
             "raw_text": "cross workspace",
         }),
@@ -196,7 +196,7 @@ fn write_scope_identity_can_ingest_own_workspace() {
         "ingest",
         &json!({
             "workspace_id": "ws-a",
-            "source_uri": "file:///allowed.md",
+            "source_uri": "https://example.com/allowed.md",
             "title": "Allowed",
             "raw_text": "allowed content",
         }),
@@ -236,7 +236,7 @@ fn admin_scope_bypasses_tool_scope_gate() {
         "ingest",
         &json!({
             "workspace_id": "any-ws",
-            "source_uri": "file:///admin.md",
+            "source_uri": "https://example.com/admin.md",
             "title": "Admin",
             "raw_text": "admin content",
         }),
@@ -284,7 +284,7 @@ fn no_auth_required_defaults_to_allow_all() {
         "ingest",
         &json!({
             "workspace_id": "ws",
-            "source_uri": "file:///open.md",
+            "source_uri": "https://example.com/open.md",
             "title": "Open",
             "raw_text": "open access",
         }),

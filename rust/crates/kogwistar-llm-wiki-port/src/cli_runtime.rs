@@ -44,9 +44,28 @@ pub struct IngestedDocument {
     pub node: ArtifactNode,
 }
 
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct RuntimeSnapshot {
+    version: u32,
+    documents: BTreeMap<String, Vec<IngestedDocument>>,
+    maintenance_jobs: Vec<Value>,
+    interactions: Vec<Value>,
+    events: Vec<Value>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(untagged)]
+enum RuntimeSnapshotFormat {
+    State(RuntimeSnapshot),
+    Legacy(BTreeMap<String, Vec<IngestedDocument>>),
+}
+
 #[derive(Debug, Default)]
 pub struct InMemoryCliRuntime {
     documents: HashMap<String, Vec<IngestedDocument>>,
+    maintenance_jobs: Vec<Value>,
+    interactions: Vec<Value>,
+    events: Vec<Value>,
 }
 
 impl InMemoryCliRuntime {
@@ -126,6 +145,196 @@ impl InMemoryCliRuntime {
             .or_default()
             .push(document.clone());
         Ok(document)
+    }
+
+    pub fn reingest(
+        &mut self,
+        request: IngestPipelineRequest,
+    ) -> Result<IngestedDocument, CliRuntimeError> {
+        let source_document_id = stable_id(
+            "kogwistar_llm_wiki.source_document",
+            &[request.workspace_id.as_str(), request.source_uri.as_str()],
+        )
+        .to_string();
+        let document = self.ingest(request)?;
+        let documents = self
+            .documents
+            .entry(document.source_unit.workspace_id.clone())
+            .or_default();
+        documents.retain(|existing| {
+            existing.source_unit.source_document_id != source_document_id
+                || existing.source_unit.revision_id == document.source_unit.revision_id
+        });
+        Ok(document)
+    }
+
+    pub fn queue_maintenance(
+        &mut self,
+        workspace_id: &str,
+        topic: &str,
+        objective: &str,
+        max_rounds: Option<usize>,
+    ) -> Value {
+        let job_id = stable_id(
+            "kogwistar_llm_wiki.maintenance_job",
+            &[workspace_id, topic, objective],
+        )
+        .to_string();
+        let job = json!({
+            "job_id": job_id,
+            "workspace_id": workspace_id,
+            "topic": topic,
+            "objective": objective,
+            "max_rounds": max_rounds,
+            "status": "queued",
+        });
+        self.maintenance_jobs.push(job.clone());
+        self.events.push(json!({
+            "event": "maintenance_queued",
+            "workspace_id": workspace_id,
+            "job_id": job_id,
+            "status": "queued",
+        }));
+        job
+    }
+
+    pub fn history(&self, workspace_id: &str, session_id: Option<&str>, limit: usize) -> Value {
+        let mut events = self
+            .events
+            .iter()
+            .filter(|event| {
+                event.get("workspace_id").and_then(Value::as_str) == Some(workspace_id)
+                    && session_id
+                        .filter(|session| !session.is_empty())
+                        .is_none_or(|session| {
+                            event.get("session_id").and_then(Value::as_str) == Some(session)
+                        })
+            })
+            .rev()
+            .take(limit)
+            .cloned()
+            .collect::<Vec<_>>();
+        events.reverse();
+        json!({
+            "workspace_id": workspace_id,
+            "session_id": session_id,
+            "events": events,
+            "count": events.len(),
+        })
+    }
+
+    pub fn propose(
+        &mut self,
+        workspace_id: &str,
+        request: &Value,
+        proposal: &Value,
+    ) -> Result<Value, CliRuntimeError> {
+        if !request.is_object() || !proposal.is_object() {
+            return Err(CliRuntimeError::Io(
+                "propose requires object request and proposal".to_owned(),
+            ));
+        }
+        let request_json = serde_json::to_string(request)
+            .map_err(|error| CliRuntimeError::Io(error.to_string()))?;
+        let proposal_json = serde_json::to_string(proposal)
+            .map_err(|error| CliRuntimeError::Io(error.to_string()))?;
+        let interaction_id = stable_id(
+            "kogwistar_llm_wiki.interaction",
+            &[workspace_id, request_json.as_str(), proposal_json.as_str()],
+        )
+        .to_string();
+        let interaction = json!({
+            "interaction_id": interaction_id,
+            "workspace_id": workspace_id,
+            "request": request,
+            "proposal": proposal,
+            "status": "proposed",
+        });
+        self.interactions.push(interaction.clone());
+        self.events.push(json!({
+            "event": "proposal_created",
+            "workspace_id": workspace_id,
+            "interaction_id": interaction_id,
+            "status": "proposed",
+        }));
+        Ok(interaction)
+    }
+
+    pub fn confirm(
+        &mut self,
+        workspace_id: &str,
+        interaction_id: &str,
+        confirmed: bool,
+    ) -> Result<Value, CliRuntimeError> {
+        let interaction = self
+            .interactions
+            .iter_mut()
+            .find(|interaction| {
+                interaction.get("workspace_id").and_then(Value::as_str) == Some(workspace_id)
+                    && interaction.get("interaction_id").and_then(Value::as_str)
+                        == Some(interaction_id)
+            })
+            .ok_or_else(|| {
+                CliRuntimeError::Io(format!(
+                    "interaction '{interaction_id}' does not exist in workspace '{workspace_id}'"
+                ))
+            })?;
+        let status = if confirmed { "confirmed" } else { "declined" };
+        if let Some(object) = interaction.as_object_mut() {
+            object.insert("confirmed".to_owned(), Value::Bool(confirmed));
+            object.insert("status".to_owned(), Value::String(status.to_owned()));
+        }
+        self.events.push(json!({
+            "event": "proposal_confirmed",
+            "workspace_id": workspace_id,
+            "interaction_id": interaction_id,
+            "status": status,
+        }));
+        Ok(interaction.clone())
+    }
+
+    pub fn source(
+        &self,
+        workspace_id: &str,
+        source_uri: &str,
+        source_document_id: &str,
+    ) -> Result<Value, CliRuntimeError> {
+        let documents = self
+            .documents
+            .get(workspace_id)
+            .cloned()
+            .unwrap_or_default();
+        let source_document_id = source_document_id.trim();
+        let source_uri = source_uri.trim();
+        let document = documents.iter().find(|document| {
+            (!source_document_id.is_empty()
+                && document.source_unit.source_document_id == source_document_id)
+                || (!source_uri.is_empty()
+                    && document
+                        .node
+                        .metadata
+                        .get("source_uri")
+                        .and_then(|value| value.as_str())
+                        == Some(source_uri))
+        });
+        if let Some(document) = document {
+            return Ok(json!({
+                "found": true,
+                "workspace_id": workspace_id,
+                "source_document_id": document.source_unit.source_document_id,
+                "source_uri": document.node.metadata.get("source_uri"),
+                "title": document.node.metadata.get("title"),
+                "revision_id": document.source_unit.revision_id,
+                "source_digest": document.source_unit.source_digest,
+                "node": document.node,
+            }));
+        }
+        Ok(json!({
+            "found": false,
+            "workspace_id": workspace_id,
+            "source_document_id": if source_document_id.is_empty() { Value::Null } else { Value::String(source_document_id.to_owned()) },
+            "source_uri": if source_uri.is_empty() { Value::Null } else { Value::String(source_uri.to_owned()) },
+        }))
     }
 
     pub fn search(&self, workspace_id: &str, query_text: &str) -> Result<Value, CliRuntimeError> {
@@ -223,11 +432,17 @@ impl InMemoryCliRuntime {
 impl InMemoryCliRuntime {
     /// Serialize all documents to a JSON file for durable reopen.
     pub fn save_to_path(&self, path: &str) -> Result<(), CliRuntimeError> {
-        let snapshot: BTreeMap<String, Vec<IngestedDocument>> = self
-            .documents
-            .iter()
-            .map(|(key, value)| (key.clone(), value.clone()))
-            .collect();
+        let snapshot = RuntimeSnapshot {
+            version: 1,
+            documents: self
+                .documents
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
+            maintenance_jobs: self.maintenance_jobs.clone(),
+            interactions: self.interactions.clone(),
+            events: self.events.clone(),
+        };
         let encoded = serde_json::to_string_pretty(&snapshot)
             .map_err(|error| CliRuntimeError::Io(error.to_string()))?;
         // Write to a temp file then atomically rename so partial writes
@@ -244,15 +459,25 @@ impl InMemoryCliRuntime {
     pub fn load_from_path(path: &str) -> Result<Self, CliRuntimeError> {
         let raw = std::fs::read_to_string(path)
             .map_err(|error| CliRuntimeError::Io(error.to_string()))?;
-        let snapshot: BTreeMap<String, Vec<IngestedDocument>> =
+        let snapshot: RuntimeSnapshotFormat =
             serde_json::from_str(&raw).map_err(|error| CliRuntimeError::Io(error.to_string()))?;
         let mut runtime = Self::default();
-        for (workspace_id, documents) in snapshot {
-            runtime
-                .documents
-                .entry(workspace_id)
-                .or_default()
-                .extend(documents);
+        match snapshot {
+            RuntimeSnapshotFormat::State(state) => {
+                runtime.documents = state.documents.into_iter().collect();
+                runtime.maintenance_jobs = state.maintenance_jobs;
+                runtime.interactions = state.interactions;
+                runtime.events = state.events;
+            }
+            RuntimeSnapshotFormat::Legacy(documents) => {
+                for (workspace_id, workspace_documents) in documents {
+                    runtime
+                        .documents
+                        .entry(workspace_id)
+                        .or_default()
+                        .extend(workspace_documents);
+                }
+            }
         }
         Ok(runtime)
     }

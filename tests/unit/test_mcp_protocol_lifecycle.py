@@ -98,7 +98,10 @@ def test_official_mcp_streamable_http_round_trip(monkeypatch: pytest.MonkeyPatch
 
     async def exercise() -> None:
         async with app.router.lifespan_context(app), httpx.AsyncClient(
-            headers={"Authorization": "Bearer test-token"},
+            headers={
+                "Authorization": "Bearer test-token",
+                "X-Trace-Id": "python-trace-test",
+            },
             follow_redirects=True,
             transport=httpx.ASGITransport(app=app),
         ) as http_client, streamable_http_client(
@@ -122,6 +125,7 @@ def test_official_mcp_streamable_http_round_trip(monkeypatch: pytest.MonkeyPatch
                     persistence_outcome="not_applicable",
                 )
                 assert payload["ok"] is True
+                assert payload["trace_id"] == "python-trace-test"
                 write_result = await client.call_tool(
                     "maintain", {"workspace_id": "http-demo", "topic": "mcp"}
                 )
@@ -140,6 +144,7 @@ def test_official_mcp_streamable_http_round_trip(monkeypatch: pytest.MonkeyPatch
                     persistence_outcome="not_persisted",
                 )
                 assert write_payload["ok"] is True
+                assert write_payload["trace_id"] == "python-trace-test"
 
     anyio.run(exercise)
     assert gateway.calls == [

@@ -4,6 +4,8 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::configuration::identity::LlmWikiIdentity;
+
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct McpAuthSettings {
     pub mode: String,
@@ -18,6 +20,26 @@ pub struct McpIdentity {
     pub role: String,
     pub security_scope: String,
     pub workspaces: Vec<String>,
+    pub claims: Value,
+}
+
+impl McpIdentity {
+    pub fn into_llm_wiki_identity(self, auth_mode: &str) -> LlmWikiIdentity {
+        let workspaces = self
+            .workspaces
+            .iter()
+            .map(String::as_str)
+            .collect::<Vec<_>>();
+        LlmWikiIdentity::new(
+            &self.principal_id,
+            self.scopes.iter(),
+            &self.role,
+            &self.security_scope,
+            &workspaces,
+            self.claims,
+            auth_mode,
+        )
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -334,6 +356,7 @@ fn authenticate_jwt(
         role: role.to_owned(),
         security_scope,
         workspaces,
+        claims: Value::Object(claims.into_iter().collect()),
     })
 }
 
@@ -407,5 +430,6 @@ pub fn authenticate_bearer(
             .unwrap_or("llm-wiki")
             .to_owned(),
         workspaces: vec!["*".to_owned()],
+        claims: Value::Object(serde_json::Map::new()),
     }))
 }

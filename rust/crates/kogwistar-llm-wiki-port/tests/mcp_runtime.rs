@@ -10,7 +10,7 @@ use kogwistar_llm_wiki_port::models::IngestPipelineRequest;
 fn request() -> IngestPipelineRequest {
     IngestPipelineRequest {
         workspace_id: "ws".to_string(),
-        source_uri: "file:///source.md".to_string(),
+        source_uri: "https://example.com/source.md".to_string(),
         title: "Source".to_string(),
         raw_text: "alpha beta gamma".to_string(),
         source_format: "markdown".to_string(),
@@ -74,7 +74,7 @@ fn ingest_then_search_returns_grounded_hit() {
         "ingest",
         &json!({
             "workspace_id": "ws",
-            "source_uri": "file:///alpha.md",
+            "source_uri": "https://example.com/alpha.md",
             "title": "Alpha source",
             "raw_text": "alpha evidence is stored in this document",
         }),
@@ -118,7 +118,7 @@ fn search_is_workspace_scoped() {
         "ingest",
         &json!({
             "workspace_id": "private-ws",
-            "source_uri": "file:///private.md",
+            "source_uri": "https://example.com/private.md",
             "title": "Private alpha source",
             "raw_text": "alpha private knowledge",
         }),
@@ -145,7 +145,7 @@ fn ingest_tool_runs_end_to_end_without_python() {
         "ingest",
         &json!({
             "workspace_id": "ws",
-            "source_uri": "file:///source.md",
+            "source_uri": "https://example.com/source.md",
             "raw_text": "alpha beta gamma",
             "title": "Source",
         }),
@@ -154,7 +154,7 @@ fn ingest_tool_runs_end_to_end_without_python() {
     .unwrap();
     assert_eq!(result["command"], "ingest");
     assert_eq!(result["workspace_id"], "ws");
-    assert_eq!(result["source_uri"], "file:///source.md");
+    assert_eq!(result["source_uri"], "https://example.com/source.md");
 }
 
 #[test]
@@ -163,7 +163,7 @@ fn source_tool_returns_not_found_without_python() {
     let gateway = InMemoryMcpGateway::new(runtime);
     let result = dispatch(
         "source",
-        &json!({"workspace_id": "ws", "source_uri": "file:///missing.md"}),
+        &json!({"workspace_id": "ws", "source_uri": "https://example.com/missing.md"}),
         &gateway,
     )
     .unwrap();
@@ -178,13 +178,13 @@ fn reingest_tool_accepts_without_python() {
     let gateway = InMemoryMcpGateway::new(runtime);
     let result = dispatch(
         "reingest",
-        &json!({"workspace_id": "ws", "source_uri": "file:///source.md"}),
+        &json!({"workspace_id": "ws", "source_uri": "https://example.com/source.md"}),
         &gateway,
     )
     .unwrap();
     assert_eq!(result["command"], "reingest");
     assert_eq!(result["workspace_id"], "ws");
-    assert_eq!(result["status"], "accepted");
+    assert_eq!(result["status"], "reingested");
 }
 
 #[test]
@@ -203,7 +203,8 @@ fn maintain_tool_accepts_without_python() {
     .unwrap();
     assert_eq!(result["command"], "maintain");
     assert_eq!(result["workspace_id"], "ws");
-    assert_eq!(result["status"], "accepted");
+    assert_eq!(result["status"], "queued");
+    assert!(!result["job_ids"].as_array().expect("job ids").is_empty());
 }
 
 #[test]
@@ -373,6 +374,7 @@ fn propose_tool_returns_proposal_without_python() {
     let result = dispatch(
         "propose",
         &json!({
+            "workspace_id": "ws",
             "request": {"kind": "patch"},
             "proposal": {"change": "add node"},
         }),
@@ -381,18 +383,29 @@ fn propose_tool_returns_proposal_without_python() {
     .unwrap();
     assert_eq!(result["command"], "propose");
     assert_eq!(result["status"], "proposed");
-    assert!(!result["proposal_id"].is_null());
+    assert!(!result["interaction_id"].is_null());
 }
 
 #[test]
 fn confirm_tool_returns_confirmed_without_python() {
     let runtime = InMemoryCliRuntime::default();
     let gateway = InMemoryMcpGateway::new(runtime);
+    let proposed = dispatch(
+        "propose",
+        &json!({
+            "workspace_id": "ws",
+            "request": {"kind": "patch"},
+            "proposal": {"change": "add node"},
+        }),
+        &gateway,
+    )
+    .unwrap();
+    let interaction_id = proposed["interaction_id"].as_str().unwrap();
     let result = dispatch(
         "confirm",
         &json!({
             "workspace_id": "ws",
-            "interaction_id": "i1",
+            "interaction_id": interaction_id,
             "confirmed": true,
         }),
         &gateway,
@@ -407,11 +420,22 @@ fn confirm_tool_returns_confirmed_without_python() {
 fn confirm_tool_returns_declined_without_python() {
     let runtime = InMemoryCliRuntime::default();
     let gateway = InMemoryMcpGateway::new(runtime);
+    let proposed = dispatch(
+        "propose",
+        &json!({
+            "workspace_id": "ws",
+            "request": {"kind": "patch"},
+            "proposal": {"change": "add node"},
+        }),
+        &gateway,
+    )
+    .unwrap();
+    let interaction_id = proposed["interaction_id"].as_str().unwrap();
     let result = dispatch(
         "confirm",
         &json!({
             "workspace_id": "ws",
-            "interaction_id": "i1",
+            "interaction_id": interaction_id,
             "confirmed": false,
         }),
         &gateway,
@@ -441,6 +465,7 @@ fn all_18_mcp_tools_are_dispatched_through_runtime() {
         "MCP tool specs must define exactly 18 tools"
     );
     let names: Vec<_> = specs.iter().map(|s| s.name.as_str()).collect();
+    let mut interaction_id = None;
     for name in [
         "status",
         "query",
@@ -462,23 +487,34 @@ fn all_18_mcp_tools_are_dispatched_through_runtime() {
         "confirm",
     ] {
         assert!(names.contains(&name), "tool {name} missing from MCP specs");
-        // Every tool in specs must be handled by dispatch (not unknown).
         let args = if name == "memory_capture" {
             json!({"workspace_id": "ws", "record": {"workspace_id": "ws", "kind": "decision", "statement": "t", "rationale": "r", "confidence": "verified"}})
-        } else if name == "ingest" {
-            json!({"workspace_id": "ws", "source_uri": "file:///test.md"})
+        } else if name == "ingest" || name == "reingest" {
+            json!({"workspace_id": "ws", "source_uri": "https://example.com/test.md"})
+        } else if name == "propose" {
+            json!({
+                "workspace_id": "ws",
+                "request": {"kind": "patch"},
+                "proposal": {"change": "add node"},
+            })
         } else if name == "confirm" {
-            json!({"workspace_id": "ws", "interaction_id": "it-1"})
+            json!({
+                "workspace_id": "ws",
+                "interaction_id": interaction_id.as_deref().unwrap_or("missing"),
+                "confirmed": true,
+            })
         } else if name == "multimodal_capture" {
             json!({"workspace_id": "ws", "units": []})
         } else {
             json!({"workspace_id": "ws"})
         };
         let result = dispatch(name, &args, &gateway);
-        assert!(
-            result.is_ok(),
-            "tool {name} must be handled by MCP runtime, got: {:?}",
-            result.err()
-        );
+        let value = match result {
+            Ok(value) => value,
+            Err(error) => panic!("tool {name} must be handled by MCP runtime: {error}"),
+        };
+        if name == "propose" {
+            interaction_id = value["interaction_id"].as_str().map(str::to_owned);
+        }
     }
 }

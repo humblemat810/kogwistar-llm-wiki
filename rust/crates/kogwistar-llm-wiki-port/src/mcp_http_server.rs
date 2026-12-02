@@ -3,20 +3,53 @@
 //! Mirrors the Python Streamable HTTP MCP session contract: initialize,
 //! tools/list, tools/call over POST /mcp with JSON-RPC bodies.
 
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Mutex;
+use std::sync::mpsc::{self, Sender};
+use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
 
-use crate::mcp_server::{handle_stdio_message, McpGateway};
+use crate::mcp_auth::{auth_mode, authenticate_bearer, build_mcp_auth, McpAuthSettings};
+use crate::mcp_server::{handle_stdio_message_with_context, McpCallContext, McpGateway};
 
 const SESSION_HEADER: &str = "mcp-session-id";
 
 pub struct HttpServerConfig {
     pub host: String,
     pub port: u16,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct McpHttpAuth {
+    settings: Option<McpAuthSettings>,
+    environment: BTreeMap<String, String>,
+}
+
+impl McpHttpAuth {
+    pub fn from_environment(environment: &BTreeMap<String, String>) -> Result<Self, String> {
+        let settings = build_mcp_auth(environment).map_err(|error| error.to_string())?;
+        Ok(Self {
+            settings,
+            environment: environment.clone(),
+        })
+    }
+
+    fn authenticate(&self, headers: &BTreeMap<String, String>) -> Result<McpCallContext, String> {
+        let Some(_) = self.settings.as_ref() else {
+            return Ok(McpCallContext::default());
+        };
+        let authorization = headers.get("authorization").map(String::as_str);
+        let identity = authenticate_bearer(authorization, &self.environment)
+            .map_err(|error| error.to_string())?
+            .ok_or_else(|| "bearer token is required".to_owned())?;
+        let mode = auth_mode(&self.environment);
+        Ok(McpCallContext {
+            identity: Some(identity.into_llm_wiki_identity(&mode)),
+            trace_id: None,
+        })
+    }
 }
 
 #[derive(Debug, Default)]
@@ -28,7 +61,9 @@ struct SessionRegistry {
 pub struct McpHttpServer {
     listener: Option<TcpListener>,
     config: HttpServerConfig,
-    sessions: Mutex<SessionRegistry>,
+    sessions: Arc<Mutex<SessionRegistry>>,
+    auth: McpHttpAuth,
+    legacy_sessions: Arc<Mutex<HashMap<String, Sender<String>>>>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -71,8 +106,15 @@ impl McpHttpServer {
                 host: host.to_owned(),
                 port,
             },
-            sessions: Mutex::new(SessionRegistry::default()),
+            sessions: Arc::new(Mutex::new(SessionRegistry::default())),
+            auth: McpHttpAuth::default(),
+            legacy_sessions: Arc::new(Mutex::new(HashMap::new())),
         }
+    }
+
+    pub fn with_auth(mut self, auth: McpHttpAuth) -> Self {
+        self.auth = auth;
+        self
     }
 
     pub fn bind(&mut self) -> Result<u16, String> {
@@ -98,9 +140,12 @@ impl McpHttpServer {
                 Ok((stream, _peer)) => {
                     let request = read_request(&stream);
                     let response = match request {
-                        Ok(request) => {
-                            Some(handle_http_stateful(&request, gateway, &self.sessions))
-                        }
+                        Ok(request) => Some(handle_http_stateful(
+                            &request,
+                            gateway,
+                            &self.sessions,
+                            &self.auth,
+                        )),
                         Err(error) => {
                             eprintln!("mcp http request error: {error}");
                             None
@@ -115,6 +160,29 @@ impl McpHttpServer {
                     eprintln!("mcp http accept error: {error}");
                 }
             }
+        }
+    }
+
+    pub fn serve_forever_arc(&self, gateway: Arc<dyn McpGateway>) -> Result<(), String> {
+        let listener = self
+            .listener
+            .as_ref()
+            .ok_or_else(|| "listener not bound".to_owned())?;
+        loop {
+            let (stream, _peer) = listener
+                .accept()
+                .map_err(|error| format!("accept failed: {error}"))?;
+            let gateway = Arc::clone(&gateway);
+            let sessions = Arc::clone(&self.sessions);
+            let auth = self.auth.clone();
+            let legacy_sessions = Arc::clone(&self.legacy_sessions);
+            std::thread::spawn(move || {
+                if let Err(error) =
+                    serve_connection_arc(stream, gateway, sessions, auth, legacy_sessions)
+                {
+                    eprintln!("mcp http connection error: {error}");
+                }
+            });
         }
     }
 
@@ -138,7 +206,7 @@ impl McpHttpServer {
         let request = read_request(&stream);
         let result = match request {
             Ok(request) => {
-                let response = handle_http_stateful(&request, gateway, &self.sessions);
+                let response = handle_http_stateful(&request, gateway, &self.sessions, &self.auth);
                 let parsed = if response.body.is_empty() {
                     Ok(None)
                 } else {
@@ -247,13 +315,14 @@ pub fn write_response(stream: &TcpStream, response: &HttpResponse) -> Result<(),
 /// response in an HTTP response.
 pub fn handle_http(request: &HttpRequest, gateway: &dyn McpGateway) -> HttpResponse {
     let sessions = Mutex::new(SessionRegistry::default());
-    handle_http_stateful(request, gateway, &sessions)
+    handle_http_stateful(request, gateway, &sessions, &McpHttpAuth::default())
 }
 
 fn handle_http_stateful(
     request: &HttpRequest,
     gateway: &dyn McpGateway,
     sessions: &Mutex<SessionRegistry>,
+    auth: &McpHttpAuth,
 ) -> HttpResponse {
     if request.path != "/mcp" {
         return HttpResponse::json(404, serde_json::json!({"error": "not found"}));
@@ -320,9 +389,19 @@ fn handle_http_stateful(
             )
         }
     };
-    let is_initialization = body.get("method").and_then(Value::as_str) == Some("initialize");
+    let method = body
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let is_initialization = method == "initialize";
+    let is_modern = request
+        .headers
+        .get("mcp-protocol-version")
+        .is_some_and(|version| version == "2026-07-28");
     let mut registry = sessions.lock().expect("session lock poisoned");
-    let response_session = if is_initialization {
+    let response_session = if is_modern {
+        None
+    } else if is_initialization {
         let session = match request.headers.get(SESSION_HEADER) {
             Some(requested) => {
                 if !registry.active.contains(requested) {
@@ -351,7 +430,30 @@ fn handle_http_stateful(
     };
     drop(registry);
 
-    let response = match handle_stdio_message(&body, gateway) {
+    let mut context = if matches!(method, "tools/list" | "tools/call") {
+        match auth.authenticate(&request.headers) {
+            Ok(context) => context,
+            Err(message) => {
+                let mut response = HttpResponse::json(
+                    401,
+                    serde_json::json!({
+                        "jsonrpc": "2.0",
+                        "id": body.get("id").cloned().unwrap_or(Value::Null),
+                        "error": {"code": -32001, "message": message},
+                    }),
+                );
+                if let Some(session) = response_session.as_ref() {
+                    response = response.with_header(SESSION_HEADER, session);
+                }
+                return response;
+            }
+        }
+    } else {
+        McpCallContext::default()
+    };
+    context.trace_id = request.headers.get("x-trace-id").cloned();
+
+    let response = match handle_stdio_message_with_context(&body, gateway, &context) {
         Ok(Some(response)) => HttpResponse::json(200, response),
         Ok(None) => HttpResponse::json(202, serde_json::json!({})),
         Err(error) => HttpResponse::json(500, serde_json::json!({"error": error.to_string()})),
@@ -360,6 +462,111 @@ fn handle_http_stateful(
         Some(session) => response.with_header(SESSION_HEADER, &session),
         None => response,
     }
+}
+
+fn serve_connection_arc(
+    mut stream: TcpStream,
+    gateway: Arc<dyn McpGateway>,
+    sessions: Arc<Mutex<SessionRegistry>>,
+    auth: McpHttpAuth,
+    legacy_sessions: Arc<Mutex<HashMap<String, Sender<String>>>>,
+) -> Result<(), String> {
+    let request = read_request(&stream)?;
+    if request.method == "GET" && request.path == "/sse" {
+        return serve_legacy_sse(stream, legacy_sessions);
+    }
+    if request.method == "POST"
+        && (request.path == "/messages" || request.path.starts_with("/messages?"))
+    {
+        let response = handle_legacy_message(&request, gateway.as_ref(), &auth, &legacy_sessions)?;
+        write_http_response(&mut stream, &response)?;
+        return Ok(());
+    }
+    let response = handle_http_stateful(&request, gateway.as_ref(), sessions.as_ref(), &auth);
+    write_http_response(&mut stream, &response)
+}
+
+fn serve_legacy_sse(
+    mut stream: TcpStream,
+    sessions: Arc<Mutex<HashMap<String, Sender<String>>>>,
+) -> Result<(), String> {
+    let session_id = uuid::Uuid::new_v4().to_string();
+    let (sender, receiver) = mpsc::channel::<String>();
+    sessions
+        .lock()
+        .expect("legacy session lock poisoned")
+        .insert(session_id.clone(), sender);
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\nConnection: keep-alive\r\n\r\nevent: endpoint\ndata: /messages?session_id={session_id}\n\n"
+    );
+    stream
+        .write_all(head.as_bytes())
+        .map_err(|error| error.to_string())?;
+    stream.flush().map_err(|error| error.to_string())?;
+    while let Ok(message) = receiver.recv() {
+        let event = format!("event: message\ndata: {message}\n\n");
+        if stream
+            .write_all(event.as_bytes())
+            .and_then(|_| stream.flush())
+            .is_err()
+        {
+            break;
+        }
+    }
+    sessions
+        .lock()
+        .expect("legacy session lock poisoned")
+        .remove(&session_id);
+    Ok(())
+}
+
+fn handle_legacy_message(
+    request: &HttpRequest,
+    gateway: &dyn McpGateway,
+    auth: &McpHttpAuth,
+    sessions: &Mutex<HashMap<String, Sender<String>>>,
+) -> Result<HttpResponse, String> {
+    let session_id = request
+        .path
+        .split_once('?')
+        .and_then(|(_, query)| {
+            query.split('&').find_map(|pair| {
+                let (name, value) = pair.split_once('=')?;
+                (name == "session_id").then_some(value.to_owned())
+            })
+        })
+        .ok_or_else(|| "missing legacy session id".to_owned())?;
+    let sender = sessions
+        .lock()
+        .expect("legacy session lock poisoned")
+        .get(&session_id)
+        .cloned()
+        .ok_or_else(|| "invalid or expired legacy session id".to_owned())?;
+    let body: Value =
+        serde_json::from_str(&request.body).map_err(|error| format!("bad json: {error}"))?;
+    let method = body
+        .get("method")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let mut context = if matches!(method, "tools/list" | "tools/call") {
+        auth.authenticate(&request.headers)
+            .map_err(|error| error.to_string())?
+    } else {
+        McpCallContext::default()
+    };
+    context.trace_id = request.headers.get("x-trace-id").cloned();
+    if let Some(response) = handle_stdio_message_with_context(&body, gateway, &context)
+        .map_err(|error| error.to_string())?
+    {
+        sender
+            .send(response.to_string())
+            .map_err(|_| "legacy SSE session closed".to_owned())?;
+    }
+    Ok(HttpResponse::json(202, serde_json::json!({})))
+}
+
+fn write_http_response(stream: &mut TcpStream, response: &HttpResponse) -> Result<(), String> {
+    write_response(stream, response)
 }
 
 fn validate_session(

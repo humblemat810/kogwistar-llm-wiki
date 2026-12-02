@@ -24,7 +24,7 @@ classifiers = [
 # Runtime bundle: this package imports the sibling repos at import time and the
 # bootstrap installs them editable before the root package.
 dependencies = [
-    "kogwistar",
+    "kogwistar>=0.8.2",
     "graph-knowledge-doc-parser>=0.2.22,<0.3",
     "kogwistar-obsidian-sink>=0.2.4,<0.3",
 ]

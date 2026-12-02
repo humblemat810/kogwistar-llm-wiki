@@ -17,7 +17,10 @@ COPY --from=builder /build/rust/target/release/kogwistar-llm-wiki-port /usr/loca
 
 ENV RUST_LOG=info \
     MCP_HOST=0.0.0.0 \
-    MCP_PORT=8780
+    MCP_PORT=8780 \
+    KOGWISTAR_DATA_DIR=/var/lib/llm-wiki
+
+RUN mkdir -p /var/lib/llm-wiki
 
 EXPOSE 8780
 
