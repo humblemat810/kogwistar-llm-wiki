@@ -90,3 +90,5 @@ pub mod worker_impl;
 pub mod worker_observation;
 pub mod worker_runtime;
 pub mod worker_selection;
+
+pub mod llm_client;

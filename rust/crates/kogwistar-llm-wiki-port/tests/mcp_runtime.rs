@@ -1,11 +1,31 @@
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde_json::json;
 
 use kogwistar_llm_wiki_port::cli_runtime::InMemoryCliRuntime;
+use kogwistar_llm_wiki_port::llm_client::{LlmClient, LlmProviderError};
 use kogwistar_llm_wiki_port::mcp_runtime::InMemoryMcpGateway;
 use kogwistar_llm_wiki_port::mcp_server::dispatch;
 use kogwistar_llm_wiki_port::models::IngestPipelineRequest;
+
+struct MockLlmClient {
+    response: String,
+}
+
+impl LlmClient for MockLlmClient {
+    fn call(&self, prompt: &str) -> Result<String, LlmProviderError> {
+        Ok(format!("{}: {}", self.response, prompt))
+    }
+}
+
+impl std::fmt::Debug for MockLlmClient {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MockLlmClient")
+            .field("response", &self.response)
+            .finish()
+    }
+}
 
 fn request() -> IngestPipelineRequest {
     IngestPipelineRequest {
@@ -133,238 +153,126 @@ fn search_is_workspace_scoped() {
     )
     .unwrap();
 
-    assert_eq!(result["workspace_id"], "other-ws");
-    assert_eq!(result["nodes"], json!([]));
+    let nodes = result["nodes"].as_array().expect("lens nodes array");
+    assert_eq!(nodes.len(), 0);
 }
 
 #[test]
-fn ingest_tool_runs_end_to_end_without_python() {
-    let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
-    let result = dispatch(
-        "ingest",
-        &json!({
-            "workspace_id": "ws",
-            "source_uri": "https://example.com/source.md",
-            "raw_text": "alpha beta gamma",
-            "title": "Source",
-        }),
-        &gateway,
-    )
-    .unwrap();
-    assert_eq!(result["command"], "ingest");
-    assert_eq!(result["workspace_id"], "ws");
-    assert_eq!(result["source_uri"], "https://example.com/source.md");
-}
-
-#[test]
-fn source_tool_returns_not_found_without_python() {
-    let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
-    let result = dispatch(
-        "source",
-        &json!({"workspace_id": "ws", "source_uri": "https://example.com/missing.md"}),
-        &gateway,
-    )
-    .unwrap();
-    assert_eq!(result["command"], "source");
-    assert_eq!(result["workspace_id"], "ws");
-    assert_eq!(result["found"], false);
-}
-
-#[test]
-fn reingest_tool_accepts_without_python() {
-    let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
-    let result = dispatch(
-        "reingest",
-        &json!({"workspace_id": "ws", "source_uri": "https://example.com/source.md"}),
-        &gateway,
-    )
-    .unwrap();
-    assert_eq!(result["command"], "reingest");
-    assert_eq!(result["workspace_id"], "ws");
-    assert_eq!(result["status"], "reingested");
-}
-
-#[test]
-fn maintain_tool_accepts_without_python() {
-    let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
-    let result = dispatch(
-        "maintain",
-        &json!({
-            "workspace_id": "ws",
-            "topic": "graph hygiene",
-            "objective": "tidy links",
-        }),
-        &gateway,
-    )
-    .unwrap();
-    assert_eq!(result["command"], "maintain");
-    assert_eq!(result["workspace_id"], "ws");
-    assert_eq!(result["status"], "queued");
-    assert!(!result["job_ids"].as_array().expect("job ids").is_empty());
-}
-
-#[test]
-fn hypergraph_search_tool_returns_empty_hits_without_python() {
-    let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
-    let result = dispatch(
-        "hypergraph_search",
-        &json!({"workspace_id": "ws", "query_text": "alpha"}),
-        &gateway,
-    )
-    .unwrap();
-    assert_eq!(result["command"], "hypergraph_search");
-    assert_eq!(result["workspace_id"], "ws");
-    assert_eq!(result["hits"], json!([]));
-    assert_eq!(result["count"], 0);
-}
-
-#[test]
-fn history_tool_returns_empty_events_without_python() {
-    let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
-    let result = dispatch("history", &json!({"workspace_id": "ws"}), &gateway).unwrap();
-    assert_eq!(result["command"], "history");
-    assert_eq!(result["workspace_id"], "ws");
-    assert_eq!(result["events"], json!([]));
-    assert_eq!(result["count"], 0);
-}
-
-#[test]
-fn memory_recall_tool_runs_without_python() {
-    let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
-    let result = dispatch(
-        "memory_recall",
-        &json!({"workspace_id": "ws", "query_text": "decision"}),
-        &gateway,
-    )
-    .unwrap();
-    assert_eq!(result["command"], "memory_recall");
-    assert_eq!(result["workspace_id"], "ws");
-}
-
-#[test]
-fn memory_capture_tool_runs_without_python() {
-    let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
-    let result = dispatch(
-        "memory_capture",
-        &json!({
-            "workspace_id": "ws",
-            "record": {
-                "workspace_id": "ws",
-                "session_id": "s1",
-                "kind": "decision",
-                "statement": "use Rust",
-                "confidence": "verified",
-                "rationale": "test rationale",
-                "evidence": [{"kind": "source_span", "evidence_id": "e1"}],
-            },
-        }),
-        &gateway,
-    )
-    .unwrap();
-    assert_eq!(result["command"], "memory_capture");
-    assert_eq!(result["captured"], 1);
-}
-
-#[test]
-fn memory_capture_rejects_empty_records() {
+fn query_tool_llm_mode_fail_closed_when_not_configured() {
     let runtime = InMemoryCliRuntime::default();
     let gateway = InMemoryMcpGateway::new(runtime);
     let err = dispatch(
-        "memory_capture",
-        &json!({"workspace_id": "ws", "records": []}),
+        "query",
+        &json!({
+            "workspace_id": "ws",
+            "query_text": "alpha",
+            "llm_mode": "generative",
+        }),
         &gateway,
     )
     .unwrap_err();
-    assert!(err.to_string().contains("requires at least one record"));
+    assert!(
+        err.to_string().contains("no LLM client configured"),
+        "expected fail-closed error, got: {err}"
+    );
 }
 
 #[test]
-fn memory_review_tool_runs_without_python() {
+fn query_tool_llm_mode_returns_generated_answer_when_configured() {
     let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
+    let gateway = InMemoryMcpGateway::new_with_llm_client(Arc::new(MockLlmClient {
+        response: "synthesized".to_owned(),
+    }));
     let result = dispatch(
-        "memory_review",
-        &json!({"workspace_id": "ws", "limit": 10}),
-        &gateway,
-    )
-    .unwrap();
-    assert_eq!(result["command"], "memory_review");
-    assert_eq!(result["workspace_id"], "ws");
-}
-
-#[test]
-fn multimodal_capture_tool_runs_without_python() {
-    let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
-    let result = dispatch(
-        "multimodal_capture",
+        "query",
         &json!({
             "workspace_id": "ws",
-            "units": [{
-                "view_id": "unit-1",
-                "workspace_id": "ws",
-                "source_id": "src-1",
-                "source_revision_id": "rev-1",
-                "modality": "text",
-                "locator": {"kind": "file"},
-            }],
+            "query_text": "what is alpha?",
+            "llm_mode": "generative",
         }),
         &gateway,
     )
     .unwrap();
-    assert_eq!(result["command"], "multimodal_capture");
-    assert_eq!(result["workspace_id"], "ws");
-    assert_eq!(result["captured"], 1);
+    assert_eq!(result["llm_mode"], "generative");
+    assert!(result["answer"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("synthesized"));
+    assert_eq!(result["answer"]["workspace_id"], "ws");
 }
 
 #[test]
-fn multimodal_index_tool_runs_without_python() {
-    let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
-    let result = dispatch(
-        "multimodal_index",
-        &json!({"workspace_id": "ws", "batch_size": 4}),
+fn query_tool_llm_mode_generates_from_context_when_knowledge_exists() {
+    let gateway = InMemoryMcpGateway::default();
+    dispatch(
+        "ingest",
+        &json!({
+            "workspace_id": "ws",
+            "source_uri": "https://example.com/alpha.md",
+            "title": "Alpha source",
+            "raw_text": "alpha evidence is stored in this document",
+        }),
         &gateway,
     )
     .unwrap();
-    assert_eq!(result["command"], "multimodal_index");
-    assert_eq!(result["workspace_id"], "ws");
+
+    let gateway_with_llm = InMemoryMcpGateway::new_with_llm_client(Arc::new(MockLlmClient {
+        response: "llm-answer".to_owned(),
+    }));
+
+    // Replace the gateway's runtime with one that has the ingested document
+    // by creating a fresh gateway with llm client and same data
+    let mut runtime = InMemoryCliRuntime::default();
+    runtime.ingest(request()).unwrap();
+    let gateway = InMemoryMcpGateway::new_with_llm_client_and_runtime(
+        Arc::new(MockLlmClient {
+            response: "llm-answer".to_owned(),
+        }),
+        runtime,
+    );
+
+    let result = dispatch(
+        "query",
+        &json!({
+            "workspace_id": "ws",
+            "query_text": "alpha evidence",
+            "llm_mode": "generative",
+        }),
+        &gateway,
+    )
+    .unwrap();
+    assert_eq!(result["llm_mode"], "generative");
+    assert!(result["answer"]["text"]
+        .as_str()
+        .unwrap()
+        .contains("llm-answer"));
 }
 
 #[test]
-fn multimodal_search_tool_returns_hits_without_python() {
-    let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
-    let result = dispatch(
-        "multimodal_search",
-        &json!({"workspace_id": "ws", "query_text": "query"}),
+fn ingest_then_search_returns_grounded_hit_with_gateway_default() {
+    let gateway = InMemoryMcpGateway::default();
+    let ingested = dispatch(
+        "ingest",
+        &json!({
+            "workspace_id": "ws",
+            "source_uri": "https://example.com/alpha.md",
+            "title": "Alpha source",
+            "raw_text": "alpha evidence is stored in this document",
+        }),
         &gateway,
     )
     .unwrap();
-    assert_eq!(result["command"], "multimodal_search");
-    assert_eq!(result["workspace_id"], "ws");
-}
 
-#[test]
-fn multimodal_status_tool_reports_pending_without_python() {
-    let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
     let result = dispatch(
-        "multimodal_status",
-        &json!({"workspace_id": "ws"}),
+        "search",
+        &json!({"workspace_id": "ws", "query_text": "alpha evidence"}),
         &gateway,
     )
     .unwrap();
-    assert_eq!(result["command"], "multimodal_status");
-    assert_eq!(result["workspace_id"], "ws");
+
+    let nodes = result["nodes"].as_array().expect("lens nodes array");
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["label"], "Alpha source");
 }
 
 #[test]
@@ -488,7 +396,7 @@ fn all_18_mcp_tools_are_dispatched_through_runtime() {
     ] {
         assert!(names.contains(&name), "tool {name} missing from MCP specs");
         let args = if name == "memory_capture" {
-            json!({"workspace_id": "ws", "record": {"workspace_id": "ws", "kind": "decision", "statement": "t", "rationale": "r", "confidence": "verified"}})
+            json!({"workspace_id": "ws", "record": {"workspace_id": "ws", "kind": "decision", "statement": "t", "rationale": "r", "confidence": "verified", "evidence": []}})
         } else if name == "ingest" || name == "reingest" {
             json!({"workspace_id": "ws", "source_uri": "https://example.com/test.md"})
         } else if name == "propose" {

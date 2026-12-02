@@ -453,3 +453,65 @@ pub fn provider_config_summary(settings: &WorkflowProviderSettings) -> Value {
         "max_retries": settings.parser.max_retries,
     })
 }
+
+pub fn resolve_llm_provider_settings(env: &BTreeMap<String, String>) -> WorkflowProviderSettings {
+    WorkflowProviderSettings {
+        proposal_mode: None,
+        parser: build_llm_provider_endpoint_config(env),
+    }
+}
+
+pub fn build_llm_provider_endpoint_config(
+    env: &BTreeMap<String, String>,
+) -> ProviderEndpointConfig {
+    let default = ProviderEndpointConfig::default();
+    let provider = normalize_provider_name(
+        env_value(env, &["KOGWISTAR_LLM_PROVIDER", "KOGWISTAR_QUERY_PROVIDER"]).as_deref(),
+    )
+    .unwrap_or_else(|| "ollama".to_owned());
+    let model = env_value(
+        env,
+        &[
+            "KOGWISTAR_LLM_MODEL",
+            "KOGWISTAR_QUERY_MODEL",
+            "OLLAMA_MODEL",
+        ],
+    )
+    .unwrap_or_else(|| default.model.clone());
+    let temperature = env_value(
+        env,
+        &["KOGWISTAR_LLM_TEMPERATURE", "KOGWISTAR_QUERY_TEMPERATURE"],
+    )
+    .and_then(|value| value.trim().parse().ok())
+    .unwrap_or(default.temperature);
+    let base_url = env_value(env, &["KOGWISTAR_LLM_BASE_URL", "KOGWISTAR_QUERY_BASE_URL"]);
+    let api_key_env = env_value(
+        env,
+        &["KOGWISTAR_LLM_API_KEY_ENV", "KOGWISTAR_QUERY_API_KEY_ENV"],
+    );
+    let max_retries = env_value(
+        env,
+        &["KOGWISTAR_LLM_MAX_RETRIES", "KOGWISTAR_QUERY_MAX_RETRIES"],
+    )
+    .and_then(|value| value.trim().parse().ok())
+    .unwrap_or(default.max_retries);
+    let timeout_seconds = env_value(
+        env,
+        &[
+            "KOGWISTAR_LLM_TIMEOUT_SECONDS",
+            "KOGWISTAR_QUERY_TIMEOUT_SECONDS",
+        ],
+    )
+    .and_then(|value| value.trim().parse().ok())
+    .unwrap_or(default.timeout_seconds);
+    ProviderEndpointConfig {
+        provider,
+        model,
+        temperature,
+        max_retries,
+        base_url,
+        api_key_env,
+        timeout_seconds,
+        ..default
+    }
+}

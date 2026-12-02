@@ -2,10 +2,12 @@ use serde_json::{json, Map, Value};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::Mutex;
 
 use crate::cli_runtime::{CliRuntimeError, InMemoryCliRuntime};
 use crate::configuration::identity::LlmWikiIdentity;
+use crate::llm_client::LlmClient;
 use crate::mcp_server::{McpCallContext, McpGateway, McpServerError};
 use crate::models::{IngestPipelineRequest, ProvenancePolicy};
 use crate::multimodal_projection::{
@@ -165,6 +167,7 @@ pub struct InMemoryMcpGateway {
     auth_required: bool,
     identity: Mutex<Option<crate::configuration::identity::LlmWikiIdentity>>,
     store_path: Option<PathBuf>,
+    llm_client: Option<Arc<dyn LlmClient>>,
 }
 
 impl InMemoryMcpGateway {
@@ -178,6 +181,7 @@ impl InMemoryMcpGateway {
             auth_required: false,
             identity: Mutex::new(None),
             store_path: None,
+            llm_client: None,
         }
     }
 
@@ -204,6 +208,37 @@ impl InMemoryMcpGateway {
     pub fn with_identity(self, identity: crate::configuration::identity::LlmWikiIdentity) -> Self {
         *self.identity.lock().expect("identity lock") = Some(identity);
         self
+    }
+
+    pub fn new_with_llm_client(llm_client: Arc<dyn LlmClient>) -> InMemoryMcpGateway {
+        InMemoryMcpGateway {
+            runtime: Mutex::new(InMemoryCliRuntime::default()),
+            memory: Mutex::new(MemoryService::new(
+                MemoryServiceConfig::from_env_or_defaults(Some(true)),
+            )),
+            multimodal: Mutex::new(InMemoryMultimodalProjectionStore::default()),
+            auth_required: false,
+            identity: Mutex::new(None),
+            store_path: None,
+            llm_client: Some(llm_client),
+        }
+    }
+
+    pub fn new_with_llm_client_and_runtime(
+        llm_client: Arc<dyn LlmClient>,
+        runtime: InMemoryCliRuntime,
+    ) -> InMemoryMcpGateway {
+        InMemoryMcpGateway {
+            runtime: Mutex::new(runtime),
+            memory: Mutex::new(MemoryService::new(
+                MemoryServiceConfig::from_env_or_defaults(Some(true)),
+            )),
+            multimodal: Mutex::new(InMemoryMultimodalProjectionStore::default()),
+            auth_required: false,
+            identity: Mutex::new(None),
+            store_path: None,
+            llm_client: Some(llm_client),
+        }
     }
 }
 
@@ -284,6 +319,10 @@ impl InMemoryMcpGateway {
                     .get("query_text")
                     .and_then(Value::as_str)
                     .unwrap_or_default();
+                let llm_mode = arguments
+                    .get("llm_mode")
+                    .and_then(Value::as_str)
+                    .unwrap_or("deterministic");
                 let search_result = runtime
                     .search(workspace_id, query_text)
                     .map_err(|error| McpServerError::Gateway(error.to_string()))?;
@@ -292,13 +331,51 @@ impl InMemoryMcpGateway {
                     .and_then(Value::as_array)
                     .cloned()
                     .unwrap_or_default();
-                if nodes.is_empty() {
+                let session_id = arguments.get("session_id").unwrap_or(&Value::Null);
+
+                if llm_mode != "deterministic" {
+                    let llm_client = self.llm_client.as_ref().ok_or_else(|| {
+                        McpServerError::Gateway(
+                            "llm_mode requested but no LLM client configured".to_owned(),
+                        )
+                    })?;
+
+                    let context: String = if nodes.is_empty() {
+                        "No matching knowledge found in the workspace.".to_owned()
+                    } else {
+                        nodes
+                            .iter()
+                            .map(|node| {
+                                let label = node.get("label").and_then(Value::as_str).unwrap_or("");
+                                let summary =
+                                    node.get("summary").and_then(Value::as_str).unwrap_or("");
+                                format!("- {}: {}", label, summary)
+                            })
+                            .collect::<Vec<_>>()
+                            .join("\n")
+                    };
+
+                    let prompt = format!("Answer the question based on the following context.\n\nContext:\n{context}\n\nQuestion: {query_text}\n\nAnswer:");
+
+                    let answer_text = llm_client.call(&prompt).map_err(|error| {
+                        McpServerError::Gateway(format!("LLM call failed: {error}"))
+                    })?;
+
+                    Ok(json!({
+                        "answer": {
+                            "text": answer_text,
+                            "workspace_id": workspace_id,
+                        },
+                        "session_id": session_id,
+                        "llm_mode": llm_mode,
+                    }))
+                } else if nodes.is_empty() {
                     Ok(json!({
                         "answer": {
                             "text": "No matching knowledge yet.",
                             "workspace_id": workspace_id,
                         },
-                        "session_id": arguments.get("session_id").unwrap_or(&Value::Null),
+                        "session_id": session_id,
                     }))
                 } else {
                     let first = &nodes[0];
@@ -310,7 +387,7 @@ impl InMemoryMcpGateway {
                             "workspace_id": workspace_id,
                             "doc_id": doc_id,
                         },
-                        "session_id": arguments.get("session_id").unwrap_or(&Value::Null),
+                        "session_id": session_id,
                     }))
                 }
             }
@@ -700,3 +777,4 @@ impl McpGateway for InMemoryMcpGateway {
         self.call_mcp_tool_impl(name, arguments, context.identity.as_ref())
     }
 }
+use crate::llm_client::LlmClient;
