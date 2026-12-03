@@ -114,7 +114,14 @@ The first application slice is implemented without a Kogwistar source change:
   `POST /api/interactions`, `GET /api/interactions`,
   `POST /api/proposal/validate`, and `POST /api/proposal/confirm` are
   served by the Rust HTTP transport and fail closed when no Rust write path
-  is configured. The remaining Python-only routes are tracked in
+  is configured. `/api/capabilities` reports the write-path grounding scope
+  on both runtimes: the Python path grounds node and edge evidence, while the
+  Rust path is currently **node-scoped** and reports `edge_grounding: false`.
+  The Rust routes are also a library surface for now: the Rust CLI
+  `workbench` command returns a server contract instead of starting a
+  listener, and the Rust container serves only the MCP transport. The
+  remaining Python-only routes, the missing Rust edge/hyperedge lens
+  producer, and the runtime wiring are tracked in
   `doc/rust_port_tracklist.md`.
 
 The browser package is intentionally not an HTTP server. The included

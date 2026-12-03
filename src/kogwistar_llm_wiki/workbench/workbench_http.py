@@ -727,6 +727,7 @@ def _capabilities(mcp_tools: tuple[str, ...]) -> dict[str, object]:
         "mcp_tools": list(mcp_tools),
         "modes": ["deterministic", "codex"],
         "mutation_policy": "validate_then_explicit_confirm",
+        "write_path": {"available": True, "node_grounding": True, "edge_grounding": True},
     }
 
 

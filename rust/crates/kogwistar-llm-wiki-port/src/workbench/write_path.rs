@@ -2,6 +2,27 @@
 //!
 //! Mirrors Python `WorkbenchApi.submit_interaction`, `get_interaction`,
 //! `validate_proposal`, and `confirm_cockpit_proposal`.
+//!
+//! Grounding scope: the Rust lens is **node-scoped**. The runtime stores
+//! ingested document nodes but has no edge or hyperedge producer, so a
+//! proposal that cites edge or hyperedge evidence is rejected with
+//! `evidence_not_in_scoped_lens` even when that evidence exists in the
+//! canonical graph. `write_path_capabilities` reports `edge_grounding: false`
+//! so clients can distinguish "out of scope" from "this runtime cannot
+//! represent that evidence". Track this as T13.4 in
+//! `doc/rust_port_tracklist.md`.
+//!
+//! Runtime surface: these routes are a **library surface**. The Rust CLI
+//! `workbench` command still returns a server contract instead of starting a
+//! listener, and the Rust container serves only the MCP transport
+//! (`/mcp`, `/messages`, `/sse`). Track the wiring as T13.7 in
+//! `doc/rust_port_tracklist.md`.
+//!
+//! Runtime surface: these routes are a **library surface**. The Rust CLI
+//! `workbench` command still returns a server contract instead of starting a
+//! listener, and the Rust container serves only the MCP transport
+//! (`/mcp`, `/messages`, `/sse`). Track the wiring as T13.7 in
+//! `doc/rust_port_tracklist.md`.
 
 use std::sync::{Arc, Mutex};
 
@@ -34,6 +55,9 @@ impl InMemoryWorkbenchWritePath {
     }
 
     /// Resolve the bounded lens snapshot for one workspace.
+    ///
+    /// The projection is node-scoped: edges and hyperedges are always empty
+    /// because the runtime has no edge producer yet. See the module docs.
     fn snapshot(&self, workspace_id: &str) -> SemanticLensSnapshot {
         let runtime = self.runtime.lock().expect("runtime lock poisoned");
         let nodes: Vec<LensNode> = runtime
@@ -71,6 +95,14 @@ impl WorkbenchApi for InMemoryWorkbenchWritePath {
     }
 
     fn close(&self) {}
+
+    fn write_path_capabilities(&self) -> JsonObject {
+        let mut body = JsonObject::new();
+        body.insert("available".to_owned(), Value::Bool(true));
+        body.insert("node_grounding".to_owned(), Value::Bool(true));
+        body.insert("edge_grounding".to_owned(), Value::Bool(false));
+        body
+    }
 
     fn submit_interaction(&self, payload: &JsonObject) -> Result<JsonObject, String> {
         let request = serde_json::to_value(payload).map_err(|error| error.to_string())?;
@@ -177,7 +209,10 @@ impl WorkbenchApi for InMemoryWorkbenchWritePath {
 }
 
 /// Map one ingested artifact node into a bounded lens node.
-fn lens_node(node: &ArtifactNode, workspace_id: &str) -> Option<LensNode> {
+///
+/// The resolved node id is the anchor for grounding, so callers and tests
+/// must use this helper rather than re-deriving the id.
+pub fn lens_node(node: &ArtifactNode, workspace_id: &str) -> Option<LensNode> {
     let id = node
         .id
         .clone()
@@ -235,11 +270,11 @@ fn rejected_confirmation(reason: &str) -> JsonObject {
 mod tests {
     use super::*;
     use crate::lens_projection::{lens_id, RetrievalMode, SemanticLensRequest};
-    use crate::models::JsonObject;
+    use crate::models::{IngestPipelineRequest, JsonObject, ProvenancePolicy};
     use crate::workbench::workbench_http::{
         build_workbench_handler, HttpRequestContext, WorkbenchApi, WorkbenchHttpAuth,
     };
-    use std::collections::HashMap;
+    use std::collections::{BTreeMap, HashMap};
 
     fn write_path() -> InMemoryWorkbenchWritePath {
         InMemoryWorkbenchWritePath::new(Arc::new(Mutex::new(InMemoryCliRuntime::default())))
@@ -265,6 +300,125 @@ mod tests {
         payload.insert("workspace_id".to_owned(), Value::String("ws".to_owned()));
         payload.insert("query_text".to_owned(), Value::String("hello".to_owned()));
         payload
+    }
+
+    fn ingest_request(workspace_id: &str) -> IngestPipelineRequest {
+        IngestPipelineRequest {
+            workspace_id: workspace_id.to_string(),
+            source_uri: "https://example.com/source.md".to_string(),
+            title: "Source".to_string(),
+            raw_text: "alpha beta gamma".to_string(),
+            source_format: "markdown".to_string(),
+            operation_mode: "parse_first".to_string(),
+            parser_mode: "heuristic".to_string(),
+            parser_lane: "page_index".to_string(),
+            promotion_mode: "sync".to_string(),
+            auto_accept_threshold: 0.85,
+            llm_provider: None,
+            llm_model: None,
+            provenance_policy: ProvenancePolicy::Optional,
+            provenance: None,
+            parse_limits: BTreeMap::new(),
+        }
+    }
+
+    fn seeded_write_path() -> (InMemoryWorkbenchWritePath, Arc<Mutex<InMemoryCliRuntime>>) {
+        let runtime = Arc::new(Mutex::new(InMemoryCliRuntime::default()));
+        runtime
+            .lock()
+            .expect("runtime lock poisoned")
+            .ingest(ingest_request("ws"))
+            .expect("ingest");
+        (
+            InMemoryWorkbenchWritePath::new(Arc::clone(&runtime)),
+            runtime,
+        )
+    }
+
+    fn ingested_node_id(runtime: &Arc<Mutex<InMemoryCliRuntime>>) -> String {
+        let documents = runtime
+            .lock()
+            .expect("runtime lock poisoned")
+            .workspace_documents("ws");
+        let node = documents.first().expect("ingested document").node.clone();
+        lens_node(&node, "ws").expect("lens node").id
+    }
+
+    fn grounded_proposal(workspace_id: &str, node_id: &str, evidence_id: &str) -> JsonObject {
+        let mut request = JsonObject::new();
+        request.insert(
+            "workspace_id".to_owned(),
+            Value::String(workspace_id.to_owned()),
+        );
+        let mut proposal = JsonObject::new();
+        proposal.insert(
+            "lens_id".to_owned(),
+            Value::String(lens_id(&lens_request(workspace_id))),
+        );
+        proposal.insert("source_watermark".to_owned(), Value::Null);
+        proposal.insert("operation".to_owned(), Value::String("update".to_owned()));
+        proposal.insert(
+            "target_ids".to_owned(),
+            Value::Array(vec![Value::String(node_id.to_owned())]),
+        );
+        proposal.insert(
+            "evidence_ids".to_owned(),
+            Value::Array(vec![Value::String(evidence_id.to_owned())]),
+        );
+        let mut payload = JsonObject::new();
+        payload.insert(
+            "request".to_owned(),
+            serde_json::to_value(&request).expect("request json"),
+        );
+        payload.insert(
+            "proposal".to_owned(),
+            serde_json::to_value(&proposal).expect("proposal json"),
+        );
+        payload
+    }
+
+    #[test]
+    fn write_path_capabilities_report_node_only_grounding() {
+        let path = write_path();
+        let capabilities = path.write_path_capabilities();
+        assert_eq!(
+            capabilities.get("available").and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            capabilities.get("node_grounding").and_then(Value::as_bool),
+            Some(true)
+        );
+        assert_eq!(
+            capabilities.get("edge_grounding").and_then(Value::as_bool),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn validate_proposal_accepts_node_evidence_for_an_ingested_node() {
+        let (path, runtime) = seeded_write_path();
+        let node_id = ingested_node_id(&runtime);
+        let payload = grounded_proposal("ws", &node_id, &node_id);
+        let body = path.validate_proposal(&payload).expect("validate");
+        assert_eq!(body.get("accepted").and_then(Value::as_bool), Some(true));
+        assert_eq!(
+            body.get("reason").and_then(Value::as_str),
+            Some("ready_for_explicit_confirmation")
+        );
+    }
+
+    #[test]
+    fn validate_proposal_rejects_edge_evidence_because_the_rust_lens_has_no_edges() {
+        let (path, runtime) = seeded_write_path();
+        let node_id = ingested_node_id(&runtime);
+        let payload = grounded_proposal("ws", &node_id, "edge-1");
+        let body = path.validate_proposal(&payload).expect("validate");
+        assert_eq!(body.get("accepted").and_then(Value::as_bool), Some(false));
+        assert_eq!(
+            body.get("reason").and_then(Value::as_str),
+            Some("evidence_not_in_scoped_lens")
+        );
     }
 
     #[test]
