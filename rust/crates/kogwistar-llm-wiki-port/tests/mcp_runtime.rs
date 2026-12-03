@@ -179,7 +179,6 @@ fn query_tool_llm_mode_fail_closed_when_not_configured() {
 
 #[test]
 fn query_tool_llm_mode_returns_generated_answer_when_configured() {
-    let runtime = InMemoryCliRuntime::default();
     let gateway = InMemoryMcpGateway::new_with_llm_client(Arc::new(MockLlmClient {
         response: "synthesized".to_owned(),
     }));
@@ -216,12 +215,6 @@ fn query_tool_llm_mode_generates_from_context_when_knowledge_exists() {
     )
     .unwrap();
 
-    let gateway_with_llm = InMemoryMcpGateway::new_with_llm_client(Arc::new(MockLlmClient {
-        response: "llm-answer".to_owned(),
-    }));
-
-    // Replace the gateway's runtime with one that has the ingested document
-    // by creating a fresh gateway with llm client and same data
     let mut runtime = InMemoryCliRuntime::default();
     runtime.ingest(request()).unwrap();
     let gateway = InMemoryMcpGateway::new_with_llm_client_and_runtime(
@@ -251,7 +244,7 @@ fn query_tool_llm_mode_generates_from_context_when_knowledge_exists() {
 #[test]
 fn ingest_then_search_returns_grounded_hit_with_gateway_default() {
     let gateway = InMemoryMcpGateway::default();
-    let ingested = dispatch(
+    dispatch(
         "ingest",
         &json!({
             "workspace_id": "ws",
