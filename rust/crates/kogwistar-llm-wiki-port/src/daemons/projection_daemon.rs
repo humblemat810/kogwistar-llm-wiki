@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Mirrors Python  for startup recovery.
+/// Mirrors Python `RecoveryReport` for startup recovery.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RecoveryReport {
     pub workspace_id: String,
@@ -26,7 +26,7 @@ pub trait ProjectionEngines: Send + Sync + std::fmt::Debug {}
 /// Worker trait for projection operations.
 pub trait ProjectionWorker: Send + Sync {}
 
-/// Mirrors Python  contract.
+/// Mirrors Python `ProjectionDaemonRuntime` contract.
 #[derive(Debug)]
 pub struct ProjectionDaemonRuntime<E: ProjectionEngines> {
     pub engines: Arc<E>,

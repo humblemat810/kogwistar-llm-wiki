@@ -1,6 +1,6 @@
 ﻿/// Multimodal capture and projection contracts.
 ///
-/// Mirrors Python contract `src/kogwistar_llm_wiki/embeddings/multimodal_projection.py`.
+/// Mirrors Python `SourceModality`contract `src/kogwistar_llm_wiki/embeddings/multimodal_projection.py`.
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;

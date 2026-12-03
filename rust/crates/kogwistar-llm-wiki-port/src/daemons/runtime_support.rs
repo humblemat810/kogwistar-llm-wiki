@@ -5,12 +5,12 @@ use crate::daemons::projection_daemon::RecoveryReport;
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// Mirrors Python .
+/// Mirrors Python `service_id`.
 pub fn service_id(workspace_id: &str, service_kind: &str) -> String {
     format!("kogwistar-llm-wiki:{}:{}", workspace_id, service_kind)
 }
 
-/// Mirrors Python .
+/// Mirrors Python `host_name`.
 pub fn host_name() -> Option<String> {
     hostname::get()
         .ok()
@@ -18,7 +18,7 @@ pub fn host_name() -> Option<String> {
 }
 
 #[allow(clippy::too_many_arguments, unused_variables)]
-/// Mirrors Python  contract.
+/// Mirrors Python `declare_service_health` contract.
 pub fn declare_service_health(
     workspace_id: &str,
     service_kind: &str,
@@ -34,7 +34,7 @@ pub fn declare_service_health(
 }
 
 #[allow(unused_variables)]
-/// Mirrors Python  contract.
+/// Mirrors Python `heartbeat_service_health` contract.
 pub fn heartbeat_service_health(
     workspace_id: &str,
     service_kind: &str,
@@ -47,21 +47,21 @@ pub fn heartbeat_service_health(
 }
 
 #[allow(unused_variables)]
-/// Mirrors Python  contract.
+/// Mirrors Python `stop_service_health` contract.
 pub fn stop_service_health(workspace_id: &str, service_kind: &str, instance_id: &str) {
     // Contract: stops service instance
     // Delegate to Python side via PyO3 seam
 }
 
 #[allow(unused_variables)]
-/// Mirrors Python  contract.
+/// Mirrors Python `log_startup_recovery` contract.
 pub fn log_startup_recovery(_prefix: &str, _result: &RecoveryReport) {
     // Contract: logs recovery summary
     // Delegate to Python side via PyO3 seam
 }
 
 #[allow(unused_variables)]
-/// Mirrors Python  contract.
+/// Mirrors Python `core_startup_recovery` contract.
 pub fn core_startup_recovery(
     workspace_id: &str,
     daemon_id: &str,

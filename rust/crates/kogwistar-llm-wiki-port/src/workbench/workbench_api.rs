@@ -4,12 +4,12 @@ use crate::models::JsonObject;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-/// Mirrors Python  protocol.
+/// Mirrors Python `AgentResponder` protocol.
 pub trait AgentResponder: Send + Sync {
     fn respond(&self, request: SemanticLensRequest, snapshot: SemanticLensSnapshot) -> String;
 }
 
-/// Mirrors Python  protocol.
+/// Mirrors Python `ProgressAgentResponder` protocol.
 pub trait ProgressAgentResponder: Send + Sync {
     fn respond(
         &self,
@@ -19,25 +19,25 @@ pub trait ProgressAgentResponder: Send + Sync {
     ) -> String;
 }
 
-/// Mirrors Python  protocol.
+/// Mirrors Python `TraceSink` protocol.
 pub trait TraceSink: Send + Sync {
     fn trace(&self, event: JsonObject);
 }
 
-/// Mirrors Python  protocol.
+/// Mirrors Python `MultimodalNamespaceResolver` protocol.
 pub trait MultimodalNamespaceResolver: Send + Sync {
     fn resolve(&self, workspace_id: &str) -> Vec<String>;
 }
 
-/// Mirrors Python  protocol.
+/// Mirrors Python `MultimodalSourceMapResolver` protocol.
 pub trait MultimodalSourceMapResolver: Send + Sync {
     fn resolve(&self, unit: MultimodalSourceUnit) -> Option<JsonObject>;
 }
 
-/// Mirrors Python .
+/// Mirrors Python `ProgressCallback`.
 pub type ProgressCallback = Box<dyn Fn(String) + Send + Sync>;
 
-/// Mirrors Python .
+/// Mirrors Python `SemanticLensRequest`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SemanticLensRequest {
     pub workspace_id: String,
@@ -58,7 +58,7 @@ pub struct SemanticLensRequest {
     pub include_tombstones: bool,
 }
 
-/// Mirrors Python .
+/// Mirrors Python `RetrievalMode`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum RetrievalMode {
@@ -68,7 +68,7 @@ pub enum RetrievalMode {
     Flat,
 }
 
-/// Mirrors Python .
+/// Mirrors Python `WorkbenchMode`.
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkbenchMode {
@@ -76,7 +76,7 @@ pub enum WorkbenchMode {
     Codex,
 }
 
-/// Mirrors Python .
+/// Mirrors Python `SemanticLensSnapshot`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SemanticLensSnapshot {
     pub lens_id: String,
@@ -86,7 +86,7 @@ pub struct SemanticLensSnapshot {
     pub hyperedges: Vec<JsonObject>,
 }
 
-/// Mirrors Python .
+/// Mirrors Python `InvestigationOutcome`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InvestigationOutcome {
     pub outcome: String,
@@ -97,7 +97,7 @@ pub struct InvestigationOutcome {
     pub proposal: Option<JsonObject>,
 }
 
-/// Mirrors Python .
+/// Mirrors Python `InvestigationHistoryRecord`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct InvestigationHistoryRecord {
     pub id: String,
@@ -107,7 +107,7 @@ pub struct InvestigationHistoryRecord {
     pub created_at_ms: i64,
 }
 
-/// Mirrors Python .
+/// Mirrors Python `MultimodalSearchHit`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MultimodalSearchHit {
     pub view_id: String,
@@ -117,7 +117,7 @@ pub struct MultimodalSearchHit {
     pub metadata: JsonObject,
 }
 
-/// Mirrors Python .
+/// Mirrors Python `MultimodalSourceUnit`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct MultimodalSourceUnit {
     pub source_id: String,
@@ -125,7 +125,7 @@ pub struct MultimodalSourceUnit {
     pub data: JsonObject,
 }
 
-/// Mirrors Python  contract.
+/// Mirrors Python `WorkbenchApi` contract.
 pub trait WorkbenchApi: Send + Sync {
     /// Execute semantic lens query.
     fn semantic_lens(

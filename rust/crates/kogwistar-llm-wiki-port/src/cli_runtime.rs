@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -291,6 +292,91 @@ impl InMemoryCliRuntime {
             "status": status,
         }));
         Ok(interaction.clone())
+    }
+
+    /// Get one stored interaction by workspace and interaction id.
+    pub fn get_interaction(&self, workspace_id: &str, interaction_id: &str) -> Option<Value> {
+        self.interactions
+            .iter()
+            .find(|interaction| {
+                interaction.get("workspace_id").and_then(Value::as_str) == Some(workspace_id)
+                    && interaction.get("interaction_id").and_then(Value::as_str)
+                        == Some(interaction_id)
+            })
+            .cloned()
+    }
+
+    /// Enqueue one pending interaction for a bounded Codex-mode turn.
+    pub fn submit_interaction(&mut self, request: &Value) -> Result<Value, CliRuntimeError> {
+        if !request.is_object() {
+            return Err(CliRuntimeError::Io(
+                "interaction request must be an object".to_owned(),
+            ));
+        }
+        let workspace_id = request
+            .get("workspace_id")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_owned();
+        if workspace_id.is_empty() {
+            return Err(CliRuntimeError::Io("workspace_id is required".to_owned()));
+        }
+        let session_id = request
+            .get("session_id")
+            .and_then(Value::as_str)
+            .unwrap_or("default")
+            .trim()
+            .to_owned();
+        let request_json = serde_json::to_string(request)
+            .map_err(|error| CliRuntimeError::Io(error.to_string()))?;
+        let now_ms = Self::current_time_ms();
+        let now_text = now_ms.to_string();
+        let interaction_id = stable_id(
+            "kogwistar_llm_wiki.interaction",
+            &[
+                workspace_id.as_str(),
+                session_id.as_str(),
+                request_json.as_str(),
+                now_text.as_str(),
+            ],
+        )
+        .to_string();
+        let interaction = json!({
+            "interaction_id": interaction_id,
+            "workspace_id": workspace_id,
+            "session_id": session_id,
+            "request": request.clone(),
+            "proposal": Value::Null,
+            "confirmation": Value::Null,
+            "status": "pending",
+            "created_at_ms": now_ms,
+            "updated_at_ms": now_ms,
+        });
+        self.interactions.push(interaction.clone());
+        self.events.push(json!({
+            "event": "interaction_enqueued",
+            "workspace_id": workspace_id,
+            "interaction_id": interaction_id,
+            "status": "pending",
+        }));
+        Ok(interaction)
+    }
+
+    /// Expose the ingested documents for one workspace.
+    pub fn workspace_documents(&self, workspace_id: &str) -> Vec<IngestedDocument> {
+        self.documents
+            .get(workspace_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Current wall-clock time in milliseconds since the Unix epoch.
+    pub fn current_time_ms() -> i64 {
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_millis() as i64
     }
 
     pub fn source(

@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-/// Mirrors Python DisambiguationArtifactStatus.
+/// Mirrors Python `DisambiguationArtifactStatus`DisambiguationArtifactStatus.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DisambiguationArtifactStatus {
@@ -17,7 +17,7 @@ pub enum DisambiguationArtifactStatus {
     Challenged,
 }
 
-/// Mirrors Python DisambiguationResolutionSource.
+/// Mirrors Python `DisambiguationResolutionSource`DisambiguationResolutionSource.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DisambiguationResolutionSource {
@@ -29,7 +29,7 @@ pub enum DisambiguationResolutionSource {
     PriorDecision,
 }
 
-/// Mirrors Python DisambiguationDecisionKind.
+/// Mirrors Python `DisambiguationDecisionKind`DisambiguationDecisionKind.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum DisambiguationDecisionKind {
@@ -41,7 +41,7 @@ pub enum DisambiguationDecisionKind {
     InsufficientEvidence,
 }
 
-/// Mirrors Python DisambiguationScoreBundle.
+/// Mirrors Python `DisambiguationScoreBundle`DisambiguationScoreBundle.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct DisambiguationScoreBundle {
     pub merge_likelihood: f64,
@@ -51,7 +51,7 @@ pub struct DisambiguationScoreBundle {
     pub answer_risk: f64,
 }
 
-/// Mirrors Python DisambiguationCandidate.
+/// Mirrors Python `DisambiguationCandidate`DisambiguationCandidate.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DisambiguationCandidate {
     pub artifact_id: String,
@@ -76,7 +76,7 @@ pub struct DisambiguationCandidate {
     pub metadata: BTreeMap<String, Value>,
 }
 
-/// Mirrors Python DisambiguationEvidenceUpdate.
+/// Mirrors Python `DisambiguationEvidenceUpdate`DisambiguationEvidenceUpdate.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub struct DisambiguationEvidenceUpdate {
     pub evidence_version: i64,
@@ -96,7 +96,7 @@ pub struct DisambiguationEvidenceUpdate {
     pub challenge_reason: Option<String>,
 }
 
-/// Mirrors Python DisambiguationReconciliationResult.
+/// Mirrors Python `DisambiguationReconciliationResult`DisambiguationReconciliationResult.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DisambiguationReconciliationResult {
     pub candidate: DisambiguationCandidate,
@@ -111,7 +111,7 @@ pub struct DisambiguationReconciliationResult {
 }
 
 impl DisambiguationCandidate {
-    /// Mirrors Python _validate_candidate model validator.
+    /// Mirrors Python `validate`_validate_candidate model validator.
     pub fn validate(&self) -> Result<(), String> {
         let entity_ids: Vec<&str> = self
             .entity_ids
@@ -155,7 +155,7 @@ impl DisambiguationCandidate {
 }
 
 impl DisambiguationEvidenceUpdate {
-    /// Mirrors Python _validate_resolution_flags model validator.
+    /// Mirrors Python `validate`_validate_resolution_flags model validator.
     pub fn validate(&self) -> Result<(), String> {
         if self.resolves_equivalence && self.resolves_distinction {
             return Err(

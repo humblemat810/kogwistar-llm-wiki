@@ -1,6 +1,6 @@
 /// Embedding provider resolution and profile contracts.
 ///
-/// Mirrors Python contract `src/kogwistar_llm_wiki/embeddings/embedding_config_resolver.py`.
+/// Mirrors Python `EMBEDDING_SPACES`contract `src/kogwistar_llm_wiki/embeddings/embedding_config_resolver.py`.
 /// Resolves embedding providers per graph space and translates provider settings
 /// into core embedding profiles.
 use serde::{Deserialize, Serialize};

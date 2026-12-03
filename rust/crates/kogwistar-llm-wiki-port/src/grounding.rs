@@ -1,6 +1,6 @@
 /// Higher-order grounding contracts for the multimodal application plane.
 ///
-/// Mirrors Python contract `src/kogwistar_llm_wiki/embeddings/multimodal_grounding.py`.
+/// Mirrors Python `GroundingComposition`contract `src/kogwistar_llm_wiki/embeddings/multimodal_grounding.py`.
 /// Provides additive, serializable grounding validation without writing graph records
 /// directly; a multimodal proposal/persistence adapter uses it to validate an
 /// evidence-pack reference before an authoritative write.

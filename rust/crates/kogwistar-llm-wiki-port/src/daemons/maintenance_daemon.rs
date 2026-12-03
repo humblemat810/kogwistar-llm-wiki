@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-/// Mirrors Python  for daemon control plane.
+/// Mirrors Python `MaintenanceControlState` for daemon control plane.
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 pub struct MaintenanceControlState {
     pub enabled: bool,
@@ -56,7 +56,7 @@ pub struct BudgetConfig {
     pub embed_price_per_million: u64,
 }
 
-/// Mirrors Python  for startup recovery.
+/// Mirrors Python `RecoveryReport` for startup recovery.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct RecoveryReport {
     pub workspace_id: String,
@@ -78,12 +78,12 @@ pub struct RepairedLaneProjection {
     pub scanned_count: usize,
 }
 
-/// Mirrors Python  trait.
+/// Mirrors Python `ProviderResolver` trait.
 pub trait ProviderResolver: Send + Sync + std::fmt::Debug {
     fn resolve(&self) -> WorkflowProviderSettings;
 }
 
-/// Mirrors Python  trait.
+/// Mirrors Python `WorkerFactory` trait.
 pub trait WorkerFactory: Send + Sync {
     type Engine: Send + Sync;
     type Worker: Send + Sync;
@@ -95,7 +95,7 @@ pub trait WorkerFactory: Send + Sync {
     ) -> Box<dyn MaintenanceWorker>;
 }
 
-/// Mirrors Python .
+/// Mirrors Python `WorkflowProviderSettings`.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct WorkflowProviderSettings {
     pub provider: String,
@@ -109,7 +109,7 @@ pub trait MaintenanceEngines: Send + Sync + std::fmt::Debug {}
 /// Worker trait for maintenance operations.
 pub trait MaintenanceWorker: Send + Sync {}
 
-/// Mirrors Python  contract.
+/// Mirrors Python `MaintenanceDaemonRuntime` contract.
 #[derive(Debug)]
 pub struct MaintenanceDaemonRuntime<
     E: MaintenanceEngines,
