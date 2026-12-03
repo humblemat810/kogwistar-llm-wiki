@@ -107,6 +107,19 @@ pub trait WorkbenchApi: Send + Sync {
     fn confirm_proposal(&self, _payload: &JsonObject) -> Result<JsonObject, String> {
         Err("proposal confirmation is unavailable in this Rust runtime".to_owned())
     }
+
+    /// Describe the write-path grounding this runtime can actually provide.
+    ///
+    /// Mirrors Python `WorkbenchApi.write_path_capabilities`. Clients use this
+    /// to tell "evidence is genuinely out of scope" apart from "this runtime
+    /// cannot represent that evidence at all".
+    fn write_path_capabilities(&self) -> JsonObject {
+        let mut body = JsonObject::new();
+        body.insert("available".to_owned(), Value::Bool(false));
+        body.insert("node_grounding".to_owned(), Value::Bool(false));
+        body.insert("edge_grounding".to_owned(), Value::Bool(false));
+        body
+    }
 }
 
 /// Health check response.
@@ -133,6 +146,7 @@ pub struct CapabilitiesResponse {
     pub mcp_tools: Vec<String>,
     pub modes: Vec<String>,
     pub mutation_policy: String,
+    pub write_path: JsonObject,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -341,6 +355,7 @@ impl HttpHandler for CoreWorkbenchHandler {
                     mcp_tools: self.gateway.mcp_tool_names(),
                     modes: vec!["deterministic".to_owned(), "codex".to_owned()],
                     mutation_policy: "validate_then_explicit_confirm".to_owned(),
+                    write_path: self.api.write_path_capabilities(),
                 };
                 json_response(200, &serde_json::to_value(response).unwrap_or(Value::Null))
             }
@@ -866,6 +881,7 @@ mod tests {
             mcp_tools: vec!["query".to_string(), "search".to_string()],
             modes: vec!["deterministic".to_string(), "codex".to_string()],
             mutation_policy: "validate_then_explicit_confirm".to_string(),
+            write_path: JsonObject::new(),
         };
         let json = serde_json::to_string(&resp).unwrap();
         assert!(json.contains("\"mutation_policy\":\"validate_then_explicit_confirm\""));

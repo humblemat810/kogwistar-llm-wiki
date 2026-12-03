@@ -139,6 +139,11 @@ def test_public_discovery_and_readiness_endpoints(monkeypatch):
         capabilities = json.loads(connection.getresponse().read())
         assert capabilities["api_version"] == "v1"
         assert capabilities["protocols"]["mcp"] is True
+        assert capabilities["write_path"] == {
+            "available": True,
+            "node_grounding": True,
+            "edge_grounding": True,
+        }
         assert capabilities["mcp_tools"] == [
             "query", "search", "ingest", "source", "reingest", "maintain",
             "status", "hypergraph_search", "history", "memory_recall",
