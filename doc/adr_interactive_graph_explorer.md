@@ -1,6 +1,6 @@
 # ADR: Interactive Knowledge Workbench Over Existing Kogwistar Contracts
 
-- Status: Proposed
+- Status: Accepted
 - Scope: `kogwistar-llm-wiki` product UI, interaction, and projection adapter
 - Related: `architecture.md`, `kogwistar_rust_port_compatibility_reminder.md`,
   `adr_usage_attribution_projections.md`
@@ -109,6 +109,13 @@ The first application slice is implemented without a Kogwistar source change:
   fixture fallback for local development.
 - `tests/fixtures/rl_verifiable_reasoning_v1.json` and the application unit
   tests provide a deterministic grounding and no-change contract fixture.
+- The Rust port mirrors the durable write path in
+  `rust/crates/kogwistar-llm-wiki-port/src/workbench/write_path.rs`:
+  `POST /api/interactions`, `GET /api/interactions`,
+  `POST /api/proposal/validate`, and `POST /api/proposal/confirm` are
+  served by the Rust HTTP transport and fail closed when no Rust write path
+  is configured. The remaining Python-only routes are tracked in
+  `doc/rust_port_tracklist.md`.
 
 The browser package is intentionally not an HTTP server. The included
 `workbench` command is the local/default host; another host may expose the same

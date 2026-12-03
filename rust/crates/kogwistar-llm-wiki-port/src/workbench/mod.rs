@@ -3,3 +3,4 @@
 pub mod workbench_api;
 pub mod workbench_background;
 pub mod workbench_http;
+pub mod write_path;

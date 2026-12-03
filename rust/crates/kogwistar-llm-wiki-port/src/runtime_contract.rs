@@ -1,6 +1,6 @@
 /// Service health and startup-recovery contracts for product daemons.
 ///
-/// Mirrors Python contract `src/kogwistar_llm_wiki/daemons/runtime_support.py`.
+/// Mirrors Python `ServiceStatus`contract `src/kogwistar_llm_wiki/daemons/runtime_support.py`.
 /// Provides self-contained service-health declaration, heartbeat, stop, and
 /// startup-recovery surface construction without depending on external engine
 /// crates; a daemon adapter uses these to coordinate lifecycle with the host.

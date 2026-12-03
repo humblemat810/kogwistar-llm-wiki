@@ -12,7 +12,7 @@ pub struct Event {
     pub ts_ms: u64,
 }
 
-/// Mirrors Python idempotent event log (usage/events.py append semantics).
+/// Mirrors Python `EventChain`idempotent event log (usage/events.py append semantics).
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize, Default)]
 pub struct EventChain {
     pub events: Vec<Event>,

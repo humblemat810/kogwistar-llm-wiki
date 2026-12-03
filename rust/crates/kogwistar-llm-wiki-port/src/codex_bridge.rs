@@ -56,14 +56,14 @@ pub struct CodexCompleteResponse {
     pub model: String,
 }
 
-/// Mirrors Python message dict with `role` and `content`.
+/// Mirrors Python `CodexMessage`message dict with `role` and `content`.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct CodexMessage {
     pub role: String,
     pub content: CodexContent,
 }
 
-/// Mirrors Python message content: either a string or a list of parts.
+/// Mirrors Python `CodexContent`message content: either a string or a list of parts.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum CodexContent {
@@ -71,7 +71,7 @@ pub enum CodexContent {
     List(Vec<CodexContentPart>),
 }
 
-/// Mirrors Python multimodal content part: text or image_url.
+/// Mirrors Python `CodexContentPart`multimodal content part: text or image_url.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CodexContentPart {

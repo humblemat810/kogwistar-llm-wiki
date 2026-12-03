@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Mirrors Python .
+/// Mirrors Python `WorkbenchInteraction`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorkbenchInteraction {
     pub interaction_id: String,
@@ -32,7 +32,7 @@ pub enum InteractionStatus {
     Completed,
 }
 
-/// Mirrors Python .
+/// Mirrors Python `WorkbenchInteractionStore`.
 pub trait WorkbenchInteractionStore: Send + Sync {
     fn persist_request(
         &self,
@@ -59,15 +59,15 @@ pub trait WorkbenchInteractionStore: Send + Sync {
     fn get(&self, workspace_id: &str, interaction_id: &str) -> Option<WorkbenchInteraction>;
 }
 
-/// Mirrors Python .
+/// Mirrors Python `ProgressCallback`.
 pub type ProgressCallback = Box<dyn Fn(String) + Send + Sync>;
 
-/// Mirrors Python .
+/// Mirrors Python `CodexWorkbenchDispatcher`.
 pub trait CodexWorkbenchDispatcher: Send + Sync {
     fn dispatch(&self, interaction: WorkbenchInteraction) -> Result<(), BackgroundError>;
 }
 
-/// Mirrors Python .
+/// Mirrors Python `CodexWorkbenchWorker`.
 pub struct CodexWorkbenchWorker {
     pub dispatcher: Arc<dyn CodexWorkbenchDispatcher>,
     pub store: Arc<dyn WorkbenchInteractionStore>,

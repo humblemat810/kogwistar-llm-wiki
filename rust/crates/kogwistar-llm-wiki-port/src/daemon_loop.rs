@@ -1,7 +1,7 @@
 // T5.15 daemon / projection / maintenance lifecycle loops - mirroring Python daemon.py
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Mirrors Python daemon loop base: single-threaded polling loop with a thread-safe stop signal.
+/// Mirrors Python `DaemonLoop`daemon loop base: single-threaded polling loop with a thread-safe stop signal.
 #[derive(Debug, Default)]
 pub struct DaemonLoop {
     pub poll_interval_secs: f64,
@@ -44,12 +44,12 @@ impl DaemonLoop {
         self.running.load(Ordering::Acquire)
     }
 
-    /// Mirrors Python : thread-safe, sets stop flag.
+    /// Mirrors Python `stop`: thread-safe, sets stop flag.
     pub fn stop(&self) {
         self.running.store(false, Ordering::Release);
     }
 
-    /// Mirrors Python : clears stop flag so loop may run.
+    /// Mirrors Python `start`: clears stop flag so loop may run.
     pub fn start(&self) {
         self.running.store(true, Ordering::Release);
     }
@@ -77,7 +77,7 @@ impl DaemonLoop {
         count
     }
 
-    /// Mirrors Python BaseWorker.run_forever error-resilient supervision loop
+    /// Mirrors Python `run_forever_pass`BaseWorker.run_forever error-resilient supervision loop
     /// from src/kogwistar_llm_wiki/worker.py: catch every poll error, log it
     /// through on_error, continue the loop, and sleep poll_interval_secs
     /// between iterations. Returns the number of successful iterations.
@@ -121,7 +121,7 @@ impl DaemonLoop {
     }
 }
 
-/// Mirrors Python  (grouped maintenance daemon runtime).
+/// Mirrors Python `MaintenanceDaemon` (grouped maintenance daemon runtime).
 #[derive(Clone, Debug, Default)]
 pub struct MaintenanceDaemon {
     pub inner: DaemonLoop,
@@ -175,7 +175,7 @@ impl MaintenanceDaemon {
     }
 }
 
-/// Mirrors Python .
+/// Mirrors Python `ProjectionDaemon`.
 #[derive(Clone, Debug, Default)]
 pub struct ProjectionDaemon {
     pub inner: DaemonLoop,

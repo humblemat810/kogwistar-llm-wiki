@@ -28,13 +28,13 @@ pub const MCP_READ_TOOLS: &[&str] = &[
     "multimodal_status",
 ];
 
-/// Mirrors Python  trait.
+/// Mirrors Python `WorkbenchExtension` trait.
 pub trait WorkbenchExtension: Send + Sync {
     fn route(&self) -> WorkbenchExtensionRoute;
     fn handle(&self, request: WorkbenchExtensionRequest) -> WorkbenchExtensionResponse;
 }
 
-/// Mirrors Python .
+/// Mirrors Python `WorkbenchExtensionRoute`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorkbenchExtensionRoute {
     pub path: String,
@@ -43,7 +43,7 @@ pub struct WorkbenchExtensionRoute {
     pub required_scope: String,
 }
 
-/// Mirrors Python .
+/// Mirrors Python `WorkbenchExtensionRequest`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorkbenchExtensionRequest {
     pub method: String,
@@ -53,14 +53,14 @@ pub struct WorkbenchExtensionRequest {
     pub workspace_id: String,
 }
 
-/// Mirrors Python .
+/// Mirrors Python `WorkbenchExtensionResponse`.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct WorkbenchExtensionResponse {
     pub body: JsonObject,
     pub status: u16,
 }
 
-/// Mirrors Python  minimal interface for HTTP handler.
+/// Mirrors Python `AgentGateway` minimal interface for HTTP handler.
 pub trait AgentGateway: Send + Sync {
     fn mcp_tool_names(&self) -> Vec<String>;
     fn telemetry(&self) -> Arc<dyn TelemetrySink>;
@@ -75,10 +75,38 @@ pub trait TelemetrySink: Send + Sync {
     fn span(&self, name: &str, attributes: HashMap<String, String>);
 }
 
-/// Mirrors Python  minimal interface.
+/// Mirrors Python `WorkbenchApi` minimal interface.
 pub trait WorkbenchApi: Send + Sync {
     fn readiness(&self) -> JsonObject;
     fn close(&self);
+
+    /// Submit one Codex-mode interaction without blocking the caller.
+    ///
+    /// Mirrors Python `WorkbenchApi.submit_interaction`.
+    fn submit_interaction(&self, _payload: &JsonObject) -> Result<JsonObject, String> {
+        Err("interaction submission is unavailable in this Rust runtime".to_owned())
+    }
+
+    /// Read one stored interaction.
+    ///
+    /// Mirrors Python `WorkbenchApi.get_interaction`.
+    fn get_interaction(&self, _workspace_id: &str, _interaction_id: &str) -> Option<JsonObject> {
+        None
+    }
+
+    /// Validate a candidate proposal against the bounded lens.
+    ///
+    /// Mirrors Python `WorkbenchApi.validate_proposal`.
+    fn validate_proposal(&self, _payload: &JsonObject) -> Result<JsonObject, String> {
+        Err("proposal validation is unavailable in this Rust runtime".to_owned())
+    }
+
+    /// Confirm a previously proposed interaction.
+    ///
+    /// Mirrors Python `WorkbenchApi.confirm_cockpit_proposal`.
+    fn confirm_proposal(&self, _payload: &JsonObject) -> Result<JsonObject, String> {
+        Err("proposal confirmation is unavailable in this Rust runtime".to_owned())
+    }
 }
 
 /// Health check response.
@@ -351,6 +379,26 @@ impl HttpHandler for CoreWorkbenchHandler {
                 Ok(body) => json_response(200, &serde_json::to_value(body).unwrap_or(Value::Null)),
                 Err(error) => json_response(503, &json!({"error": error})),
             },
+            ("GET", "/api/interactions") => {
+                let requested_workspace =
+                    query_value(&ctx.query, "workspace_id").unwrap_or_default();
+                let interaction_id = query_value(&ctx.query, "interaction_id").unwrap_or_default();
+                if requested_workspace.is_empty() || interaction_id.is_empty() {
+                    return json_response(
+                        400,
+                        &json!({"error": "workspace_id and interaction_id are required"}),
+                    );
+                }
+                match self
+                    .api
+                    .get_interaction(&requested_workspace, &interaction_id)
+                {
+                    Some(body) => {
+                        json_response(200, &serde_json::to_value(body).unwrap_or(Value::Null))
+                    }
+                    None => json_response(404, &json!({"error": "not_found"})),
+                }
+            }
             ("POST", "/mcp/tools/call") => {
                 let payload = match parse_json_body(&ctx.body) {
                     Ok(payload) => payload,
@@ -375,6 +423,42 @@ impl HttpHandler for CoreWorkbenchHandler {
                         json_response(200, &serde_json::to_value(body).unwrap_or(Value::Null))
                     }
                     Err(error) => json_response(400, &json!({"error": error})),
+                }
+            }
+            ("POST", "/api/interactions") => {
+                let payload = match parse_json_body(&ctx.body) {
+                    Ok(payload) => payload,
+                    Err(error) => return json_response(400, &json!({"error": error.message})),
+                };
+                match self.api.submit_interaction(&payload) {
+                    Ok(body) => {
+                        json_response(202, &serde_json::to_value(body).unwrap_or(Value::Null))
+                    }
+                    Err(error) => json_response(503, &json!({"error": error})),
+                }
+            }
+            ("POST", "/api/proposal/validate") => {
+                let payload = match parse_json_body(&ctx.body) {
+                    Ok(payload) => payload,
+                    Err(error) => return json_response(400, &json!({"error": error.message})),
+                };
+                match self.api.validate_proposal(&payload) {
+                    Ok(body) => {
+                        json_response(200, &serde_json::to_value(body).unwrap_or(Value::Null))
+                    }
+                    Err(error) => json_response(503, &json!({"error": error})),
+                }
+            }
+            ("POST", "/api/proposal/confirm") => {
+                let payload = match parse_json_body(&ctx.body) {
+                    Ok(payload) => payload,
+                    Err(error) => return json_response(400, &json!({"error": error.message})),
+                };
+                match self.api.confirm_proposal(&payload) {
+                    Ok(body) => {
+                        json_response(200, &serde_json::to_value(body).unwrap_or(Value::Null))
+                    }
+                    Err(error) => json_response(503, &json!({"error": error})),
                 }
             }
             ("POST", "/v1/responses") => {
@@ -692,6 +776,15 @@ fn parse_query(query: &str) -> HashMap<String, Vec<String>> {
             .push(value.to_owned());
     }
     parsed
+}
+
+/// Read one non-empty query value.
+fn query_value(query: &HashMap<String, Vec<String>>, key: &str) -> Option<String> {
+    query
+        .get(key)
+        .and_then(|values| values.first())
+        .map(|value| value.trim().to_owned())
+        .filter(|value| !value.is_empty())
 }
 
 /// Helper: resolve workspace_id from query params.
