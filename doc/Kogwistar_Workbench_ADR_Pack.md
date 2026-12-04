@@ -22,6 +22,7 @@ Treat all browser graph data and semantic lenses as disposable, authorized proje
 | Core-only mode | Current WorkbenchApi constructor takes IngestPipeline. | Introduce Core read/mutation ports and optional workflow provider. |
 | High-scale reads | GraphSpaceQueryService materialises up to 10,000 nodes before lens trimming. | P0: bounded storage/index query, cursor and viewport contract. |
 | Hyperedges | Lens preserves hyperedges; verification checklist says hyperedge proposals remain incomplete. | Keep first-class; implement explicit hyperedge mutation contract. |
+| Edge-to-edge relationships | Product design must allow a relationship endpoint to refer to another relationship or hyperedge when Core permits it. | Preserve endpoint kind and role; do not flatten edge-to-edge constructs into node-only pairs. |
 | CR safety | Lens/watermark/revision checks and append-only confirmation path exist. | Extend to direct CR and all lifecycle operations; revalidate at commit. |
 
 # ADR-WB-000 — Executive decision and compatibility audit
@@ -67,6 +68,12 @@ The original image pack was not retained as source files. These Mermaid referenc
 ![LLM-Wiki assisted change](assets/workbench/03-workbench-llm-assisted-cr.svg)
 
 ![Deployment profiles](assets/workbench/04-workbench-capability-profiles.svg)
+
+### Original DOCX visual references
+
+![Extracted DOCX image contact sheet](assets/workbench/all-images-contact-sheet.jpg)
+
+![Graph exploration workspace visual target](assets/workbench/workbench-ui-visual-target.png)
 
 ### Deployment topology
 
@@ -255,6 +262,15 @@ Expose explicit choices rather than one ambiguous resolve=true flag:
 A response that resolves a redirect must include both requested_ref and resolved_ref, plus the resolution path or explanation where allowed.
 ## Hypergraph invariant
 A hyperedge is a first-class relationship object with its own identity, revision, metadata, provenance and endpoint participation roles. Rendering MAY show a hub glyph, but the API and cache MUST preserve the hyperedge object and all participant roles. Do not convert a multi-participant hyperedge into a clique of binary edges.
+
+An endpoint MAY be another relationship or hyperedge when the Core graph schema permits it. For such edge-to-edge constructs, the read contract must expose:
+
+- endpoint object kind: node, relationship, hyperedge, or another Core-defined kind
+- endpoint stable ID, revision, lifecycle state and participation role
+- whether the construct is a direct graph edge, meta-edge, annotation or provenance-bearing relationship
+- the expected relationship revisions affected by a mutation
+
+The Workbench MUST NOT infer that an edge-to-edge construct is an edge between adjacent nodes, nor silently detach it when either endpoint is redirected or tombstoned.
 ## Raw inspection
 The raw inspector must be read-only and ACL-scoped. It should support:
 canonical entity payload
@@ -272,6 +288,7 @@ Tests prove stable identity survives redirect resolution.
 Tests prove tombstones remain inspectable and are not treated as deletion.
 Tests prove replacement and split/merge lineage are not flattened to a single redirect.
 Tests prove hyperedge participants and roles round-trip unchanged.
+Tests prove edge-to-edge endpoint kinds, roles and revisions round-trip unchanged when Core supports them.
 Tests prove raw inspection is read-only.
 Tests prove ACL is applied before query, expansion, event streaming and cache population.
 
@@ -481,6 +498,8 @@ Repeated confirmation must be idempotent and return the same receipt.
 Rejected or no-change proposals must not mutate graph truth.
 ### Hyperedge editing
 The current LLM-Wiki verification checklist marks first-class hyperedge proposals as incomplete. This ADR requires a typed hyperedge mutation schema with explicit participant IDs, roles, ordering/semantics where applicable, expected hyperedge revision and provenance. Do not emulate hyperedge edits as unrelated binary-edge writes.
+
+For edge-to-edge constructs, mutation envelopes MUST bind the endpoint kind and stable relationship IDs, the role and semantics of the meta-edge, the expected revisions of both referenced relationships, and lifecycle behavior when either referenced relationship changes. A proposal MUST NOT reduce an edge-to-edge operation to a node-only edge.
 ## Acceptance criteria
 Direct CR operations work in Core-only mode without LLM-Wiki.
 LLM-Wiki can propose and validate but cannot bypass Core commit authority.
@@ -581,7 +600,7 @@ Projections can be rebuilt without mutating authoritative event history.
 ## Phase 5 — Mutation and workflow capabilities
 1. Add direct CR operations for Core-only profile.
 2. Integrate LLM-Wiki proposal/validate/confirm workflow.
-3. Add typed hyperedge proposal support.
+3. Add typed hyperedge and edge-to-edge proposal support when the Core schema supports them.
 4. Add lifecycle-aware diff and impact preview.
 5. Add idempotent receipts and stale revision rejection.
 **Exit gate:** direct and assisted mutation both use Core authority and share conformance tests.
@@ -589,6 +608,7 @@ Projections can be rebuilt without mutating authoritative event history.
 sparse graph with millions of nodes
 dense cluster with high-degree hubs
 multi-participant hyperedges
+edge-to-edge relationships
 tombstone-heavy history
 redirect chains and cycles (according to Core-defined behavior)
 split/merge lineage
