@@ -1,0 +1,47 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720">
+  <rect width="1200" height="720" fill="#0b1220"/>
+  <rect width="1200" height="48" fill="#111827"/>
+  <text x="24" y="30" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="18" font-weight="700">LLM-Wiki assisted change</text>
+  <rect x="950" y="11" width="110" height="26" rx="13" fill="#7c3aed"/><text x="968" y="29" fill="#ede9fe" font-family="system-ui,sans-serif" font-size="11">Proposal</text>
+
+  <rect x="0" y="48" width="330" height="672" fill="#111827"/>
+  <text x="20" y="78" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Grounded context</text>
+  <rect x="20" y="94" width="290" height="54" rx="8" fill="#1f2937"/>
+  <text x="36" y="118" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">entity:protein:9271</text><text x="36" y="136" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="10">rev 12 · active</text>
+  <rect x="20" y="156" width="290" height="54" rx="8" fill="#1f2937"/>
+  <text x="36" y="180" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">evidence:338</text><text x="36" y="198" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="10">source extract</text>
+  <rect x="20" y="218" width="290" height="54" rx="8" fill="#1f2937"/>
+  <text x="36" y="242" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">hyperedge:77</text><text x="36" y="260" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="10">pathway membership</text>
+  <text x="20" y="308" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">Context fingerprint · ctx-3871f</text>
+
+  <rect x="330" y="48" width="540" height="672" fill="#111827"/>
+  <text x="350" y="78" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Proposed CR</text>
+  <rect x="350" y="92" width="500" height="160" rx="8" fill="#020617"/>
+  <text x="368" y="120" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="12">Interpretation</text>
+  <text x="368" y="146" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">“Evidence supports promoting protein 9271 to</text>
+  <text x="368" y="164" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">candidate and increasing the interaction weight.”</text>
+  <text x="368" y="188" fill="#a78bfa" font-family="system-ui,sans-serif" font-size="11">Model output · not Core truth</text>
+  <rect x="350" y="268" width="500" height="190" rx="8" fill="#020617"/>
+  <text x="368" y="294" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="12">Typed operations</text>
+  <text x="368" y="322" fill="#4ade80" font-family="Consolas,monospace" font-size="12">revise_entity(protein:9271)</text>
+  <text x="368" y="346" fill="#4ade80" font-family="Consolas,monospace" font-size="12">weight: 0.31 → 0.42</text>
+  <text x="368" y="370" fill="#4ade80" font-family="Consolas,monospace" font-size="12">status: draft → candidate</text>
+  <text x="368" y="394" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">expected_revision: 12</text>
+  <text x="368" y="418" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">watermark: 42:918</text>
+  <rect x="350" y="474" width="500" height="84" rx="8" fill="#0f172a"/>
+  <text x="368" y="500" fill="#38bdf8" font-family="system-ui,sans-serif" font-size="12">Validation preview</text>
+  <text x="368" y="524" fill="#4ade80" font-family="system-ui,sans-serif" font-size="11">✓ Evidence linked · ACL authorized · schema valid</text>
+  <text x="368" y="548" fill="#fbbf24" font-family="system-ui,sans-serif" font-size="11">⚠ Explicit user confirmation required</text>
+
+  <rect x="870" y="48" width="330" height="672" fill="#111827"/>
+  <text x="890" y="78" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Confirm and commit</text>
+  <rect x="890" y="94" width="290" height="120" rx="8" fill="#1f2937"/>
+  <text x="906" y="118" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">Scope</text><text x="906" y="140" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="12">biology namespace</text>
+  <text x="906" y="164" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">Principal</text><text x="906" y="186" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="12">curator@workspace</text>
+  <rect x="890" y="230" width="290" height="150" rx="8" fill="#1f2937"/>
+  <text x="906" y="254" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">Expected receipt</text><text x="906" y="278" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="12">1 CR · 1 entity</text>
+  <text x="906" y="302" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">Atomicity</text><text x="906" y="324" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="12">single command</text>
+  <text x="906" y="348" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">Idempotency</text><text x="906" y="370" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="12">proposal-key: 7712</text>
+  <rect x="890" y="600" width="290" height="40" rx="8" fill="#16a34a"/><text x="908" y="625" fill="#dcfce7" font-family="system-ui,sans-serif" font-size="12">Confirm and commit</text>
+  <rect x="890" y="652" width="140" height="32" rx="6" fill="#1f2937"/><text x="908" y="672" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">Reject proposal</text>
+</svg>

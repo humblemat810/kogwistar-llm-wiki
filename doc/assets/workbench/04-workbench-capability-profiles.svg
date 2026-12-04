@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720">
+  <rect width="1200" height="720" fill="#0b1220"/>
+  <rect width="1200" height="48" fill="#111827"/>
+  <text x="24" y="30" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="18" font-weight="700">Deployment profiles</text>
+  <text x="180" y="30" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="12">Same viewer · capability-specific seams</text>
+
+  <rect x="60" y="90" width="500" height="520" rx="16" fill="#111827"/>
+  <text x="84" y="122" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="16" font-weight="700">Core-only</text>
+  <rect x="84" y="140" width="452" height="56" rx="8" fill="#020617"/><text x="100" y="164" fill="#7dd3fc" font-family="system-ui,sans-serif" font-size="12">browse · search · inspect</text><text x="100" y="184" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">CR history · direct CR</text>
+  <rect x="84" y="208" width="452" height="120" rx="8" fill="#020617"/>
+  <text x="100" y="232" fill="#38bdf8" font-family="system-ui,sans-serif" font-size="12">CoreGraphReadPort</text>
+  <text x="100" y="256" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">capabilities · get_entity · query_region</text>
+  <text x="100" y="280" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">search · events · lifecycle</text>
+  <rect x="84" y="340" width="452" height="100" rx="8" fill="#020617"/>
+  <text x="100" y="364" fill="#4ade80" font-family="system-ui,sans-serif" font-size="12">CoreCrMutationPort</text>
+  <text x="100" y="388" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">validate · commit</text>
+  <text x="100" y="412" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">expected revisions · ACL · atomicity</text>
+  <rect x="84" y="480" width="452" height="44" rx="8" fill="#1f2937"/><text x="100" y="507" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">IngestPipeline: not required</text>
+  <rect x="84" y="540" width="452" height="44" rx="8" fill="#1f2937"/><text x="100" y="567" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">LLM workflows: unavailable</text>
+
+  <rect x="640" y="90" width="500" height="520" rx="16" fill="#111827"/>
+  <text x="664" y="122" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="16" font-weight="700">Core + LLM-Wiki</text>
+  <rect x="664" y="140" width="452" height="56" rx="8" fill="#020617"/><text x="680" y="164" fill="#c4b5fd" font-family="system-ui,sans-serif" font-size="12">all Core-only features</text><text x="680" y="184" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">ingestion · extraction · interpretation</text>
+  <rect x="664" y="208" width="452" height="120" rx="8" fill="#020617"/>
+  <text x="680" y="232" fill="#a78bfa" font-family="system-ui,sans-serif" font-size="12">KnowledgeWorkflowPort</text>
+  <text x="680" y="256" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">interpret · propose</text>
+  <text x="680" y="280" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">validate_proposal · confirm</text>
+  <rect x="664" y="340" width="452" height="100" rx="8" fill="#020617"/>
+  <text x="680" y="364" fill="#f472b6" font-family="system-ui,sans-serif" font-size="12">Governed mutations</text>
+  <text x="680" y="388" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">evidence · explicit confirmation</text>
+  <text x="680" y="412" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">Core remains mutation authority</text>
+  <rect x="664" y="480" width="452" height="44" rx="8" fill="#1f2937"/><text x="680" y="507" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">Capability discovery: extensible</text>
+  <rect x="664" y="540" width="452" height="44" rx="8" fill="#1f2937"/><text x="680" y="567" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">Future workflow providers allowed</text>
+
+  <rect x="60" y="640" width="1080" height="44" rx="8" fill="#0f172a"/>
+  <text x="78" y="667" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12">The frontend is one product. Optional capability providers must not become a second source of graph truth.</text>
+</svg>
