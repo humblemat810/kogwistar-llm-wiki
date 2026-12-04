@@ -11,7 +11,7 @@ This tutorial covers the kogwistar-llm-wiki-wasm crate under rust/crates/kogwist
 - exposes an in-memory MCP gateway (query, search, source, status, ingest, memory_capture, memory_recall),
 - calls an LLM through the browser fetch API.
 
-A separate core-only WASM POC exists in the vendored kogwistar repo at kogwistar/rust/crates/kogwistar-wasm-poc/ (no llm-wiki dependency).
+A separate core-only WASM POC exists in the vendored kogwistar repo at kogwistar/rust/crates/kogwistar-wasm/ (no llm-wiki dependency).
 
 ## Prerequisites
 
@@ -121,6 +121,89 @@ The tests assert:
 - After bind_database with the harness mockPglite, run_workflow_graph_workload returns a summary with consistent true, executed_by rust-wasm, nodes_loaded > 0, edges_loaded > 0, endpoints_resolve true, edge_evidence_accepted true, and missing_evidence_rejected true.
 - server_version returns a non-empty version string.
 
+
+## Proof of operation
+
+Follow these steps to prove the WASM path is working end to end, from browser
+HTTP/MCP request to LLM call, all in Rust compiled to WebAssembly with PGlite
+as the graph store.
+
+### 1. Build produces the expected artifacts
+
+From `rust/`:
+
+    cargo build --target wasm32-unknown-unknown -p kogwistar-llm-wiki-wasm
+
+Proof: `rust/target/wasm32-unknown-unknown/debug/` contains both:
+
+- `kogwistar_llm_wiki_wasm.js` — wasm-bindgen glue
+- `kogwistar_llm_wiki_wasm_bg.wasm` — compiled WebAssembly module
+
+If either file is missing, the build did not succeed.
+
+### 2. Serve and open the browser harness
+
+Browsers block `fetch` and wasm instantiation from `file://`, so serve the
+output directory with any local HTTP server, for example:
+
+    python -m http.server 8000 --directory rust/target/wasm32-unknown-unknown/debug
+
+Then open `http://localhost:8000/` plus the harness path, e.g.:
+
+    http://localhost:8000/kogwistar-llm-wiki-wasm/tests/browser_test.html
+
+(The harness is served from the crate output directory alongside the WASM
+artifacts; adjust the path to where you place `browser_test.html`.)
+
+### 3. Four-button proof sequence
+
+Click the buttons in order and confirm each reports `pass`:
+
+| Step | Button | What it proves |
+|---|---|---|
+| 1 | **Load WASM** | wasm-bindgen module initialises and the .wasm binary instantiates. |
+| 2 | **Bind database** | `bind_database` accepts the in-page PGlite instance; `database_bound` becomes true. |
+| 3 | **Run workload** | `run_workflow_graph_workload(`pglite_poc`)` runs the shared kogwistar SQL workload against PGlite and returns a `WorkflowGraphSummary`. |
+| 4 | **Server version** | `server_version()` issues `SELECT version()` across the wasm-bindgen boundary and returns a non-empty version string. |
+
+Expected `WorkflowGraphSummary` fields (from the **Run workload** button):
+
+- `executed_by` == `rust-wasm`
+- `consistent` == `true`
+- `nodes_loaded` > 0
+- `edges_loaded` > 0
+- `endpoints_resolve` == `true`
+- `edge_evidence_accepted` == `true`
+- `missing_evidence_rejected` == `true`
+
+`consistent: true` is the end-to-end proof: the workflow graph loaded, every edge endpoint resolved to a loaded node, a proposal citing visible edge evidence was accepted, and one citing an unknown id was rejected — all executed by Rust in WASM.
+
+### 4. Inspect with browser DevTools
+
+Open Chrome/Firefox DevTools:
+
+- **Console**: each button logs a `pass`/`fail` line; confirm no red errors.
+- **Network**: confirm `kogwistar_llm_wiki_wasm_bg.wasm` is fetched with HTTP 200 (not blocked by `file://`).
+- **Application → Storage**: PGlite IndexedDB-backed files are created in the browser origin.
+
+### 5. Run the CI gates locally
+
+    cargo fmt --all -- --check
+    cargo clippy --target wasm32-unknown-unknown -p kogwistar-llm-wiki-wasm --all-targets -- -D warnings
+    cargo build --target wasm32-unknown-unknown -p kogwistar-llm-wiki-wasm
+
+All three must complete with exit code 0. `cargo test --workspace` also runs in CI but the `wasm_bindgen_test` integration tests require a browser via `wasm-bindgen-test-runner` and cannot execute headless on Windows.
+
+### What constitutes proof
+
+The PGlite POC is proven working when all of the following hold:
+
+- The .js and .wasm artifacts build without errors.
+- All four harness buttons report `pass` in the browser.
+- `consistent` is `true` in the `WorkflowGraphSummary`.
+- `server_version()` returns a non-empty string.
+- The three CI gates pass locally.
+
 ## Python/Rust parity
 
 The WASM path runs the same shared SQL as the native Rust/Postgres backend via kogwistar-store-pglite:
@@ -136,7 +219,7 @@ There is no Python equivalent of this browser crate; parity is between the WASM/
 - Crate: rust/crates/kogwistar-llm-wiki-wasm/
 - Browser harness: rust/crates/kogwistar-llm-wiki-wasm/tests/browser_test.html
 - Integration tests: rust/crates/kogwistar-llm-wiki-wasm/tests/workflow_graph_wasm.rs
-- Core-only WASM POC (vendored kogwistar): kogwistar/rust/crates/kogwistar-wasm-poc/
+- Core-only WASM POC (vendored kogwistar): kogwistar/rust/crates/kogwistar-wasm/
 - Shared workload contract: kogwistar/rust/crates/kogwistar-store-pglite/src/workload.rs
 
 ## Commit history
