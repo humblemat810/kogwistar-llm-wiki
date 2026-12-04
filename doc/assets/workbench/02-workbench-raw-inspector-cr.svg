@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720">
+  <rect width="1200" height="720" fill="#0b1220"/>
+  <rect width="1200" height="48" fill="#111827"/>
+  <text x="24" y="30" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="18" font-weight="700">Raw inspector · direct change request</text>
+  <rect x="950" y="11" width="110" height="26" rx="13" fill="#1d4ed8"/><text x="968" y="29" fill="#dbeafe" font-family="system-ui,sans-serif" font-size="11">Core authority</text>
+
+  <rect x="0" y="48" width="500" height="672" fill="#111827"/>
+  <text x="20" y="78" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Canonical record</text>
+  <text x="20" y="102" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">Read-only source of truth</text>
+  <rect x="20" y="118" width="460" height="520" rx="8" fill="#020617"/>
+  <text x="40" y="148" fill="#7dd3fc" font-family="Consolas,monospace" font-size="13">{</text>
+  <text x="52" y="172" fill="#e5e7eb" font-family="Consolas,monospace" font-size="13">"stable_id": "entity:protein:9271",</text>
+  <text x="52" y="196" fill="#e5e7eb" font-family="Consolas,monospace" font-size="13">"lifecycle": "active",</text>
+  <text x="52" y="220" fill="#e5e7eb" font-family="Consolas,monospace" font-size="13">"revision": 12,</text>
+  <text x="52" y="244" fill="#e5e7eb" font-family="Consolas,monospace" font-size="13">"expected_revision": 12,</text>
+  <text x="52" y="268" fill="#e5e7eb" font-family="Consolas,monospace" font-size="13">"namespace": "biology",</text>
+  <text x="52" y="292" fill="#e5e7eb" font-family="Consolas,monospace" font-size="13">"labels": ["enzyme", "target"],</text>
+  <text x="52" y="316" fill="#fbbf24" font-family="Consolas,monospace" font-size="13">"weight": 0.42,</text>
+  <text x="52" y="340" fill="#fbbf24" font-family="Consolas,monospace" font-size="13">"status": "candidate",</text>
+  <text x="52" y="364" fill="#e5e7eb" font-family="Consolas,monospace" font-size="13">"evidence": ["evidence:338"],</text>
+  <text x="52" y="388" fill="#e5e7eb" font-family="Consolas,monospace" font-size="13">"source_watermark": "42:918"</text>
+  <text x="40" y="412" fill="#7dd3fc" font-family="Consolas,monospace" font-size="13">}</text>
+  <rect x="20" y="660" width="180" height="32" rx="6" fill="#1f2937"/><text x="36" y="680" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12">Open event history</text>
+
+  <rect x="500" y="48" width="700" height="672" fill="#111827"/>
+  <text x="520" y="78" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Typed change request</text>
+  <rect x="520" y="92" width="660" height="48" rx="8" fill="#0f172a"/><text x="538" y="120" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12">Operation · revise_entity</text>
+  <rect x="520" y="152" width="320" height="270" rx="8" fill="#020617"/>
+  <text x="538" y="180" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="12">Before</text>
+  <text x="538" y="210" fill="#e5e7eb" font-family="Consolas,monospace" font-size="12">"weight": 0.31</text>
+  <text x="538" y="234" fill="#e5e7eb" font-family="Consolas,monospace" font-size="12">"status": "draft"</text>
+  <text x="538" y="258" fill="#e5e7eb" font-family="Consolas,monospace" font-size="12">"expected_revision": 11</text>
+  <text x="538" y="296" fill="#38bdf8" font-family="system-ui,sans-serif" font-size="12">Impact</text>
+  <text x="538" y="322" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">1 entity · 0 edges · 0 hyperedges</text>
+  <text x="538" y="346" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">No lifecycle redirect</text>
+  <rect x="860" y="152" width="320" height="270" rx="8" fill="#020617"/>
+  <text x="878" y="180" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="12">After</text>
+  <text x="878" y="210" fill="#4ade80" font-family="Consolas,monospace" font-size="12">"weight": 0.42</text>
+  <text x="878" y="234" fill="#4ade80" font-family="Consolas,monospace" font-size="12">"status": "candidate"</text>
+  <text x="878" y="258" fill="#4ade80" font-family="Consolas,monospace" font-size="12">"expected_revision": 12</text>
+  <text x="878" y="296" fill="#38bdf8" font-family="system-ui,sans-serif" font-size="12">Concurrency</text>
+  <text x="878" y="322" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">Expected revision matches</text>
+  <text x="878" y="346" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="11">Watermark 42:918</text>
+
+  <text x="520" y="480" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Validation</text>
+  <rect x="520" y="494" width="660" height="96" rx="8" fill="#0f172a"/>
+  <text x="538" y="522" fill="#4ade80" font-family="system-ui,sans-serif" font-size="12">✓ ACL and namespace authorized</text>
+  <text x="538" y="546" fill="#4ade80" font-family="system-ui,sans-serif" font-size="12">✓ Typed operation matches Core schema</text>
+  <text x="538" y="570" fill="#fbbf24" font-family="system-ui,sans-serif" font-size="12">⚠ Commit will revalidate revision and ACL</text>
+  <rect x="520" y="620" width="150" height="36" rx="8" fill="#16a34a"/><text x="538" y="643" fill="#dcfce7" font-family="system-ui,sans-serif" font-size="12">Commit CR</text>
+  <rect x="684" y="620" width="150" height="36" rx="8" fill="#1f2937"/><text x="702" y="643" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="12">Preview only</text>
+</svg>

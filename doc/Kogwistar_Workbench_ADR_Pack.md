@@ -58,6 +58,16 @@ Maintain compatibility tests against both repositories.
 ## Visual references
 The original image pack was not retained as source files. These Mermaid references restore the required architecture context in a diffable format.
 
+### UI mockups
+
+![Core-only graph explorer](assets/workbench/01-workbench-graph-explorer.svg)
+
+![Raw inspector and direct change request](assets/workbench/02-workbench-raw-inspector-cr.svg)
+
+![LLM-Wiki assisted change](assets/workbench/03-workbench-llm-assisted-cr.svg)
+
+![Deployment profiles](assets/workbench/04-workbench-capability-profiles.svg)
+
 ### Deployment topology
 
 ```mermaid

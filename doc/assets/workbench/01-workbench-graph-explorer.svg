@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="720" viewBox="0 0 1200 720">
+  <rect width="1200" height="720" fill="#0b1220"/>
+  <rect x="0" y="0" width="1200" height="48" fill="#111827"/>
+  <text x="24" y="30" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="18" font-weight="700">Kogwistar Workbench</text>
+  <rect x="260" y="11" width="360" height="26" rx="6" fill="#1f2937"/>
+  <text x="276" y="29" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="12">Search entities, relationships, events…</text>
+  <rect x="950" y="11" width="110" height="26" rx="13" fill="#0f766e"/>
+  <text x="968" y="29" fill="#ccfbf1" font-family="system-ui,sans-serif" font-size="11">Core-only</text>
+  <rect x="1068" y="11" width="110" height="26" rx="13" fill="#1f2937"/>
+  <text x="1086" y="29" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">LLM disabled</text>
+
+  <rect x="0" y="48" width="240" height="636" fill="#111827"/>
+  <text x="20" y="78" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Graph scope</text>
+  <rect x="20" y="92" width="200" height="32" rx="6" fill="#1f2937"/><text x="34" y="112" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12">Workspace · default</text>
+  <rect x="20" y="132" width="200" height="32" rx="6" fill="#1f2937"/><text x="34" y="152" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12">Namespace · biology</text>
+  <text x="20" y="194" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Lenses</text>
+  <rect x="20" y="208" width="200" height="30" rx="6" fill="#1f2937"/><text x="34" y="227" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12">Functional pathway</text>
+  <rect x="20" y="246" width="200" height="30" rx="6" fill="#1f2937"/><text x="34" y="265" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12">Hyperedge grouping</text>
+  <text x="20" y="307" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Investigation history</text>
+  <rect x="20" y="321" width="200" height="24" rx="4" fill="#1f2937"/><text x="32" y="337" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">Region A · nodes 0-199</text>
+  <rect x="20" y="351" width="200" height="24" rx="4" fill="#1f2937"/><text x="32" y="367" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">Region B · nodes 200-399</text>
+
+  <rect x="240" y="48" width="600" height="672" fill="#020617"/>
+  <line x1="330" y1="220" x2="500" y2="330" stroke="#38bdf8" stroke-width="2"/>
+  <line x1="500" y1="330" x2="700" y2="250" stroke="#f472b6" stroke-width="3"/>
+  <line x1="500" y1="330" x2="590" y2="500" stroke="#34d399" stroke-width="2"/>
+  <circle cx="330" cy="220" r="14" fill="#38bdf8"/>
+  <circle cx="500" cy="330" r="20" fill="#f59e0b"/>
+  <circle cx="700" cy="250" r="15" fill="#f472b6"/>
+  <circle cx="590" cy="500" r="17" fill="#34d399"/>
+  <text x="304" y="200" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="12">Entity A</text>
+  <text x="470" y="305" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="13">Selected</text>
+  <text x="674" y="230" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="12">Entity C</text>
+  <text x="558" y="530" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="12">Entity D</text>
+  <rect x="700" y="350" width="90" height="32" rx="16" fill="#111827" stroke="#f472b6"/>
+  <text x="714" y="371" fill="#fbcfe8" font-family="system-ui,sans-serif" font-size="11">Hyperedge</text>
+  <rect x="260" y="640" width="560" height="42" rx="8" fill="#0b1220"/>
+  <text x="278" y="665" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">Viewport: 200/10,000 loaded · watermark 42:918 · cache 42 MB</text>
+
+  <rect x="840" y="48" width="360" height="672" fill="#111827"/>
+  <text x="860" y="80" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Inspector</text>
+  <text x="860" y="108" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">Stable ID · entity:protein:9271</text>
+  <rect x="860" y="124" width="320" height="116" rx="8" fill="#1f2937"/>
+  <text x="878" y="148" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="12">Lifecycle: active</text>
+  <text x="878" y="172" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12">Revision: 12 · updated 2h ago</text>
+  <text x="878" y="196" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12">Source: evidence:338</text>
+  <text x="878" y="220" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="11">Projection · canonical fields preserved</text>
+  <text x="860" y="280" fill="#e5e7eb" font-family="system-ui,sans-serif" font-size="14" font-weight="700">Relationships</text>
+  <rect x="860" y="292" width="320" height="90" rx="8" fill="#1f2937"/>
+  <text x="878" y="316" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12">A —[regulates]→ C</text>
+  <text x="878" y="340" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12">A —[in-pathway]→ D</text>
+  <text x="878" y="364" fill="#cbd5e1" font-family="system-ui,sans-serif" font-size="12">Hyperedge: pathway:77</text>
+  <rect x="860" y="620" width="150" height="36" rx="8" fill="#1d4ed8"/><text x="878" y="643" fill="#dbeafe" font-family="system-ui,sans-serif" font-size="12">Direct CR</text>
+  <rect x="1020" y="620" width="150" height="36" rx="8" fill="#1f2937"/><text x="1038" y="643" fill="#94a3b8" font-family="system-ui,sans-serif" font-size="12">Raw JSON</text>
+</svg>
