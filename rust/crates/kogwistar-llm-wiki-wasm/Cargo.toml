@@ -1,0 +1,24 @@
+[package]
+name = 'kogwistar-llm-wiki-wasm'
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ['cdylib', 'rlib']
+
+[dependencies]
+futures-channel = '0.3'
+kogwistar-store-pglite = { path = '../../../kogwistar/rust/crates/kogwistar-store-pglite' }
+serde = { workspace = true, features = ['derive'] }
+serde_json = { workspace = true }
+serde-wasm-bindgen = '0.6'
+thiserror = '2'
+wasm-bindgen = '0.2'
+wasm-bindgen-futures = '0.4'
+js-sys = '0.3'
+web-sys = { version = '0.3', features = ['Request', 'RequestInit', 'Response', 'Headers', 'Window', 'Performance', 'AbortController', 'console'] }
+
+[dev-dependencies]
+wasm-bindgen-test = '0.3'
