@@ -28,8 +28,17 @@ From rust/:
 
 Output lands in rust/target/wasm32-unknown-unknown/debug/:
 
+- kogwistar_llm_wiki_wasm.wasm - raw compiled WebAssembly module
+
+Generate the JS glue and split wasm with the wasm-bindgen CLI (install once:
+cargo install wasm-bindgen-cli --version ^0.2):
+
+    wasm-bindgen rust/target/wasm32-unknown-unknown/debug/kogwistar_llm_wiki_wasm.wasm --out-dir rust/target/wasm32-unknown-unknown/debug --target web
+
+Output lands in rust/target/wasm32-unknown-unknown/debug/:
+
 - kogwistar_llm_wiki_wasm.js - wasm-bindgen glue
-- kogwistar_llm_wiki_wasm_bg.wasm - compiled WebAssembly module
+- kogwistar_llm_wiki_wasm_bg.wasm - compiled WebAssembly module (split by wasm-bindgen)
 
 ## CI gates
 
@@ -134,10 +143,16 @@ From `rust/`:
 
     cargo build --target wasm32-unknown-unknown -p kogwistar-llm-wiki-wasm
 
+This produces `kogwistar_llm_wiki_wasm.wasm` (raw module). Generate the JS glue
+and split wasm with the wasm-bindgen CLI (install once:
+cargo install wasm-bindgen-cli --version ^0.2):
+
+    wasm-bindgen rust/target/wasm32-unknown-unknown/debug/kogwistar_llm_wiki_wasm.wasm --out-dir rust/target/wasm32-unknown-unknown/debug --target web
+
 Proof: `rust/target/wasm32-unknown-unknown/debug/` contains both:
 
 - `kogwistar_llm_wiki_wasm.js` — wasm-bindgen glue
-- `kogwistar_llm_wiki_wasm_bg.wasm` — compiled WebAssembly module
+- `kogwistar_llm_wiki_wasm_bg.wasm` — compiled WebAssembly module (split by wasm-bindgen)
 
 If either file is missing, the build did not succeed.
 
