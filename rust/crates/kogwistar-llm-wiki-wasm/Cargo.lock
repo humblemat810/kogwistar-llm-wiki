@@ -205,11 +205,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "kogwistar-llm-wiki-observability"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kogwistar-llm-wiki-wasm"
 version = "0.1.0"
 dependencies = [
  "futures-channel",
  "js-sys",
+ "kogwistar-llm-wiki-observability",
  "kogwistar-store-pglite",
  "serde",
  "serde-wasm-bindgen",

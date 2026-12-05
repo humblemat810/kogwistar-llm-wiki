@@ -18,7 +18,11 @@ use wasm_bindgen::prelude::*;
 
 pub mod transport;
 
+pub mod telemetry;
+
 use transport::PgliteWasmTransport;
+
+pub use telemetry::{configure_otel, flush_otel, otel_status, record_otel_event};
 
 thread_local! {
     static GATEWAY: RefCell<Option<Rc<InMemoryMcpGateway>>> = const { RefCell::new(None) };

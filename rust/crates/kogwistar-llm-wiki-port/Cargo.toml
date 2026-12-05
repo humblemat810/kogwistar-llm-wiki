@@ -6,6 +6,7 @@ license.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+kogwistar-llm-wiki-observability = { path = "../kogwistar-llm-wiki-observability" }
 serde.workspace = true
 serde_json.workspace = true
 jsonwebtoken.workspace = true
