@@ -1,0 +1,53 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>kogwistar wasm audit</title>
+<style>
+body { font-family: system-ui, sans-serif; margin: 2rem; }
+pre { background: #f4f4f4; padding: 1rem; overflow: auto; max-height: 40rem; }
+</style>
+</head>
+<body>
+<h1>kogwistar wasm audit</h1>
+<p>
+The shared kogwistar Rust scenarios run in the browser against a persistent
+PGlite database. The page only creates the database and hands it to the Rust
+module; every check below is produced by the shared Rust code.
+</p>
+<pre id="out">running...</pre>
+<script type="module">
+import { PGlite } from "/vendor/pglite/index.js";
+
+const wasm = await import("./pkg/kogwistar_wasm_audit.js");
+await wasm.default("./pkg/kogwistar_wasm_audit_bg.wasm");
+
+const params = new URLSearchParams(location.search);
+const databaseName = params.get("db") ?? "kogwistar-wasm-audit";
+const schema = params.get("schema") ?? "wasm_audit";
+
+// The database is persistent, so the driver can reload the page, or close the
+// worker abruptly, and observe what the Rust code committed before that.
+const db = new PGlite(`idb://${databaseName}`);
+wasm.bind_database(db);
+
+async function runAll() {
+  const report = JSON.parse(await wasm.audit_all(schema));
+  window.__AUDIT_RESULT__ = report;
+  document.getElementById("out").textContent = JSON.stringify(report, null, 2);
+  return report;
+}
+
+async function runProbe() {
+  const report = JSON.parse(await wasm.audit_reload_probe(schema));
+  window.__AUDIT_PROBE__ = report;
+  document.getElementById("out").textContent = JSON.stringify(report, null, 2);
+  return report;
+}
+
+window.__AUDIT_READY__ = true;
+window.__AUDIT_RUN__ = runAll;
+window.__AUDIT_PROBE__ = runProbe;
+</script>
+</body>
+</html>
