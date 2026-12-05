@@ -20,7 +20,7 @@ use std::collections::BTreeMap;
 use kogwistar_llm_wiki_observability::{
     OtlpExporterConfig, OtlpHttpExporter, OtlpHttpFormat, OtlpTransport, OtlpTransportError,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
 
@@ -67,9 +67,11 @@ impl OtlpTransport for BrowserOtlpTransport {
                 reason: format!("content type is rejected: {error:?}"),
             })?;
         for (name, value) in &self.headers {
-            headers.append(name, value).map_err(|error| OtlpTransportError {
-                reason: format!("header {name} is rejected: {error:?}"),
-            })?;
+            headers
+                .append(name, value)
+                .map_err(|error| OtlpTransportError {
+                    reason: format!("header {name} is rejected: {error:?}"),
+                })?;
         }
         let body = js_sys::Uint8Array::from(payload);
         let init = web_sys::RequestInit::new();
@@ -100,10 +102,9 @@ impl OtlpTransport for BrowserOtlpTransport {
             .map_err(|error| OtlpTransportError {
                 reason: format!("the collector call failed: {error:?}"),
             })?;
-        let response: web_sys::Response =
-            response.dyn_into().map_err(|_| OtlpTransportError {
-                reason: "the collector returned an unexpected response".to_owned(),
-            })?;
+        let response: web_sys::Response = response.dyn_into().map_err(|_| OtlpTransportError {
+            reason: "the collector returned an unexpected response".to_owned(),
+        })?;
         if response.status() >= 200 && response.status() < 300 {
             Ok(())
         } else {
@@ -262,10 +263,8 @@ fn start_periodic_flush(interval_ms: i32) {
     let visibility = Closure::<dyn FnMut(web_sys::Event)>::new(|_| {
         spawn_background_flush();
     });
-    let _ = document.add_event_listener_with_callback(
-        "visibilitychange",
-        visibility.as_ref().unchecked_ref(),
-    );
+    let _ = document
+        .add_event_listener_with_callback("visibilitychange", visibility.as_ref().unchecked_ref());
     visibility.forget();
 }
 

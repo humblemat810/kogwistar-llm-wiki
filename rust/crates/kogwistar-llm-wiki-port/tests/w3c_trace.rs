@@ -4,12 +4,11 @@
 // edge cannot drift apart.
 
 use kogwistar_llm_wiki_port::w3c_trace::{
-    W3cTraceContext, W3cTraceContextError, parse_trace_context_headers,
+    parse_trace_context_headers, W3cTraceContext, W3cTraceContextError,
 };
 use serde_json::Value;
 
-const FIXTURE: &str =
-    include_str!("../../../../tests/fixtures/w3c-trace-context-v1.json");
+const FIXTURE: &str = include_str!("../../../../tests/fixtures/w3c-trace-context-v1.json");
 
 fn fixture() -> Value {
     serde_json::from_str(FIXTURE).expect("fixture parses")
@@ -48,10 +47,9 @@ fn the_valid_vectors_parse_into_every_w3c_field() {
 fn the_invalid_vectors_are_rejected_with_the_expected_reason() {
     let fixture = fixture();
     for case in fixture["invalid"].as_array().expect("invalid cases") {
-        let error = W3cTraceContext::parse_traceparent(
-            case["traceparent"].as_str().expect("traceparent"),
-        )
-        .expect_err("invalid context");
+        let error =
+            W3cTraceContext::parse_traceparent(case["traceparent"].as_str().expect("traceparent"))
+                .expect_err("invalid context");
         let expected = case["error"].as_str().expect("error");
         let actual = match error {
             W3cTraceContextError::InvalidTraceparent => "invalid_traceparent",
@@ -68,7 +66,9 @@ fn the_invalid_vectors_are_rejected_with_the_expected_reason() {
 #[test]
 fn the_header_helper_ignores_a_malformed_context() {
     assert!(parse_trace_context_headers(&[]).is_none());
-    assert!(parse_trace_context_headers(&[("traceparent".to_owned(), "nonsense".to_owned())]).is_none());
+    assert!(
+        parse_trace_context_headers(&[("traceparent".to_owned(), "nonsense".to_owned())]).is_none()
+    );
     let parsed = parse_trace_context_headers(&[
         (
             "traceparent".to_owned(),
@@ -109,9 +109,7 @@ impl kogwistar_llm_wiki_port::mcp_server::McpGateway for SuccessGateway {
 
 #[test]
 fn the_mcp_trace_payload_carries_the_w3c_context() {
-    use kogwistar_llm_wiki_port::mcp_server::{
-        handle_stdio_message_with_context, McpCallContext,
-    };
+    use kogwistar_llm_wiki_port::mcp_server::{handle_stdio_message_with_context, McpCallContext};
 
     let context = McpCallContext {
         identity: None,
@@ -150,9 +148,7 @@ fn the_mcp_trace_payload_carries_the_w3c_context() {
 
 #[test]
 fn the_mcp_trace_payload_keeps_the_legacy_identifier_without_a_w3c_context() {
-    use kogwistar_llm_wiki_port::mcp_server::{
-        handle_stdio_message_with_context, McpCallContext,
-    };
+    use kogwistar_llm_wiki_port::mcp_server::{handle_stdio_message_with_context, McpCallContext};
 
     let context = McpCallContext {
         identity: None,

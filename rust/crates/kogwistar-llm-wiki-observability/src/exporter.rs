@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 
-use serde_json::{Map, Value, json};
+use serde_json::{json, Map, Value};
 
 /// The wire format of the OTLP HTTP request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -173,8 +173,9 @@ impl<T: OtlpTransport> OtlpHttpExporter<T> {
         }
         let spans: Vec<Value> = self.queue.drain(..).collect();
         let payload = encode_otlp_json(&self.config, &spans);
-        let body = serde_json::to_vec(&payload)
-            .map_err(|error| OtlpTransportError { reason: error.to_string() })?;
+        let body = serde_json::to_vec(&payload).map_err(|error| OtlpTransportError {
+            reason: error.to_string(),
+        })?;
         match self
             .transport
             .send(&body, self.config.format.content_type(), true)
@@ -221,7 +222,9 @@ pub fn encode_otlp_json(config: &OtlpExporterConfig, spans: &[Value]) -> Value {
                 for (key, value) in attributes {
                     let rendered = match value {
                         Value::String(text) => json!({"stringValue": text}),
-                        Value::Number(number) => json!({"doubleValue": number.as_f64().unwrap_or_default()}),
+                        Value::Number(number) => {
+                            json!({"doubleValue": number.as_f64().unwrap_or_default()})
+                        }
                         Value::Bool(flag) => json!({"boolValue": flag}),
                         other => json!({"stringValue": other.to_string()}),
                     };

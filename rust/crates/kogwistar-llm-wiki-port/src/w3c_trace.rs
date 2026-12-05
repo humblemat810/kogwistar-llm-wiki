@@ -127,7 +127,10 @@ impl W3cTraceContext {
 
     /// Render the context as a `traceparent` header.
     pub fn to_traceparent(&self) -> String {
-        format!("00-{}-{}-{:02x}", self.trace_id, self.span_id, self.trace_flags)
+        format!(
+            "00-{}-{}-{:02x}",
+            self.trace_id, self.span_id, self.trace_flags
+        )
     }
 
     /// Render the context for a trace payload.

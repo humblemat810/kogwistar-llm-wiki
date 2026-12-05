@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 
-use kogwistar_llm_wiki_observability::{RecordingTracer, Tracer, event_span_payload};
+use kogwistar_llm_wiki_observability::{event_span_payload, RecordingTracer, Tracer};
 use serde_json::json;
 
 #[test]
@@ -18,7 +18,10 @@ fn the_recording_tracer_records_the_span_and_its_attributes() {
     assert_eq!(tracer.service_name(), "kogwistar-llm-wiki");
     assert_eq!(tracer.spans(), vec!["query".to_owned()]);
     assert_eq!(
-        tracer.attributes().get("llm_wiki.workspace_id").map(String::as_str),
+        tracer
+            .attributes()
+            .get("llm_wiki.workspace_id")
+            .map(String::as_str),
         Some("ws")
     );
 }

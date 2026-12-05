@@ -1,4 +1,4 @@
-﻿//! Shared telemetry primitives for the kogwistar-llm-wiki runtime.
+//! Shared telemetry primitives for the kogwistar-llm-wiki runtime.
 //!
 //! The instrumentation, the span creation seam and the exporter queue live
 //! here so the native server and the browser build share one implementation.
@@ -16,9 +16,9 @@ pub use exporter::{
     OtlpExporterConfig, OtlpHttpExporter, OtlpHttpFormat, OtlpTransport, OtlpTransportError,
 };
 pub use otel::{
-    LlmWikiTelemetry, env_bool, event_attributes, from_environment, set_enabled,
-    trace_exporter_endpoint,
+    env_bool, event_attributes, from_environment, set_enabled, trace_exporter_endpoint,
+    LlmWikiTelemetry,
 };
 pub use tracer::{
-    RecordingSpan, RecordingTracer, SpanLike, Tracer, TracerError, event_span_payload,
+    event_span_payload, RecordingSpan, RecordingTracer, SpanLike, Tracer, TracerError,
 };

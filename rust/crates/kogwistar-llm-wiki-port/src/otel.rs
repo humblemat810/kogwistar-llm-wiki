@@ -10,9 +10,9 @@ use kogwistar_llm_wiki_observability::{
 };
 
 pub use kogwistar_llm_wiki_observability::{
-    LlmWikiTelemetry, OtlpHttpFormat, RecordingSpan, RecordingTracer, SpanLike, Tracer,
-    TracerError, env_bool, event_attributes, event_span_payload, from_environment, set_enabled,
-    trace_exporter_endpoint,
+    env_bool, event_attributes, event_span_payload, from_environment, set_enabled,
+    trace_exporter_endpoint, LlmWikiTelemetry, OtlpHttpFormat, RecordingSpan, RecordingTracer,
+    SpanLike, Tracer, TracerError,
 };
 
 /// The native OTLP HTTP transport.
@@ -61,9 +61,9 @@ impl OtlpTransport for NativeOtlpTransport {
         for (name, value) in self.headers.iter() {
             request = request.header(name, value);
         }
-        let response = request
-            .send()
-            .map_err(|error| OtlpTransportError { reason: error.to_string() })?;
+        let response = request.send().map_err(|error| OtlpTransportError {
+            reason: error.to_string(),
+        })?;
         if response.status().is_success() {
             Ok(())
         } else {
@@ -75,9 +75,7 @@ impl OtlpTransport for NativeOtlpTransport {
 }
 
 /// Build a native exporter for a configuration.
-pub fn native_exporter(
-    config: OtlpExporterConfig,
-) -> OtlpHttpExporter<NativeOtlpTransport> {
+pub fn native_exporter(config: OtlpExporterConfig) -> OtlpHttpExporter<NativeOtlpTransport> {
     let transport = NativeOtlpTransport::new(&config);
     OtlpHttpExporter::new(config, transport)
 }

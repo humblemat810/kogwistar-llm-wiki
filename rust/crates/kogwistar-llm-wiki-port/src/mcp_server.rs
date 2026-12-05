@@ -307,14 +307,13 @@ pub fn handle_stdio_message_with_context(
                     )
                 }
                 Err(error) => {
-                    let mut trace =
-                        build_trace(
-        name,
-        &arguments,
-        "failed",
-        context.trace_id.as_deref(),
-        context.trace_context.as_ref(),
-    );
+                    let mut trace = build_trace(
+                        name,
+                        &arguments,
+                        "failed",
+                        context.trace_id.as_deref(),
+                        context.trace_context.as_ref(),
+                    );
                     merge_trace_fields(
                         &mut trace,
                         &serde_json::json!({"request_id": id.clone().unwrap_or(Value::Null)}),

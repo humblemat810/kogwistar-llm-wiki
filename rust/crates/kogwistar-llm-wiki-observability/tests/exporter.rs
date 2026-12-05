@@ -1,4 +1,4 @@
-﻿//! Frozen acceptance batch for the OTLP HTTP exporter.
+//! Frozen acceptance batch for the OTLP HTTP exporter.
 //!
 //! The exporter owns the queue, the flush and the payload encoding. Only the
 //! transport is injected, so the browser and the native path ship the same
@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use kogwistar_llm_wiki_observability::{
     OtlpExporterConfig, OtlpHttpExporter, OtlpHttpFormat, OtlpTransport, OtlpTransportError,
 };
-use serde_json::{Value, json};
+use serde_json::{json, Value};
 
 type RecordedCalls = Vec<(Vec<u8>, String, bool)>;
 
@@ -41,10 +41,11 @@ impl OtlpTransport for RecordingTransport {
                 reason: "collector unavailable".to_owned(),
             });
         }
-        self.sent
-            .lock()
-            .expect("lock")
-            .push((payload.to_vec(), content_type.to_owned(), keepalive));
+        self.sent.lock().expect("lock").push((
+            payload.to_vec(),
+            content_type.to_owned(),
+            keepalive,
+        ));
         Ok(())
     }
 }
@@ -149,7 +150,10 @@ fn a_failed_export_keeps_the_spans_queued() {
 fn flushing_an_empty_queue_sends_nothing() {
     let transport = RecordingTransport::default();
     let mut exporter = OtlpHttpExporter::new(config(16), transport.clone());
-    assert_eq!(futures_executor_block_on(exporter.flush()).expect("flush"), 0);
+    assert_eq!(
+        futures_executor_block_on(exporter.flush()).expect("flush"),
+        0
+    );
     assert!(transport.calls().is_empty());
 }
 
