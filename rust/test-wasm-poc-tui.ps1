@@ -74,7 +74,7 @@ function Get-CoreTarget {
 function Get-AppTarget {
     return [PSCustomObject]@{
         Label = "app"
-        Workspace = $AppRustRoot
+        Workspace = (Join-Path $AppRustRoot "crates\kogwistar-llm-wiki-wasm")
         Package = "kogwistar-llm-wiki-wasm"
         ArtifactName = "kogwistar_llm_wiki_wasm"
         BindgenVersion = "0.2.130"
@@ -86,8 +86,8 @@ function Get-AppTarget {
             (Join-Path $AppRustRoot "crates\kogwistar-llm-wiki-wasm\Cargo.toml"),
             (Join-Path $CoreRustRoot "crates\kogwistar-store-pglite\src"),
             (Join-Path $CoreRustRoot "crates\kogwistar-store-sql\src"),
-            (Join-Path $AppRustRoot "Cargo.toml"),
-            (Join-Path $AppRustRoot "Cargo.lock")
+            (Join-Path $AppRustRoot "crates\kogwistar-llm-wiki-wasm\Cargo.toml"),
+            (Join-Path $AppRustRoot "crates\kogwistar-llm-wiki-wasm\Cargo.lock")
         )
     }
 }

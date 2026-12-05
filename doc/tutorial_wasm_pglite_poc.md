@@ -22,23 +22,37 @@ A separate core-only WASM POC exists in the vendored kogwistar repo at kogwistar
 
 ## Build
 
-From rust/:
+The proof crate is a **standalone workspace** at
+`rust/crates/kogwistar-llm-wiki-wasm/`. It depends on the vendored kogwistar
+checkout, which is not part of this repository, so it cannot be a member of the
+application workspace: the Docker build and the application CI would have to
+carry the whole kogwistar repository just to load the workspace manifest.
 
-    cargo build --target wasm32-unknown-unknown -p kogwistar-llm-wiki-wasm
+From `rust/crates/kogwistar-llm-wiki-wasm/`:
 
-Output lands in rust/target/wasm32-unknown-unknown/debug/:
+    cargo build --target wasm32-unknown-unknown --locked
+
+Output lands in `rust/crates/kogwistar-llm-wiki-wasm/target/wasm32-unknown-unknown/debug/`:
 
 - kogwistar_llm_wiki_wasm.wasm - raw compiled WebAssembly module
 
-Generate the JS glue and split wasm with the wasm-bindgen CLI (install once:
-cargo install wasm-bindgen-cli --version ^0.2):
+Generate the JS glue and split wasm with the wasm-bindgen CLI. The pinned
+version is 0.2.130; install it once, preferably side by side so another crate
+cannot replace it:
 
-    wasm-bindgen rust/target/wasm32-unknown-unknown/debug/kogwistar_llm_wiki_wasm.wasm --out-dir rust/target/wasm32-unknown-unknown/debug --target web
+    cargo install --root rust/.tools/wasm-bindgen-0.2.130 wasm-bindgen-cli --version 0.2.130
 
-Output lands in rust/target/wasm32-unknown-unknown/debug/:
+    rust/.tools/wasm-bindgen-0.2.130/bin/wasm-bindgen \
+      rust/crates/kogwistar-llm-wiki-wasm/target/wasm32-unknown-unknown/debug/kogwistar_llm_wiki_wasm.wasm \
+      --out-dir rust/crates/kogwistar-llm-wiki-wasm/target/wasm32-unknown-unknown/debug --target web
+
+Output lands in the same target directory:
 
 - kogwistar_llm_wiki_wasm.js - wasm-bindgen glue
 - kogwistar_llm_wiki_wasm_bg.wasm - compiled WebAssembly module (split by wasm-bindgen)
+
+`rust/test-wasm-poc.ps1` and `rust/test-wasm-poc-tui.ps1` do all of this for
+you, and copy the two files next to `browser_test.html`.
 
 ## Automated build and proof (TUI)
 
@@ -99,11 +113,25 @@ workload to report `consistent: true`.
 
 Run the same checks CI runs on the workspace:
 
-    cargo fmt --all -- --check
-    cargo clippy --target wasm32-unknown-unknown -p kogwistar-llm-wiki-wasm --all-targets -- -D warnings
-    cargo build --target wasm32-unknown-unknown -p kogwistar-llm-wiki-wasm
+From `rust/`:
 
-cargo test --workspace also runs in CI but the wasm_bindgen_test integration tests cannot execute on a headless Windows runner; they require a browser via wasm-bindgen-test-runner (see Running the wasm-bindgen tests).
+    cargo fmt --all -- --check
+    cargo clippy --workspace --all-targets --locked -- -D warnings
+    cargo build --target wasm32-unknown-unknown --locked
+
+From `rust/crates/kogwistar-llm-wiki-wasm/`:
+
+    cargo fmt --all -- --check
+    cargo clippy --all-targets --locked -- -D warnings
+    cargo build --target wasm32-unknown-unknown --locked
+
+The CI job "WASM PGlite proof crate" runs the second set. It checks out the
+kogwistar core revision that carries the PGlite crates into `kogwistar/`
+first, because the proof crate needs them.
+
+The wasm_bindgen_test integration tests cannot execute on a headless Windows
+runner; they require a browser via wasm-bindgen-test-runner (see Running the
+wasm-bindgen tests).
 
 ## JS API reference
 

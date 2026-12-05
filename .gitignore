@@ -146,3 +146,4 @@ tracklist_content.md
 
 # Side-by-side wasm-bindgen CLI installs used by the WASM PGlite POC scripts.
 /rust/.tools/
+/rust/crates/kogwistar-llm-wiki-wasm/target/

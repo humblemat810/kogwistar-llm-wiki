@@ -41,15 +41,15 @@ $BindgenVersion = "0.2.130"
 $CrateDir = Join-Path $AppRustRoot "crates\kogwistar-llm-wiki-wasm"
 $ServeDir = Join-Path $CrateDir "tests"
 $ToolRoot = Get-WasmToolRoot -Root $AppRustRoot
-$BuildDir = Join-Path $AppRustRoot "target\wasm32-unknown-unknown\debug"
+$BuildDir = Join-Path $CrateDir "target\wasm32-unknown-unknown\debug"
 
 $WatchPaths = @(
     (Join-Path $CrateDir "src"),
     (Join-Path $CrateDir "Cargo.toml"),
     (Join-Path $CoreRustRoot "crates\kogwistar-store-pglite\src"),
     (Join-Path $CoreRustRoot "crates\kogwistar-store-sql\src"),
-    (Join-Path $AppRustRoot "Cargo.toml"),
-    (Join-Path $AppRustRoot "Cargo.lock")
+    (Join-Path $CrateDir "Cargo.toml"),
+    (Join-Path $CrateDir "Cargo.lock")
 )
 
 Write-Host "=== kogwistar-llm-wiki-wasm (application layer) WASM PGlite POC ===" -ForegroundColor Cyan
@@ -64,7 +64,7 @@ if ($SkipBuild) {
     }
 }
 else {
-    $state = Build-WasmCrate -Workspace $AppRustRoot -Package $Package -ArtifactName $ArtifactName `
+    $state = Build-WasmCrate -Workspace $CrateDir -Package $Package -ArtifactName $ArtifactName `
         -BindgenVersion $BindgenVersion -ToolRoot $ToolRoot -ServeDir $ServeDir `
         -WatchPaths $WatchPaths -ForceBuild:$ForceBuild
 }
