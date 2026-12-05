@@ -63,6 +63,7 @@ pub mod multimodal_projection;
 pub mod observation_critic;
 pub mod observation_evidence;
 pub mod otel;
+pub mod w3c_trace;
 pub mod parse_quality;
 pub mod parse_reconciliation;
 pub mod parse_statistics;

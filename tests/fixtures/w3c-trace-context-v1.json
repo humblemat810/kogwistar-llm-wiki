@@ -1,0 +1,74 @@
+{
+  "schema_version": 1,
+  "valid": [
+    {
+      "name": "sampled_remote_span",
+      "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+      "tracestate": null,
+      "expected": {
+        "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736",
+        "span_id": "00f067aa0ba902b7",
+        "parent_span_id": null,
+        "trace_flags": 1,
+        "tracestate": null
+      },
+      "rendered": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"
+    },
+    {
+      "name": "remote_span_with_tracestate",
+      "traceparent": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00",
+      "tracestate": "rojo=00f067aa0ba902b7,congo=t61rcWkgMzE",
+      "expected": {
+        "trace_id": "0af7651916cd43dd8448eb211c80319c",
+        "span_id": "b7ad6b7169203331",
+        "parent_span_id": null,
+        "trace_flags": 0,
+        "tracestate": "rojo=00f067aa0ba902b7,congo=t61rcWkgMzE"
+      },
+      "rendered": "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-00"
+    }
+  ],
+  "invalid": [
+    {
+      "name": "unsupported_version",
+      "traceparent": "01-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01",
+      "error": "unsupported_version"
+    },
+    {
+      "name": "short_trace_id",
+      "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e473-00f067aa0ba902b7-01",
+      "error": "invalid_trace_id"
+    },
+    {
+      "name": "uppercase_trace_id",
+      "traceparent": "00-4BF92F3577B34DA6A3CE929D0E0E4736-00f067aa0ba902b7-01",
+      "error": "invalid_trace_id"
+    },
+    {
+      "name": "zero_trace_id",
+      "traceparent": "00-00000000000000000000000000000000-00f067aa0ba902b7-01",
+      "error": "invalid_trace_id"
+    },
+    {
+      "name": "short_span_id",
+      "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa-01",
+      "error": "invalid_span_id"
+    },
+    {
+      "name": "zero_span_id",
+      "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-0000000000000000-01",
+      "error": "invalid_span_id"
+    },
+    {
+      "name": "short_flags",
+      "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-0",
+      "error": "invalid_trace_flags"
+    },
+    {
+      "name": "missing_field",
+      "traceparent": "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7",
+      "error": "invalid_traceparent"
+    }
+  ],
+  "legacy_trace_ids": ["trace-1", "not-a-uuid", ""]
+}
