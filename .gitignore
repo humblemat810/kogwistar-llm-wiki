@@ -143,3 +143,7 @@ tracklist_content.md
 
 # Scratch/noise files held outside tracked history pending review or deletion.
 /pending delete/
+
+# Side-by-side wasm-bindgen CLI installs used by the WASM PGlite POC scripts.
+/rust/.tools/
+/rust/crates/kogwistar-llm-wiki-wasm/target/
