@@ -83,6 +83,7 @@ pub mod service_ops;
 pub mod source_unit;
 pub mod structured_runner;
 pub mod usage;
+pub mod w3c_trace;
 pub mod workbench;
 pub mod worker_contacts;
 pub mod worker_derived;

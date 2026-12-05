@@ -45,6 +45,8 @@ impl std::error::Error for McpServerError {}
 pub struct McpCallContext {
     pub identity: Option<LlmWikiIdentity>,
     pub trace_id: Option<String>,
+    /// The W3C trace context, when the request carried valid headers.
+    pub trace_context: Option<crate::w3c_trace::W3cTraceContext>,
 }
 
 pub trait McpGateway: Send + Sync {
@@ -84,6 +86,7 @@ pub fn dispatch_with_context(
         arguments,
         persistence_outcome(name),
         context.trace_id.as_deref(),
+        context.trace_context.as_ref(),
     );
     merge_trace_fields(&mut value, &trace);
     Ok(value)
@@ -152,15 +155,30 @@ fn persistence_outcome(command: &str) -> &'static str {
     }
 }
 
-fn build_trace(command: &str, arguments: &Value, outcome: &str, trace_id: Option<&str>) -> Value {
-    serde_json::json!({
+fn build_trace(
+    command: &str,
+    arguments: &Value,
+    outcome: &str,
+    trace_id: Option<&str>,
+    trace_context: Option<&crate::w3c_trace::W3cTraceContext>,
+) -> Value {
+    let mut payload = serde_json::json!({
         "runtime": RUNTIME_LABEL,
         "command": command,
         "workspace_id": arguments.get("workspace_id").cloned().unwrap_or(Value::Null),
         "trace_id": trace_id.map(str::to_owned).unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
         "run_id": uuid::Uuid::new_v4().to_string(),
         "persistence_outcome": outcome,
-    })
+    });
+    // The legacy x-trace-id identifier stays authoritative for `trace_id`; the
+    // W3C context is additive so the parent span, the flags and the
+    // tracestate survive the trip as well.
+    if let Some(context) = trace_context {
+        if let Some(target) = payload.as_object_mut() {
+            target.insert("trace_context".to_owned(), context.to_value());
+        }
+    }
+    payload
 }
 
 fn merge_trace_fields(target: &mut Value, trace: &Value) {
@@ -289,8 +307,13 @@ pub fn handle_stdio_message_with_context(
                     )
                 }
                 Err(error) => {
-                    let mut trace =
-                        build_trace(name, &arguments, "failed", context.trace_id.as_deref());
+                    let mut trace = build_trace(
+                        name,
+                        &arguments,
+                        "failed",
+                        context.trace_id.as_deref(),
+                        context.trace_context.as_ref(),
+                    );
                     merge_trace_fields(
                         &mut trace,
                         &serde_json::json!({"request_id": id.clone().unwrap_or(Value::Null)}),

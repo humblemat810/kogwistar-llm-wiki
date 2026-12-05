@@ -38,6 +38,7 @@ from ..configuration.identity import (
 )
 from ..memory import MemoryRecord
 from .gateway import AgentGateway
+from .w3c_trace import parse_trace_context_headers
 
 JsonObject = dict[str, JsonValue]
 
@@ -516,6 +517,12 @@ def _trace_payload(
         "run_id": str(uuid4()),
         "persistence_outcome": persistence_outcome,
     }
+    # The legacy x-trace-id identifier stays authoritative for `trace_id`; the
+    # W3C context is additive so the parent span, the flags and the
+    # tracestate survive the trip as well.
+    trace_context = parse_trace_context_headers(request_headers)
+    if trace_context is not None:
+        payload["trace_context"] = cast(JsonValue, trace_context.to_dict())
     request_id = getattr(context, "request_id", None)
     if isinstance(request_id, (str, int)):
         payload["request_id"] = request_id

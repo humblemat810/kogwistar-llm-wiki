@@ -48,6 +48,7 @@ impl McpHttpAuth {
         Ok(McpCallContext {
             identity: Some(identity.into_llm_wiki_identity(&mode)),
             trace_id: None,
+            trace_context: None,
         })
     }
 }
@@ -452,6 +453,15 @@ fn handle_http_stateful(
         McpCallContext::default()
     };
     context.trace_id = request.headers.get("x-trace-id").cloned();
+    // The legacy x-trace-id identifier stays authoritative; the W3C context is
+    // additive and is ignored when the headers are malformed.
+    context.trace_context = crate::w3c_trace::parse_trace_context_headers(
+        &request
+            .headers
+            .iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect::<Vec<_>>(),
+    );
 
     let response = match handle_stdio_message_with_context(&body, gateway, &context) {
         Ok(Some(response)) => HttpResponse::json(200, response),
