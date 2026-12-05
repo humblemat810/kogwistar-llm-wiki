@@ -40,6 +40,61 @@ Output lands in rust/target/wasm32-unknown-unknown/debug/:
 - kogwistar_llm_wiki_wasm.js - wasm-bindgen glue
 - kogwistar_llm_wiki_wasm_bg.wasm - compiled WebAssembly module (split by wasm-bindgen)
 
+## Automated build and proof (TUI)
+
+Two repositories take part in the proof, and each one owns its own crate and
+proof page:
+
+| Layer | Crate | Proof page | Repository |
+| ----- | ----- | ---------- | ---------- |
+| Core | `kogwistar-wasm` | <http://localhost:8000/browser_test.html> | `kogwistar/rust` |
+| Application | `kogwistar-llm-wiki-wasm` | <http://localhost:8001/browser_test.html> | `rust/` |
+
+The application crate depends on the vendored core crates, so the dependency
+direction stays downstream to upstream. The application repository never copies
+core assets: the core proof page is served from the core checkout.
+
+### Application TUI
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File rust/test-wasm-poc-tui.ps1
+
+The menu shows the artifact status of both crates and offers:
+
+| Option | Action |
+| ------ | ------ |
+| 1 | Build the core crate |
+| 2 | Build the application crate |
+| 3 | Build both |
+| 4 | Copy the artifacts to the serve directories |
+| 5 | Serve the core page on 8000 and the application page on 8001 |
+| 6 | Open both proof pages |
+| 7 | Run the end-to-end proof (`tests/wasm_poc_e2e.py`) |
+| 8 | Full pipeline: build both, serve, open |
+| 0 | Exit |
+
+### Core TUI
+
+The core repository has its own TUI and never references this repository:
+
+    powershell -NoProfile -ExecutionPolicy Bypass -File kogwistar/rust/test-wasm-poc-tui.ps1
+
+### Build skipping
+
+Both repositories reuse an artifact when it is already current and only rebuild
+when a watched source file is newer than the artifact. `-SkipBuild` suppresses
+the build entirely and warns instead of failing when the artifacts are missing;
+`-ForceBuild` rebuilds even when nothing changed. Each crate installs its own
+`wasm-bindgen-cli` version under `rust/.tools/`, so the core pin (0.2.126) and
+the application pin (0.2.130) do not overwrite each other.
+
+### End-to-end proof
+
+    python tests/wasm_poc_e2e.py
+
+The script serves both proof pages, drives the four-button sequence in Firefox
+headless, and requires every step to report the `pass` result class and the
+workload to report `consistent: true`.
+
 ## CI gates
 
 Run the same checks CI runs on the workspace:
