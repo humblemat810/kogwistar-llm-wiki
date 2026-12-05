@@ -174,6 +174,27 @@ All three passed in both browsers.
 - `cargo test --no-run` was used only to compile the native parity test; it
   was then executed with `cargo test`.
 
+### CI evidence for this audit
+
+Pull request 64, commit `000df2b`. All four workflows completed with
+`success`:
+
+| Workflow | Conclusion |
+|----------|------------|
+| CI | success |
+| Slot and runtime benchmarks | success |
+| Experimental PyPy 3.12 beta | success |
+| PyPy 3.11 CI container smoke | success |
+
+Within `CI`, the `Root Rust port checks` and `WASM PGlite proof crate` jobs
+both passed, together with `Python lint`, `MCP container smoke (interop)`,
+`Obsidian source contract`, the three `Provider-free Python tests` matrix
+cells and `Compare Python resource reports`.
+
+The audit crate's own native and browser gate is **not** yet a CI job. It is
+listed as item H.2 #8 and is deliberately left out of this audit, because
+adding it needs a browser-capable runner and the PGlite vendor assets in CI.
+
 ---
 
 ## E. Native/browser semantic parity report
