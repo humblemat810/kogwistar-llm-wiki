@@ -461,6 +461,7 @@ jobs:
         with:
           toolchain: 1.91.1
           components: clippy,rustfmt
+          targets: wasm32-unknown-unknown
 
       - name: Check formatting
         working-directory: rust
@@ -474,10 +475,20 @@ jobs:
         working-directory: rust
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Check the browser build of the portable crates
+        working-directory: rust
+        run: |
+          cargo build --target wasm32-unknown-unknown -p kogwistar-llm-wiki-memory --locked
+
   pglite-browser:
     name: PGlite browser proof (Rust wasm)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    defaults:
+      run:
+        # The browser proof belongs to the core repository. It runs against
+        # the pinned core checkout, so every path below resolves there.
+        working-directory: kogwistar/scripts/pglite
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -496,13 +507,21 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Checkout pinned Kogwistar
+        uses: actions/checkout@v7
+        with:
+          repository: humblemat810/kogwistar
+          ref: ${{ env.KOGWISTAR_REVISION }}
+          path: kogwistar
+          persist-credentials: false
+
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
           node-version: 20.13
 
       - name: Install PGlite dependencies
-        working-directory: scripts/pglite
+        working-directory: kogwistar/scripts/pglite
         run: npm ci --no-audit --no-fund
 
       - name: Set up pinned Rust toolchain with the wasm target
@@ -513,10 +532,21 @@ jobs:
           targets: wasm32-unknown-unknown
 
       - name: Build the kogwistar wasm module
-        working-directory: rust
+        working-directory: kogwistar/rust
         run: |
           cargo build --target wasm32-unknown-unknown -p kogwistar-wasm --locked
           cargo build --target wasm32-unknown-unknown -p kogwistar-store-sqlite --locked
+
+      - name: Install wasm-bindgen-cli
+        working-directory: kogwistar/rust
+        run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
+
+      - name: Build the browser package
+        # The core's own build script runs cargo and the wasm-bindgen CLI, so
+        # the browser package the proof loads is produced the same way the
+        # core produces it.
+        working-directory: kogwistar/scripts/pglite
+        run: npm run build:wasm
 
       - name: Install Playwright
         run: |
@@ -544,30 +574,50 @@ jobs:
           done
 
       - name: Run the native PGlite integration test
-        working-directory: rust
+        working-directory: kogwistar/rust
         env:
           PGLITE_DSN: host=127.0.0.1 port=5432 user=postgres password=postgres dbname=postgres
         run: cargo test -p kogwistar-store-pglite --features native --test pglite_workload --locked
 
       - name: Run the PGlite browser path matrix
-        working-directory: rust
+        working-directory: kogwistar/rust
         env:
           PGLITE_DSN: host=127.0.0.1 port=5432 user=postgres password=postgres dbname=postgres
         run: cargo test -p kogwistar-store-pglite --features native --test pglite_browser_path --locked
 
       - name: Run the agent runtime matrix
-        working-directory: rust
+        working-directory: kogwistar/rust
         env:
           PGLITE_DSN: host=127.0.0.1 port=5432 user=postgres password=postgres dbname=postgres
         run: cargo test -p kogwistar-agent-pglite --features native --test runtime --locked
 
       - name: Run the PGlite and Postgres store contract parity test
-        working-directory: rust
+        working-directory: kogwistar/rust
         env:
           PGLITE_DSN: host=127.0.0.1 port=5432 user=postgres password=postgres dbname=postgres
           KOGWISTAR_TEST_PG_DSN: postgresql://postgres:kogwistar@localhost:5433/kogwistar
           PG_SCHEMA: pglite_parity
-        run: cargo test -p kogwistar-store-pglite --features native --test store_parity --locked -- --include-ignored
+        # The parity case is the one that needs both databases. The
+        # cross-namespace collision case needs only PGlite and already runs in
+        # the core's own workspace gate.
+        run: cargo test -p kogwistar-store-pglite --features native --test store_parity --locked -- pglite_and_postgres_agree_on_the_store_contract -- --nocapture
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4
+        with:
+          version: "0.12.21"
+          enable-cache: true
+
+      - name: Install the core package for the Python parity test
+        # The parity test drives the core package, so the package and its
+        # native extension have to be installed from the core checkout.
+        working-directory: .
+        run: uv pip install --system --no-deps -e ./kogwistar pytest
 
       - name: Run the Python and PGlite parity test
         working-directory: kogwistar
