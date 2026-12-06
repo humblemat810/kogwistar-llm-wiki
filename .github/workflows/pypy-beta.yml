@@ -30,7 +30,7 @@ permissions:
 
 env:
   # Keep the experimental profile aligned with the revisions tested by CI.
-  KOGWISTAR_REVISION: 163b2f4f9644f15ed22164dc69c70a2de96898a6
+  KOGWISTAR_REVISION: b153c9818bf4bfa4e31de2f8d75f78993764c247
   KG_DOC_PARSER_REVISION: 89809f07c3f1b95fbe41f8fce7931585ab19598a
   OBSIDIAN_SINK_REVISION: 7e741ad6978eee999dfef80c4146a67189e70e6f
 

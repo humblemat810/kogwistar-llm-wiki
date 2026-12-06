@@ -19,7 +19,7 @@ env:
   # aligned with the revisions used by publish-dockerhub.yml.
   # The pinned core carries the browser-readiness work and the Python and
   # PGlite parity test the browser proof job runs.
-  KOGWISTAR_REVISION: aeae419d6b9c2c6292e5e4288e8dbc1239930263
+  KOGWISTAR_REVISION: b153c9818bf4bfa4e31de2f8d75f78993764c247
   KG_DOC_PARSER_REVISION: 89809f07c3f1b95fbe41f8fce7931585ab19598a
   OBSIDIAN_SINK_REVISION: 7e741ad6978eee999dfef80c4146a67189e70e6f
   OBSIDIAN_SOURCE_REVISION: 9af1f445511a668f11d5d4c4b29452ea92e4f727
@@ -617,9 +617,10 @@ jobs:
 
       - name: Install the core package for the Python parity test
         # The parity test drives the core package, so the package and its
-        # native extension have to be installed from the core checkout.
+        # native extension have to be installed from the core checkout. The
+        # pgvector extra supplies the SQLAlchemy and psycopg runtime it uses.
         working-directory: .
-        run: uv pip install --system --no-deps -e ./kogwistar pytest "sqlalchemy[asyncio]>=2.0"
+        run: uv pip install --system -e "./kogwistar[pgvector]" pytest
 
       - name: Run the Python and PGlite parity test
         working-directory: kogwistar
