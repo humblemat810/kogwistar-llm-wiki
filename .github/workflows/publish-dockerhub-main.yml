@@ -17,7 +17,7 @@ jobs:
     env:
       # Keep the post-CI image reproducible even though these packages are
       # maintained as sibling repositories rather than Git submodules.
-      KOGWISTAR_REVISION: e73e639a3e4bb14e2d5fb4846dda5435bcef2330
+      KOGWISTAR_REVISION: 163b2f4f9644f15ed22164dc69c70a2de96898a6
       KG_DOC_PARSER_REVISION: 89809f07c3f1b95fbe41f8fce7931585ab19598a
       OBSIDIAN_SINK_REVISION: 7e741ad6978eee999dfef80c4146a67189e70e6f
     steps:
