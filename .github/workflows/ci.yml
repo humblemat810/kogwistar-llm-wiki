@@ -521,7 +521,7 @@ jobs:
           node-version: 20.13
 
       - name: Install PGlite dependencies
-        working-directory: scripts/pglite
+        working-directory: kogwistar/scripts/pglite
         run: npm ci --no-audit --no-fund
 
       - name: Set up pinned Rust toolchain with the wasm target
