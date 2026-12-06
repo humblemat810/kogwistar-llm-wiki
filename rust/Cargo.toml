@@ -1,6 +1,10 @@
 [workspace]
 resolver = "2"
-members = ["crates/kogwistar-llm-wiki-observability", "crates/kogwistar-llm-wiki-port"]
+members = [
+    "crates/kogwistar-llm-wiki-memory",
+    "crates/kogwistar-llm-wiki-observability",
+    "crates/kogwistar-llm-wiki-port",
+]
 
 [workspace.package]
 edition = "2021"

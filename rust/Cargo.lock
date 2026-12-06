@@ -645,6 +645,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "kogwistar-llm-wiki-memory"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "kogwistar-llm-wiki-observability"
 version = "0.1.0"
 dependencies = [
@@ -661,6 +669,7 @@ dependencies = [
  "hex",
  "hostname",
  "jsonwebtoken",
+ "kogwistar-llm-wiki-memory",
  "kogwistar-llm-wiki-observability",
  "reqwest",
  "serde",
