@@ -25,6 +25,7 @@ pub mod event_chain;
 pub mod gateway_protocol;
 pub mod grounding;
 pub mod host;
+pub mod http_client;
 pub mod ids;
 pub mod ingest;
 pub mod layered;

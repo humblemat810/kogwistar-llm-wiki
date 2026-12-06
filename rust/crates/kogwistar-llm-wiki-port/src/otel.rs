@@ -23,7 +23,7 @@ pub use kogwistar_llm_wiki_observability::{
 pub struct NativeOtlpTransport {
     endpoint: String,
     headers: reqwest::header::HeaderMap,
-    client: reqwest::blocking::Client,
+    client: reqwest::Client,
 }
 
 impl NativeOtlpTransport {
@@ -41,7 +41,7 @@ impl NativeOtlpTransport {
         Self {
             endpoint: config.endpoint.clone(),
             headers,
-            client: reqwest::blocking::Client::new(),
+            client: reqwest::Client::new(),
         }
     }
 }
@@ -61,7 +61,7 @@ impl OtlpTransport for NativeOtlpTransport {
         for (name, value) in self.headers.iter() {
             request = request.header(name, value);
         }
-        let response = request.send().map_err(|error| OtlpTransportError {
+        let response = request.send().await.map_err(|error| OtlpTransportError {
             reason: error.to_string(),
         })?;
         if response.status().is_success() {

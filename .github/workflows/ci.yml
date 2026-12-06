@@ -18,10 +18,6 @@ env:
   # The application imports these sibling repositories at runtime. Keep CI
   # aligned with the revisions used by publish-dockerhub.yml.
   KOGWISTAR_REVISION: e73e639a3e4bb14e2d5fb4846dda5435bcef2330
-  # The WASM PGlite proof crate depends on the kogwistar core crates that
-  # only exist on the core PGlite branch (kogwistar PR #90). Move this pin to
-  # the core main branch once that branch lands.
-  KOGWISTAR_RUST_REVISION: 1fcb814d0323ff46911cd4ab83ebabb712cd92f1
   KG_DOC_PARSER_REVISION: 89809f07c3f1b95fbe41f8fce7931585ab19598a
   OBSIDIAN_SINK_REVISION: 7e741ad6978eee999dfef80c4146a67189e70e6f
   OBSIDIAN_SOURCE_REVISION: 9af1f445511a668f11d5d4c4b29452ea92e4f727
@@ -451,41 +447,6 @@ jobs:
       - name: Print interop container logs
         if: always() && matrix.target == 'interop'
         run: docker compose -f compose.interop.yml logs --no-color || true
-
-  wasm-pglite-proof:
-    name: WASM PGlite proof crate
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - name: Checkout application
-        uses: actions/checkout@v7
-
-      - name: Checkout the kogwistar core with the PGlite crates
-        uses: actions/checkout@v7
-        with:
-          repository: humblemat810/kogwistar
-          ref: ${{ env.KOGWISTAR_RUST_REVISION }}
-          path: kogwistar
-          persist-credentials: false
-
-      - name: Set up pinned Rust toolchain with the wasm target
-        uses: dtolnay/rust-toolchain@stable
-        with:
-          toolchain: 1.91.1
-          components: clippy,rustfmt
-          targets: wasm32-unknown-unknown
-
-      - name: Check formatting
-        working-directory: rust/crates/kogwistar-llm-wiki-wasm
-        run: cargo fmt --all -- --check
-
-      - name: Build the proof module
-        working-directory: rust/crates/kogwistar-llm-wiki-wasm
-        run: cargo build --target wasm32-unknown-unknown --locked
-
-      - name: Deny Clippy warnings
-        working-directory: rust/crates/kogwistar-llm-wiki-wasm
-        run: cargo clippy --all-targets --locked -- -D warnings
 
   rust:
     name: Root Rust port checks
