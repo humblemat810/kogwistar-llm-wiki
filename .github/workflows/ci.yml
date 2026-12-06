@@ -461,6 +461,7 @@ jobs:
         with:
           toolchain: 1.91.1
           components: clippy,rustfmt
+          targets: wasm32-unknown-unknown
 
       - name: Check formatting
         working-directory: rust
@@ -474,10 +475,20 @@ jobs:
         working-directory: rust
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      - name: Check the browser build of the portable crates
+        working-directory: rust
+        run: |
+          cargo build --target wasm32-unknown-unknown -p kogwistar-llm-wiki-memory --locked
+
   pglite-browser:
     name: PGlite browser proof (Rust wasm)
     runs-on: ubuntu-latest
     timeout-minutes: 45
+    defaults:
+      run:
+        # The browser proof belongs to the core repository. It runs against
+        # the pinned core checkout, so every path below resolves there.
+        working-directory: kogwistar/scripts/pglite
     services:
       postgres:
         image: pgvector/pgvector:pg17
@@ -496,6 +507,14 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Checkout pinned Kogwistar
+        uses: actions/checkout@v7
+        with:
+          repository: humblemat810/kogwistar
+          ref: ${{ env.KOGWISTAR_REVISION }}
+          path: kogwistar
+          persist-credentials: false
+
       - name: Set up Node
         uses: actions/setup-node@v4
         with:
@@ -513,7 +532,7 @@ jobs:
           targets: wasm32-unknown-unknown
 
       - name: Build the kogwistar wasm module
-        working-directory: rust
+        working-directory: kogwistar/rust
         run: |
           cargo build --target wasm32-unknown-unknown -p kogwistar-wasm --locked
           cargo build --target wasm32-unknown-unknown -p kogwistar-store-sqlite --locked
@@ -544,25 +563,25 @@ jobs:
           done
 
       - name: Run the native PGlite integration test
-        working-directory: rust
+        working-directory: kogwistar/rust
         env:
           PGLITE_DSN: host=127.0.0.1 port=5432 user=postgres password=postgres dbname=postgres
         run: cargo test -p kogwistar-store-pglite --features native --test pglite_workload --locked
 
       - name: Run the PGlite browser path matrix
-        working-directory: rust
+        working-directory: kogwistar/rust
         env:
           PGLITE_DSN: host=127.0.0.1 port=5432 user=postgres password=postgres dbname=postgres
         run: cargo test -p kogwistar-store-pglite --features native --test pglite_browser_path --locked
 
       - name: Run the agent runtime matrix
-        working-directory: rust
+        working-directory: kogwistar/rust
         env:
           PGLITE_DSN: host=127.0.0.1 port=5432 user=postgres password=postgres dbname=postgres
         run: cargo test -p kogwistar-agent-pglite --features native --test runtime --locked
 
       - name: Run the PGlite and Postgres store contract parity test
-        working-directory: rust
+        working-directory: kogwistar/rust
         env:
           PGLITE_DSN: host=127.0.0.1 port=5432 user=postgres password=postgres dbname=postgres
           KOGWISTAR_TEST_PG_DSN: postgresql://postgres:kogwistar@localhost:5433/kogwistar
