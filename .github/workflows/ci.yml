@@ -597,7 +597,10 @@ jobs:
           PGLITE_DSN: host=127.0.0.1 port=5432 user=postgres password=postgres dbname=postgres
           KOGWISTAR_TEST_PG_DSN: postgresql://postgres:kogwistar@localhost:5433/kogwistar
           PG_SCHEMA: pglite_parity
-        run: cargo test -p kogwistar-store-pglite --features native --test store_parity --locked -- --include-ignored
+        # The parity case is the one that needs both databases. The
+        # cross-namespace collision case needs only PGlite and already runs in
+        # the core's own workspace gate.
+        run: cargo test -p kogwistar-store-pglite --features native --test store_parity --locked -- pglite_and_postgres_agree_on_the_store_contract -- --nocapture
 
       - name: Run the Python and PGlite parity test
         working-directory: kogwistar
