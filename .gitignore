@@ -147,6 +147,9 @@ tracklist_content.md
 # Side-by-side wasm-bindgen CLI installs. The browser workbench layer and its
 # build scripts now live in the kogwistar-wasm-workbench repository.
 /rust/.tools/
+/rust/target
+/rust/crates/kogwistar-wasm-audit/target
+/rust/crates/kogwistar-llm-wiki-wasm/target
 
 # The local build directories of the two crates that moved to the
 # kogwistar-wasm-workbench repository. The sources live there now.
