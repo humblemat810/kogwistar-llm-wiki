@@ -198,14 +198,14 @@ mod tests {
 
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
         let port = listener.local_addr().expect("addr").port();
-        std::thread::spawn(move || {
-            for stream in listener.incoming().take(4) {
+        let server_thread = std::thread::spawn(move || {
+            for stream in listener.incoming().take(3) {
                 let mut stream = stream.expect("stream");
                 let mut buffer = [0u8; 2048];
                 let _ = stream.read(&mut buffer);
                 let body = r#"{"choices":[{"text":"answer"}]}"#;
                 let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\nKeep-Alive: timeout=60\r\n\r\n{}",
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                     body.len(),
                     body
                 );
@@ -221,6 +221,7 @@ mod tests {
             let answer = call_blocking(&client, "hello").expect("the call must succeed");
             assert_eq!(answer, "answer");
         }
+        server_thread.join().expect("server thread");
     }
 
     #[cfg(not(target_arch = "wasm32"))]
