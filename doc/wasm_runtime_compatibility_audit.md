@@ -320,7 +320,7 @@ Nothing below was applied during this audit.
 | 2 | Add `[target.'cfg(target_arch = "wasm32")'.dependencies] uuid = { workspace = true, features = ["js"] }` | `kogwistar-llm-wiki-port/Cargo.toml` | `uuid::Uuid::new_v4()` does not compile on wasm without a randomness source | **DONE** |
 | 3 | Replace `hostname::get()` with an injected host-identity provider | `kogwistar-llm-wiki-port/src/daemons/runtime_support.rs` | `hostname` does not compile on wasm | **DONE** |
 | 4 | Replace `reqwest::blocking` with the async client | `kogwistar-llm-wiki-port/src/{http_client.rs,llm_client.rs,configuration/auth.rs,otel.rs,embeddings/vllm_remote.rs}` | `reqwest::blocking` does not exist on wasm | **DONE** |
-| 5 | Make `fs2` a non-wasm dependency and add a browser authority-lock adapter | `kogwistar-api`, `kogwistar-store-sqlite` | `fs2` has no wasm `sys` module | OPEN |
+| 5 | Make `fs2` a non-wasm dependency and add a browser authority-lock adapter | `kogwistar-store-sqlite` | `fs2` has no wasm `sys` module | **DONE**, `kogwistar` PR 92. The browser authority is the origin itself: a browser database lives in the origin's own storage, so no second process can reach it. `kogwistar-api` keeps `fs2`: it is a native crate, and the axum server and the tokio `net` runtime cannot exist in a browser |
 
 ### H.2 Required for semantic parity
 
