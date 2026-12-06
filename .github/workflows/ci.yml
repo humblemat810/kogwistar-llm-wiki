@@ -602,6 +602,23 @@ jobs:
         # the core's own workspace gate.
         run: cargo test -p kogwistar-store-pglite --features native --test store_parity --locked -- pglite_and_postgres_agree_on_the_store_contract -- --nocapture
 
+      - name: Set up Python
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.13"
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@bec219d24cd3e171d82865faccec33120bb574f4
+        with:
+          version: "0.12.21"
+          enable-cache: true
+
+      - name: Install the core package for the Python parity test
+        # The parity test drives the core package, so the package and its
+        # native extension have to be installed from the core checkout.
+        working-directory: .
+        run: uv pip install --system --no-deps -e ./kogwistar pytest
+
       - name: Run the Python and PGlite parity test
         working-directory: kogwistar
         env:
