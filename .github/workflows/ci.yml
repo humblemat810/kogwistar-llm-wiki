@@ -537,6 +537,17 @@ jobs:
           cargo build --target wasm32-unknown-unknown -p kogwistar-wasm --locked
           cargo build --target wasm32-unknown-unknown -p kogwistar-store-sqlite --locked
 
+      - name: Install wasm-bindgen-cli
+        working-directory: kogwistar/rust
+        run: cargo install wasm-bindgen-cli --version 0.2.126 --locked
+
+      - name: Build the browser package
+        # The core's own build script runs cargo and the wasm-bindgen CLI, so
+        # the browser package the proof loads is produced the same way the
+        # core produces it.
+        working-directory: kogwistar/scripts/pglite
+        run: npm run build:wasm
+
       - name: Install Playwright
         run: |
           npm install --no-save playwright@1.62.1
