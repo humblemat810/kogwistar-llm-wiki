@@ -1,2 +1,0 @@
-import{j as e}from"../chunk-OANWZUZO.js";e();var t=async(n,s)=>({bundlePath:new URL("../spi.tar.gz",import.meta.url)}),r={name:"moddatetime",setup:t};export{r as moddatetime};
-//# sourceMappingURL=moddatetime.js.map

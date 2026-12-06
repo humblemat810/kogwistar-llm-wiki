@@ -55,7 +55,7 @@ Levels: **C** compiles, **A** public API available on the target,
 | `kogwistar-llm-wiki-observability` | yes | yes | no | untested | untested | OTLP HTTP exporter over an injectable transport; browser adapter verified separately in the app proof |
 | `kogwistar-llm-wiki-port` | **no** | no | no | n/a | n/a | Blockers: `hostname`, `uuid` without `js`, `reqwest::blocking`, blocking TCP MCP server |
 | `kogwistar-llm-wiki-python` | n/a | n/a | n/a | n/a | n/a | PyO3 |
-| `kogwistar-llm-wiki-wasm` | yes | yes | yes | yes | partial | The existing application proof: 16/16 checks in Chromium |
+| `kogwistar-wasm-workbench` | yes | yes | yes | yes | partial | The browser workbench layer. It moved to its own repository, `kogwistar-wasm-workbench`, and the proof passes in Chromium and Firefox |
 
 ---
 
@@ -116,7 +116,7 @@ Commands, targets, and environments. Everything below was **executed**.
 ### Native parity run
 
 ```
-cd rust/crates/kogwistar-wasm-audit
+cd ../kogwistar-wasm-workbench/crates/kogwistar-wasm-audit
 cargo test --test native_parity -- --nocapture
 ```
 
@@ -163,9 +163,9 @@ All three passed in both browsers.
 - Core: `kogwistar/scripts/pglite/browser/proof_e2e.mjs` -> **16/16 checks
   pass** in Chromium (workflow load, inspection, ACL grant/deny, vector query,
   commit, reload persistence).
-- Application: `python tests/wasm_poc_e2e.py` -> **8/8 steps pass** in Firefox
-  headless (4 steps for the core layer, 4 for the application layer: load
-  wasm, bind database, run workload, server version).
+- Application: the browser workbench proof in `kogwistar-wasm-workbench` ->
+  **7/7 checks pass** in Chromium and Firefox (load wasm, bind database, run
+  workload, server version, no page errors, browser selected).
 
 ### What was compile-checked but never executed
 
@@ -345,7 +345,7 @@ Nothing below was applied during this audit.
 |---|--------|-------|-----|
 | 13 | Add a `wasm32-wasip1` runtime gate with a WASI host | CI | WASI is currently compile-checked only |
 | 14 | Add a non-`Send` store trait variant for Chroma in the browser | `kogwistar-store` | Would let the browser talk to a Chroma server directly |
-| 15 | Add `wasm-bindgen-test` integration to the audit crate | `kogwistar-wasm-audit` | Would give per-test browser reporting inside `cargo test` |
+| 15 | Add `wasm-bindgen-test` integration to the audit crate | `kogwistar-wasm-workbench/crates/kogwistar-wasm-audit` | Would give per-test browser reporting inside `cargo test` |
 
 ---
 
@@ -367,8 +367,13 @@ node browser/audit_e2e.mjs --browser firefox
 ```
 
 Reports are written to
-`rust/crates/kogwistar-wasm-audit/target/native-audit-report.json` and
-`rust/crates/kogwistar-wasm-audit/target/browser-audit-report.json`.
+`../kogwistar-wasm-workbench/crates/kogwistar-wasm-audit/target/native-audit-report.json`
+and
+`../kogwistar-wasm-workbench/crates/kogwistar-wasm-audit/target/browser-audit-report.json`.
+
+The audit crate and the browser workbench runtime moved to the
+`kogwistar-wasm-workbench` repository, which owns the browser layer and its CI
+gate. The core and the product repositories do not carry a browser build.
 
 The audit crate is a standalone workspace. It depends on the vendored core
 crates by path, so it never joins the core workspace manifest and never
