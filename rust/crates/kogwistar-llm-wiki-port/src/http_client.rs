@@ -13,6 +13,7 @@ use serde_json::Value;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
+use std::sync::OnceLock;
 use std::time::Duration;
 
 /// An asynchronous result.
@@ -94,6 +95,23 @@ impl HttpTransport for ReqwestHttpTransport {
     }
 }
 
+/// The native HTTP runtime.
+///
+/// The runtime lives for the whole process. A runtime that was created for one
+/// call and then dropped would take the connection pool with it: the pooled
+/// connections belong to the reactor that created them, and reusing one after
+/// that reactor stopped fails with "IO driver has terminated".
+#[cfg(not(target_arch = "wasm32"))]
+fn native_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: OnceLock<tokio::runtime::Runtime> = OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .expect("the native HTTP runtime")
+    })
+}
+
 /// Run an asynchronous call from a synchronous native caller.
 ///
 /// The browser never uses this. A browser cannot block, so every browser
@@ -103,11 +121,7 @@ pub fn block_on<F>(future: F) -> F::Output
 where
     F: Future,
 {
-    tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .expect("the native HTTP runtime")
-        .block_on(future)
+    native_runtime().block_on(future)
 }
 
 #[cfg(test)]

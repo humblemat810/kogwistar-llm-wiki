@@ -178,6 +178,53 @@ mod tests {
 
     #[cfg(not(target_arch = "wasm32"))]
     #[test]
+    fn the_synchronous_call_can_run_more_than_once() {
+        let config = test_config();
+        let client = RealLlmClient::new(config).expect("must construct");
+        for _ in 0..3 {
+            let outcome = call_blocking(&client, "hello");
+            assert!(outcome.is_err());
+        }
+    }
+
+    /// A local server exercises the whole path: the connector, the reactor
+    /// and the connection pool, on every call. The native contract has to
+    /// survive repeated synchronous calls.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_synchronous_call_reaches_a_real_server_more_than_once() {
+        use std::io::{Read, Write};
+        use std::net::TcpListener;
+
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let port = listener.local_addr().expect("addr").port();
+        std::thread::spawn(move || {
+            for stream in listener.incoming().take(4) {
+                let mut stream = stream.expect("stream");
+                let mut buffer = [0u8; 2048];
+                let _ = stream.read(&mut buffer);
+                let body = r#"{"choices":[{"text":"answer"}]}"#;
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: keep-alive\r\nKeep-Alive: timeout=60\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+
+        let mut config = test_config();
+        config.base_url = Some(format!("http://127.0.0.1:{port}"));
+        let client = RealLlmClient::new(config).expect("must construct");
+        for _ in 0..3 {
+            let answer = call_blocking(&client, "hello").expect("the call must succeed");
+            assert_eq!(answer, "answer");
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
     fn the_synchronous_call_reports_a_transport_failure() {
         let config = test_config();
         let client = RealLlmClient::new(config).expect("must construct");
