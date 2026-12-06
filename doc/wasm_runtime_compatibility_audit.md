@@ -314,21 +314,39 @@ Nothing below was applied during this audit.
 
 ### H.1 Required for browser execution
 
-| # | Change | Where | Why |
-|---|--------|-------|-----|
-| 1 | Replace the inlined `$4::TEXT::vector` in `PgliteStore::upsert_graph_projection_record` with `upsert_graph_projection_statement(..., use_pgvector = false)` | `kogwistar-store-pglite/src/store.rs` | Fixes D-1. Neutral natively, unblocks the browser |
-| 2 | Add `[target.'cfg(target_arch = "wasm32")'.dependencies] uuid = { workspace = true, features = ["js"] }` | `kogwistar-llm-wiki-port/Cargo.toml` | `uuid::Uuid::new_v4()` does not compile on wasm without a randomness source |
-| 3 | Replace `hostname::get()` with an injected host-identity provider | `kogwistar-llm-wiki-port/src/daemons/runtime_support.rs` | `hostname` does not compile on wasm |
-| 4 | Replace `reqwest::blocking` with the async client | `kogwistar-llm-wiki-port/src/{llm_client.rs,configuration/auth.rs,embeddings/vllm_remote.rs}` | `reqwest::blocking` does not exist on wasm |
-| 5 | Make `fs2` a non-wasm dependency and add a browser authority-lock adapter | `kogwistar-api`, `kogwistar-store-sqlite` | `fs2` has no wasm `sys` module |
+| # | Change | Where | Why | State |
+|---|--------|-------|-----|-------|
+| 1 | Replace the inlined `$4::TEXT::vector` in `PgliteStore::upsert_graph_projection_record` with `upsert_graph_projection_statement(..., use_pgvector = false)` | `kogwistar-store-pglite/src/store.rs` | Fixes D-1. Neutral natively, unblocks the browser | **DONE**, `kogwistar` PR 92 |
+| 2 | Add `[target.'cfg(target_arch = "wasm32")'.dependencies] uuid = { workspace = true, features = ["js"] }` | `kogwistar-llm-wiki-port/Cargo.toml` | `uuid::Uuid::new_v4()` does not compile on wasm without a randomness source | **DONE** |
+| 3 | Replace `hostname::get()` with an injected host-identity provider | `kogwistar-llm-wiki-port/src/daemons/runtime_support.rs` | `hostname` does not compile on wasm | **DONE** |
+| 4 | Replace `reqwest::blocking` with the async client | `kogwistar-llm-wiki-port/src/{http_client.rs,llm_client.rs,configuration/auth.rs,otel.rs,embeddings/vllm_remote.rs}` | `reqwest::blocking` does not exist on wasm | **DONE** |
+| 5 | Make `fs2` a non-wasm dependency and add a browser authority-lock adapter | `kogwistar-api`, `kogwistar-store-sqlite` | `fs2` has no wasm `sys` module | OPEN |
 
 ### H.2 Required for semantic parity
 
-| # | Change | Where | Why |
-|---|--------|-------|-----|
-| 6 | Make `delete_graph_projection_record` match the scope it wrote | `kogwistar-store-pglite/src/store.rs` | Fixes D-2 |
-| 7 | Provide a production `WorkflowRuntimeLike` implementation over `PgliteTransport` | `kogwistar-agent` or `kogwistar-store-pglite` | Today only a test fake exists |
-| 8 | Add the shared audit crate to CI as a native + browser gate | `kogwistar-llm-wiki/.github/workflows/ci.yml` | The 45-check parity run must not regress |
+| # | Change | Where | Why | State |
+|---|--------|-------|-----|-------|
+| 6 | Make `delete_graph_projection_record` match the scope it wrote | `kogwistar-store-pglite/src/store.rs` | Fixes D-2 | **DONE**, `kogwistar` PR 92 |
+| 7 | Provide a production `WorkflowRuntimeLike` implementation over `PgliteTransport` | `kogwistar-agent-pglite` | Today only a test fake exists | **DONE**, `kogwistar` PR 92 |
+| 8 | Add the shared audit crate to CI as a native + browser gate | `kogwistar-wasm-workbench/.github/workflows/ci.yml` | The 45-check parity run must not regress | **DONE**, in the new browser-layer repository |
+
+### H.5 The browser layer moved to its own repository
+
+The browser workbench runtime, the parity gate, the browser CI job, the build
+and serve scripts and the tutorial now live in `kogwistar-wasm-workbench`, a
+sibling of the core and the product. The product and the core do not carry a
+browser build.
+
+The product's Rust crate stays a native crate. After H.1 items 2, 3 and 4 the
+measured remaining blockers for `wasm32-unknown-unknown` are:
+
+| Remaining blocker | Source | Why it stays native |
+|-------------------|--------|--------------------|
+| `ring` | `jsonwebtoken` | The JWT verification path uses ring's RSA directly. A browser would need a WebCrypto adapter. |
+| `tokio` `net` | the MCP and workbench HTTP servers | A browser cannot listen on a TCP socket. |
+
+Both are listed in section F as native-only features. The browser's own LLM
+call and authentication live in the browser layer, over `fetch`.
 
 ### H.3 Required for production reliability
 

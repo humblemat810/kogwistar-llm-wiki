@@ -357,9 +357,10 @@ impl InMemoryMcpGateway {
 
                     let prompt = format!("Answer the question based on the following context.\n\nContext:\n{context}\n\nQuestion: {query_text}\n\nAnswer:");
 
-                    let answer_text = llm_client.call(&prompt).map_err(|error| {
-                        McpServerError::Gateway(format!("LLM call failed: {error}"))
-                    })?;
+                    let answer_text =
+                        crate::llm_client::call_blocking(llm_client.as_ref(), &prompt).map_err(
+                            |error| McpServerError::Gateway(format!("LLM call failed: {error}")),
+                        )?;
 
                     Ok(json!({
                         "answer": {

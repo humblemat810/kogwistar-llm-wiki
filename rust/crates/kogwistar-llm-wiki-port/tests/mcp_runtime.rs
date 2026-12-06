@@ -14,8 +14,13 @@ struct MockLlmClient {
 }
 
 impl LlmClient for MockLlmClient {
-    fn call(&self, prompt: &str) -> Result<String, LlmProviderError> {
-        Ok(format!("{}: {}", self.response, prompt))
+    fn call_async<'a>(
+        &'a self,
+        prompt: &'a str,
+    ) -> kogwistar_llm_wiki_port::http_client::HttpFuture<'a, Result<String, LlmProviderError>>
+    {
+        let response = format!("{}: {}", self.response, prompt);
+        Box::pin(async move { Ok(response) })
     }
 }
 

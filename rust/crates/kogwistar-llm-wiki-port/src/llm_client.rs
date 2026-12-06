@@ -1,6 +1,8 @@
 use serde_json::Value;
 use std::fmt;
+use std::sync::Arc;
 
+use crate::http_client::{HttpTransport, ReqwestHttpTransport};
 use crate::providers::ProviderEndpointConfig;
 
 #[derive(Debug, thiserror::Error)]
@@ -17,34 +19,52 @@ pub enum LlmProviderError {
     EmptyResponse,
 }
 
+/// The LLM client contract.
+///
+/// The browser has no blocking HTTP, so every platform uses the asynchronous
+/// contract. A native caller with a synchronous contract uses
+/// [`call_blocking`].
 pub trait LlmClient: Send + Sync + fmt::Debug {
-    fn call(&self, prompt: &str) -> Result<String, LlmProviderError>;
+    /// The asynchronous call.
+    fn call_async<'a>(
+        &'a self,
+        prompt: &'a str,
+    ) -> crate::http_client::HttpFuture<'a, Result<String, LlmProviderError>>;
+}
+
+/// The synchronous call for the native product surfaces.
+///
+/// The browser never uses this. A browser cannot block, so every browser
+/// caller awaits [`LlmClient::call_async`] directly.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn call_blocking(client: &dyn LlmClient, prompt: &str) -> Result<String, LlmProviderError> {
+    crate::http_client::block_on(client.call_async(prompt))
 }
 
 pub struct RealLlmClient {
     config: ProviderEndpointConfig,
-    client: reqwest::blocking::Client,
+    transport: Arc<dyn HttpTransport>,
 }
 
 impl fmt::Debug for RealLlmClient {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("RealLlmClient")
             .field("config", &self.config)
-            .field(
-                "client",
-                &format_args!("{}:{}", "reqwest::blocking::Client", "omitted"),
-            )
+            .field("client", &format_args!("{}:{}", "HttpTransport", "omitted"))
             .finish()
     }
 }
 
 impl RealLlmClient {
     pub fn new(config: ProviderEndpointConfig) -> Result<Self, LlmProviderError> {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(std::time::Duration::from_secs_f64(config.timeout_seconds))
-            .build()
-            .map_err(|error| LlmProviderError::RequestError(error.to_string()))?;
-        Ok(Self { config, client })
+        let transport = ReqwestHttpTransport::with_timeout(std::time::Duration::from_secs_f64(
+            config.timeout_seconds,
+        ))
+        .map_err(|error| LlmProviderError::RequestError(error.to_string()))?;
+        Ok(Self {
+            config,
+            transport: Arc::new(transport),
+        })
     }
 
     fn resolve_api_key(&self) -> Option<String> {
@@ -67,57 +87,52 @@ impl RealLlmClient {
 }
 
 impl LlmClient for RealLlmClient {
-    fn call(&self, prompt: &str) -> Result<String, LlmProviderError> {
+    fn call_async<'a>(
+        &'a self,
+        prompt: &'a str,
+    ) -> crate::http_client::HttpFuture<'a, Result<String, LlmProviderError>> {
         let base_url = self
             .config
             .base_url
             .as_deref()
             .unwrap_or("https://api.openai.com/v1");
         let url = format!("{}/completions", base_url.trim_end_matches('/'));
+        let body = self.build_request_body(prompt);
+        let api_key = self.resolve_api_key();
+        let timeout = std::time::Duration::from_secs_f64(self.config.timeout_seconds);
+        Box::pin(async move {
+            let response = self
+                .transport
+                .send_json("POST", &url, Some(&body), api_key.as_deref(), timeout)
+                .await
+                .map_err(|error| {
+                    LlmProviderError::RequestError(format!("failed to send LLM request: {error}"))
+                })?;
 
-        let mut request = self
-            .client
-            .post(&url)
-            .json(&self.build_request_body(prompt));
-        if let Some(api_key) = self.resolve_api_key() {
-            request = request.bearer_auth(&api_key);
-        }
+            if !(200..300).contains(&response.status) {
+                return Err(LlmProviderError::HttpError {
+                    status: response.status,
+                    body: response.body.to_string(),
+                });
+            }
 
-        let response = request.send().map_err(|error| {
-            LlmProviderError::RequestError(format!("failed to send LLM request: {error}"))
-        })?;
+            let parsed = response.body;
+            let text = parsed
+                .get("choices")
+                .and_then(|choices| choices.as_array())
+                .and_then(|arr| arr.first())
+                .and_then(|choice| {
+                    choice
+                        .get("text")
+                        .or_else(|| choice.get("message").and_then(|m| m.get("content")))
+                })
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+                .filter(|s| !s.is_empty())
+                .ok_or(LlmProviderError::EmptyResponse)?;
 
-        let status = response.status();
-        let body = response.text().map_err(|error| {
-            LlmProviderError::RequestError(format!("failed to read LLM response: {error}"))
-        })?;
-
-        if !status.is_success() {
-            return Err(LlmProviderError::HttpError {
-                status: status.as_u16(),
-                body,
-            });
-        }
-
-        let parsed: Value = serde_json::from_str(&body).map_err(|error| {
-            LlmProviderError::ParseError(format!("failed to parse LLM response: {error}"))
-        })?;
-
-        let text = parsed
-            .get("choices")
-            .and_then(|choices| choices.as_array())
-            .and_then(|arr| arr.first())
-            .and_then(|choice| {
-                choice
-                    .get("text")
-                    .or_else(|| choice.get("message").and_then(|m| m.get("content")))
-            })
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .filter(|s| !s.is_empty())
-            .ok_or(LlmProviderError::EmptyResponse)?;
-
-        Ok(text)
+            Ok(text)
+        })
     }
 }
 
@@ -159,5 +174,14 @@ mod tests {
         let config = test_config();
         let client = RealLlmClient::new(config).expect("must construct");
         drop(client);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_synchronous_call_reports_a_transport_failure() {
+        let config = test_config();
+        let client = RealLlmClient::new(config).expect("must construct");
+        let error = call_blocking(&client, "hello").expect_err("the host is unreachable");
+        assert!(matches!(error, LlmProviderError::RequestError(_)));
     }
 }

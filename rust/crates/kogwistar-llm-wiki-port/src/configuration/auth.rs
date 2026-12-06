@@ -173,7 +173,9 @@ fn workspace_permissions_inner(
     Ok(BTreeSet::new())
 }
 
-pub fn authenticate_bearer(value: Option<&str>) -> Result<Option<LlmWikiIdentity>, IdentityError> {
+pub async fn authenticate_bearer(
+    value: Option<&str>,
+) -> Result<Option<LlmWikiIdentity>, IdentityError> {
     let mode = auth_mode();
     if mode == "disabled" {
         return Ok(None);
@@ -225,7 +227,7 @@ pub fn authenticate_bearer(value: Option<&str>) -> Result<Option<LlmWikiIdentity
         )));
     }
     if mode == "kogwistar_jwt" {
-        return authenticate_jwt(supplied);
+        return authenticate_jwt(supplied).await;
     }
     Ok(None)
 }
@@ -235,7 +237,7 @@ fn const_time_compare(a: &str, b: &str) -> bool {
     a.as_bytes().ct_eq(b.as_bytes()).into()
 }
 
-fn authenticate_jwt(token: &str) -> Result<Option<LlmWikiIdentity>, IdentityError> {
+async fn authenticate_jwt(token: &str) -> Result<Option<LlmWikiIdentity>, IdentityError> {
     let header = decode_header(token).map_err(|_| IdentityError {
         message: "invalid JWT header".to_string(),
         status: 401,
@@ -244,7 +246,7 @@ fn authenticate_jwt(token: &str) -> Result<Option<LlmWikiIdentity>, IdentityErro
         message: "JWT missing kid".to_string(),
         status: 401,
     })?;
-    let jwks = fetch_jwks().map_err(|_| IdentityError {
+    let jwks = fetch_jwks().await.map_err(|_| IdentityError {
         message: "failed to fetch JWKS".to_string(),
         status: 500,
     })?;
@@ -317,16 +319,30 @@ fn authenticate_jwt(token: &str) -> Result<Option<LlmWikiIdentity>, IdentityErro
     )))
 }
 
-fn fetch_jwks() -> Result<JwksCache, Box<dyn std::error::Error + Send + Sync>> {
+async fn fetch_jwks() -> Result<JwksCache, Box<dyn std::error::Error + Send + Sync>> {
     let jwks_url = env::var("KOGWISTAR_JWKS_URL")?;
-    let mut cache = jwks_cache().lock().unwrap();
-    if let Some(cached) = cache.as_ref() {
-        if cached.fetched_at.elapsed().as_secs() < 300 {
-            return Ok(cached.clone());
+    {
+        let cache = jwks_cache().lock().unwrap();
+        if let Some(cached) = cache.as_ref() {
+            if cached.fetched_at.elapsed().as_secs() < 300 {
+                return Ok(cached.clone());
+            }
         }
     }
-    let client = reqwest::blocking::Client::new();
-    let response = client.get(&jwks_url).send()?.json::<Value>()?;
+    // The cache lock is released before the network call, so a slow collector
+    // never blocks the other readers of the cache.
+    use crate::http_client::HttpTransport;
+    let transport = crate::http_client::ReqwestHttpTransport::new()?;
+    let response = transport
+        .send_json(
+            "GET",
+            &jwks_url,
+            None,
+            None,
+            std::time::Duration::from_secs(30),
+        )
+        .await?;
+    let response = response.body;
     let keys: Vec<Jwk> = response
         .get("keys")
         .and_then(Value::as_array)
@@ -340,6 +356,7 @@ fn fetch_jwks() -> Result<JwksCache, Box<dyn std::error::Error + Send + Sync>> {
         keys,
         fetched_at: std::time::Instant::now(),
     };
+    let mut cache = jwks_cache().lock().unwrap();
     *cache = Some(fresh.clone());
     Ok(fresh)
 }
@@ -420,46 +437,47 @@ mod tests {
         clear_env();
     }
 
-    #[test]
+    #[tokio::test]
     #[serial]
-    fn authenticate_bearer_disabled_returns_none() {
+    async fn authenticate_bearer_disabled_returns_none() {
         clear_env();
         set_env("LLM_WIKI_AUTH_MODE", "disabled");
-        let result = authenticate_bearer(Some("bearer anything")).unwrap();
+        let result = authenticate_bearer(Some("bearer anything")).await.unwrap();
         assert!(result.is_none());
         clear_env();
     }
 
-    #[test]
+    #[tokio::test]
     #[serial]
-    fn authenticate_bearer_missing_token_errors() {
+    async fn authenticate_bearer_missing_token_errors() {
         clear_env();
         set_env("LLM_WIKI_AUTH_MODE", "static_token");
         set_env("LLM_WIKI_API_TOKEN", "secret");
-        let err = authenticate_bearer(None).unwrap_err();
+        let err = authenticate_bearer(None).await.unwrap_err();
         assert_eq!(err.status, 401);
         assert!(err.message.contains("required"));
         clear_env();
     }
 
-    #[test]
+    #[tokio::test]
     #[serial]
-    fn authenticate_bearer_empty_token_errors() {
+    async fn authenticate_bearer_empty_token_errors() {
         clear_env();
         set_env("LLM_WIKI_AUTH_MODE", "static_token");
         set_env("LLM_WIKI_API_TOKEN", "secret");
-        let err = authenticate_bearer(Some("bearer ")).unwrap_err();
+        let err = authenticate_bearer(Some("bearer ")).await.unwrap_err();
         assert_eq!(err.status, 401);
         clear_env();
     }
 
-    #[test]
+    #[tokio::test]
     #[serial]
-    fn authenticate_bearer_static_token_match() {
+    async fn authenticate_bearer_static_token_match() {
         clear_env();
         set_env("LLM_WIKI_AUTH_MODE", "static_token");
         set_env("LLM_WIKI_API_TOKEN", "secret123");
         let identity = authenticate_bearer(Some("bearer secret123"))
+            .await
             .unwrap()
             .unwrap();
         assert_eq!(identity.principal_id, "api-client");
@@ -469,13 +487,14 @@ mod tests {
         clear_env();
     }
 
-    #[test]
+    #[tokio::test]
     #[serial]
-    fn authenticate_bearer_static_token_mcp_match() {
+    async fn authenticate_bearer_static_token_mcp_match() {
         clear_env();
         set_env("LLM_WIKI_AUTH_MODE", "static_token");
         set_env("LLM_WIKI_MCP_TOKEN", "mcp-secret");
         let identity = authenticate_bearer(Some("bearer mcp-secret"))
+            .await
             .unwrap()
             .unwrap();
         assert_eq!(identity.principal_id, "mcp-client");
@@ -485,13 +504,13 @@ mod tests {
         clear_env();
     }
 
-    #[test]
+    #[tokio::test]
     #[serial]
-    fn authenticate_bearer_static_token_invalid() {
+    async fn authenticate_bearer_static_token_invalid() {
         clear_env();
         set_env("LLM_WIKI_AUTH_MODE", "static_token");
         set_env("LLM_WIKI_API_TOKEN", "secret123");
-        let err = authenticate_bearer(Some("bearer wrong")).unwrap_err();
+        let err = authenticate_bearer(Some("bearer wrong")).await.unwrap_err();
         assert_eq!(err.status, 401);
         assert!(err.message.contains("invalid"));
         clear_env();

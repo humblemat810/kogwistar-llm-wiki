@@ -347,8 +347,6 @@ impl VllmMultimodalEncoder {
         timeout_seconds: f64,
     ) -> Result<Value, EmbeddingServiceError> {
         let url = format!("{}{}", self.settings.url.trim_end_matches('/'), path);
-        let _client = reqwest::blocking::Client::new();
-        let _ = _client.post(&url);
         let response = self
             .opener
             .open(&url, timeout_seconds)

@@ -16,7 +16,12 @@ sha2 = "0.10"
 tempfile = "3"
 uuid = { version = "1", features = ["v4", "v5"] }
 pyo3 = { version = "0.29.0", features = ["extension-module", "abi3-py312", "generate-import-lib"] }
-reqwest = { version = "0.12", features = ["blocking", "json", "rustls-tls"] }
+# The asynchronous client. `reqwest::blocking` does not exist for
+# `wasm32-unknown-unknown`, so the blocking client is not used. The TLS
+# backend is added by the crates that need it, and only for the native
+# target: a browser handles TLS itself.
+reqwest = { version = "0.12", features = ["json"] }
+tokio = { version = "1", default-features = false }
 subtle = "2.5"
 hex = "0.4"
 base64 = "0.22"
