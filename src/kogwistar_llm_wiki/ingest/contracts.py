@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     from kogwistar.engine_core.engine import GraphKnowledgeEngine
     from kogwistar.engine_core.models import GraphExtractionWithIDs, Node, Span
     from kogwistar.policy import PromotionDecision
+    from kogwistar.provenance import ProvenanceViewV1
 
     from ..configuration.workspace import GraphSpace, WorkspaceNamespaces
     from ..diagnostics.debug_helpers import LiveTracePrinter, ParseStatisticsStore
@@ -380,6 +381,18 @@ class IngestPipelineHost(Protocol):
         graph_spaces: list[GraphSpace | str] | None = None,
         projection_filter: str | None = None,
     ) -> ProjectionSnapshot: ...
+    def build_provenance_view(
+        self,
+        workspace_id: str,
+        root_id: str,
+        *,
+        principal_id: str,
+        view: Literal["internal", "external"] = "external",
+        graph_spaces: list[GraphSpace | str] | None = None,
+        max_depth: int = 8,
+        max_steps: int = 64,
+        require_complete: bool = False,
+    ) -> ProvenanceViewV1: ...
     def query_nodes(
         self,
         *,
