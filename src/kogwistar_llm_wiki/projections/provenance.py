@@ -63,11 +63,11 @@ def build_provenance_view(
     )
 
 
-def _filtered_ids(value: object, visible_ids: set[str]) -> list[str]:
+def _filtered_ids(value: object, visible_ids: set[str]) -> list[JsonValue]:
     if isinstance(value, str) and value:
         return [value] if value in visible_ids else []
     if isinstance(value, (list, tuple, set, frozenset)):
-        return sorted({str(item) for item in value if str(item) in visible_ids})
+        return cast(list[JsonValue], sorted({str(item) for item in value if str(item) in visible_ids}))
     return []
 
 
