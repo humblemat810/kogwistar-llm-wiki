@@ -13,7 +13,7 @@ env:
   PYPY_URL: https://downloads.python.org/pypy/pypy3.11-v7.3.20-linux64.tar.bz2
   PYPY_SHA256: 1410db3a7ae47603e2b7cbfd7ff6390b891b2e041c9eb4f1599f333677bccb3e
   PYPY_VERSION: "3.11"
-  KOGWISTAR_REVISION: b153c9818bf4bfa4e31de2f8d75f78993764c247
+  KOGWISTAR_REVISION: e9673aa70ec933d1f4a8d33b35d31322329d4011
   KG_DOC_PARSER_REVISION: 89809f07c3f1b95fbe41f8fce7931585ab19598a
   OBSIDIAN_SINK_REVISION: 7e741ad6978eee999dfef80c4146a67189e70e6f
   IMAGE: llm-wiki-pypy311-ci:local
@@ -149,3 +149,4 @@ jobs:
           name: pypy311-container-smoke-${{ github.run_id }}
           path: test-results/pypy311-container-smoke.log
           if-no-files-found: warn
+

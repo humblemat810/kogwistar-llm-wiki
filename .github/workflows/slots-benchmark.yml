@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  KOGWISTAR_REVISION: b153c9818bf4bfa4e31de2f8d75f78993764c247
+  KOGWISTAR_REVISION: e9673aa70ec933d1f4a8d33b35d31322329d4011
   KG_DOC_PARSER_REVISION: 89809f07c3f1b95fbe41f8fce7931585ab19598a
   OBSIDIAN_SINK_REVISION: 7e741ad6978eee999dfef80c4146a67189e70e6f
 
@@ -252,3 +252,4 @@ jobs:
           name: slots-benchmark-same-host
           path: test-results/slots-benchmark-same-host/
           if-no-files-found: warn
+

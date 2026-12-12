@@ -25,7 +25,7 @@ jobs:
       # Keep this validation aligned with the exact source revisions used by
       # the release image. The adapter source revisions are immutable merged
       # main commits and are installed directly by the release build.
-      KOGWISTAR_REVISION: b153c9818bf4bfa4e31de2f8d75f78993764c247
+      KOGWISTAR_REVISION: e9673aa70ec933d1f4a8d33b35d31322329d4011
       KG_DOC_PARSER_REVISION: 89809f07c3f1b95fbe41f8fce7931585ab19598a
       OBSIDIAN_SINK_REVISION: 7e741ad6978eee999dfef80c4146a67189e70e6f
       PINECONE_REVISION: f66f6bc9755f55ab0411a52838e0aae7c241f62c
@@ -97,7 +97,7 @@ jobs:
     env:
       # Keep the application image reproducible even though these packages are
       # maintained as sibling repositories rather than Git submodules.
-      KOGWISTAR_REVISION: b153c9818bf4bfa4e31de2f8d75f78993764c247
+      KOGWISTAR_REVISION: e9673aa70ec933d1f4a8d33b35d31322329d4011
       KG_DOC_PARSER_REVISION: 89809f07c3f1b95fbe41f8fce7931585ab19598a
       OBSIDIAN_SINK_REVISION: 7e741ad6978eee999dfef80c4146a67189e70e6f
       PINECONE_REVISION: f66f6bc9755f55ab0411a52838e0aae7c241f62c
@@ -174,7 +174,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      KOGWISTAR_REVISION: b153c9818bf4bfa4e31de2f8d75f78993764c247
+      KOGWISTAR_REVISION: e9673aa70ec933d1f4a8d33b35d31322329d4011
       KG_DOC_PARSER_REVISION: 89809f07c3f1b95fbe41f8fce7931585ab19598a
       OBSIDIAN_SINK_REVISION: 7e741ad6978eee999dfef80c4146a67189e70e6f
       PINECONE_REVISION: f66f6bc9755f55ab0411a52838e0aae7c241f62c
@@ -236,3 +236,4 @@ jobs:
           labels: ${{ steps.meta-all.outputs.labels }}
           cache-from: type=gha,scope=llm-wiki-release-all-adapters
           cache-to: type=gha,mode=max,scope=llm-wiki-release-all-adapters
+
