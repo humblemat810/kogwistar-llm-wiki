@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use serde_json::{json, Value};
 
@@ -15,6 +15,7 @@ use crate::models::JsonObject;
 use crate::workbench::workbench_http::{
     serve_workbench, AgentGateway, TelemetrySink, WorkbenchApi, WorkbenchHttpAuth,
 };
+use crate::workbench::write_path::InMemoryWorkbenchWritePath;
 
 #[derive(Debug)]
 pub enum BinaryError {
@@ -81,20 +82,54 @@ where
         .collect()
 }
 
-struct RuntimeWorkbenchApi;
+struct RuntimeWorkbenchApi {
+    write_path: InMemoryWorkbenchWritePath,
+}
+
+impl Default for RuntimeWorkbenchApi {
+    fn default() -> Self {
+        Self {
+            write_path: InMemoryWorkbenchWritePath::new(Arc::new(Mutex::new(
+                InMemoryCliRuntime::default(),
+            ))),
+        }
+    }
+}
 
 impl WorkbenchApi for RuntimeWorkbenchApi {
     fn readiness(&self) -> JsonObject {
-        JsonObject::from([
-            ("ready".to_owned(), Value::Bool(true)),
-            (
-                "service".to_owned(),
-                Value::String("kogwistar-llm-wiki".to_owned()),
-            ),
-        ])
+        let mut body = self.write_path.readiness();
+        body.insert(
+            "service".to_owned(),
+            Value::String("kogwistar-llm-wiki".to_owned()),
+        );
+        body
     }
 
-    fn close(&self) {}
+    fn close(&self) {
+        self.write_path.close();
+    }
+
+    fn submit_interaction(&self, payload: &JsonObject) -> Result<JsonObject, String> {
+        self.write_path.submit_interaction(payload)
+    }
+
+    fn get_interaction(&self, workspace_id: &str, interaction_id: &str) -> Option<JsonObject> {
+        self.write_path
+            .get_interaction(workspace_id, interaction_id)
+    }
+
+    fn validate_proposal(&self, payload: &JsonObject) -> Result<JsonObject, String> {
+        self.write_path.validate_proposal(payload)
+    }
+
+    fn confirm_proposal(&self, payload: &JsonObject) -> Result<JsonObject, String> {
+        self.write_path.confirm_proposal(payload)
+    }
+
+    fn write_path_capabilities(&self) -> JsonObject {
+        self.write_path.write_path_capabilities()
+    }
 }
 
 struct RuntimeWorkbenchGateway {
@@ -166,7 +201,7 @@ pub fn run_cli_binary(
             .parse()
             .map_err(|_| CliRuntimeError::InvalidChoice("port", "invalid".into()))?;
         serve_workbench(
-            Arc::new(RuntimeWorkbenchApi),
+            Arc::new(RuntimeWorkbenchApi::default()),
             workbench_gateway,
             WorkbenchHttpAuth::from_environment(environment).map_err(CliRuntimeError::Io)?,
             host,
@@ -187,7 +222,7 @@ pub fn run_cli_binary(
             .unwrap_or("8765")
             .parse()
             .map_err(|_| CliRuntimeError::InvalidChoice("port", "invalid".into()))?;
-        let workbench_api = Arc::new(RuntimeWorkbenchApi);
+        let workbench_api = Arc::new(RuntimeWorkbenchApi::default());
         let workbench_auth =
             WorkbenchHttpAuth::from_environment(environment).map_err(CliRuntimeError::Io)?;
         let workbench_host = host.to_owned();
@@ -318,7 +353,33 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Cursor;
+    use crate::workbench::workbench_http::create_workbench_server;
+    use std::io::{Cursor, Read, Write};
+    use std::net::TcpStream;
+    use std::thread;
+
+    fn workbench_request(port: u16, method: &str, path: &str, body: Option<Value>) -> (u16, Value) {
+        let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect");
+        let body = body.map(|value| value.to_string()).unwrap_or_default();
+        let request = format!(
+            "{method} {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        stream.write_all(request.as_bytes()).expect("write");
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).expect("read");
+        let raw = String::from_utf8(raw).expect("utf8");
+        let (head, body) = raw.split_once("\r\n\r\n").expect("response");
+        let status = head
+            .lines()
+            .next()
+            .and_then(|line| line.split_whitespace().nth(1))
+            .expect("status")
+            .parse()
+            .expect("status number");
+        (status, serde_json::from_str(body).expect("json"))
+    }
 
     #[test]
     fn cli_binary_runs_demo_without_python() {
@@ -364,5 +425,45 @@ mod tests {
         let response: Value = serde_json::from_slice(&output).unwrap();
         assert_eq!(count, 1);
         assert_eq!(response["result"]["serverInfo"]["name"], "llm-wiki");
+    }
+
+    #[test]
+    fn workbench_binary_serves_the_real_write_path() {
+        let gateway = Arc::new(RuntimeWorkbenchGateway {
+            gateway: Arc::new(InMemoryMcpGateway::default()),
+        });
+        let server = create_workbench_server(
+            Arc::new(RuntimeWorkbenchApi::default()),
+            gateway,
+            WorkbenchHttpAuth::default(),
+            "127.0.0.1",
+            0,
+            Vec::new(),
+        )
+        .expect("bind");
+        let port = server.local_port().expect("port");
+        thread::spawn(move || server.serve_forever().expect("serve"));
+
+        let (status, capabilities) = workbench_request(port, "GET", "/api/capabilities", None);
+        assert_eq!(status, 200);
+        assert_eq!(capabilities["write_path"]["available"], true);
+        assert_eq!(capabilities["write_path"]["edge_grounding"], true);
+
+        let (status, interaction) = workbench_request(
+            port,
+            "POST",
+            "/api/interactions",
+            Some(json!({"workspace_id": "ws", "query_text": "hello"})),
+        );
+        assert_eq!(status, 202);
+        let interaction_id = interaction["interaction_id"].as_str().expect("id");
+        let (status, stored) = workbench_request(
+            port,
+            "GET",
+            &format!("/api/interactions?workspace_id=ws&interaction_id={interaction_id}"),
+            None,
+        );
+        assert_eq!(status, 200);
+        assert_eq!(stored["status"], "pending");
     }
 }

@@ -3,26 +3,12 @@
 //! Mirrors Python `WorkbenchApi.submit_interaction`, `get_interaction`,
 //! `validate_proposal`, and `confirm_cockpit_proposal`.
 //!
-//! Grounding scope: the Rust lens is **node-scoped**. The runtime stores
-//! ingested document nodes but has no edge or hyperedge producer, so a
-//! proposal that cites edge or hyperedge evidence is rejected with
-//! `evidence_not_in_scoped_lens` even when that evidence exists in the
-//! canonical graph. `write_path_capabilities` reports `edge_grounding: false`
-//! so clients can distinguish "out of scope" from "this runtime cannot
-//! represent that evidence". Track this as T13.4 in
-//! `doc/rust_port_tracklist.md`.
+//! Grounding scope: the Rust lens includes ingested nodes, edges, and
+//! hyperedges. Unknown evidence remains fail-closed with
+//! `evidence_not_in_scoped_lens`. See T13.5 in `doc/rust_port_tracklist.md`.
 //!
-//! Runtime surface: these routes are a **library surface**. The Rust CLI
-//! `workbench` command still returns a server contract instead of starting a
-//! listener, and the Rust container serves only the MCP transport
-//! (`/mcp`, `/messages`, `/sse`). Track the wiring as T13.7 in
-//! `doc/rust_port_tracklist.md`.
-//!
-//! Runtime surface: these routes are a **library surface**. The Rust CLI
-//! `workbench` command still returns a server contract instead of starting a
-//! listener, and the Rust container serves only the MCP transport
-//! (`/mcp`, `/messages`, `/sse`). Track the wiring as T13.7 in
-//! `doc/rust_port_tracklist.md`.
+//! Runtime surface: the Rust CLI and container expose these routes through
+//! the workbench HTTP listener. See T13.7 in `doc/rust_port_tracklist.md`.
 
 use std::sync::{Arc, Mutex};
 
@@ -32,8 +18,8 @@ use crate::cli_runtime::InMemoryCliRuntime;
 use crate::cockpit::validate_cockpit_proposal;
 use crate::ingest::artifacts::ArtifactNode;
 use crate::lens_projection::{
-    project_bounded, validate_edit_proposal, LensEdge, LensNode, RetrievalMode,
-    SemanticLensRequest, SemanticLensSnapshot,
+    project_bounded, validate_edit_proposal, LensNode, RetrievalMode, SemanticLensRequest,
+    SemanticLensSnapshot,
 };
 use crate::models::JsonObject;
 
@@ -41,7 +27,27 @@ use super::workbench_http::WorkbenchApi;
 
 const DEFAULT_GRAPH_SPACE: &str = "default";
 const DEFAULT_MAX_NODES: usize = 40;
+const DEFAULT_MAX_EDGES: usize = 80;
+const DEFAULT_MAX_HYPEREDGES: usize = 12;
 const DEFAULT_HOP_LIMIT: u32 = 1;
+
+fn request_for_workspace(workspace_id: &str) -> SemanticLensRequest {
+    let mut request = SemanticLensRequest::new(
+        workspace_id,
+        [DEFAULT_GRAPH_SPACE],
+        RetrievalMode::Auto,
+        DEFAULT_MAX_NODES,
+        None,
+        false,
+        DEFAULT_HOP_LIMIT,
+        Vec::new(),
+        Value::Null,
+    )
+    .expect("lens request parameters are validated before projection");
+    request.max_edges = DEFAULT_MAX_EDGES;
+    request.max_hyperedges = DEFAULT_MAX_HYPEREDGES;
+    request
+}
 
 /// Rust workbench write path backed by the in-memory CLI runtime.
 pub struct InMemoryWorkbenchWritePath {
@@ -56,8 +62,6 @@ impl InMemoryWorkbenchWritePath {
 
     /// Resolve the bounded lens snapshot for one workspace.
     ///
-    /// The projection is node-scoped: edges and hyperedges are always empty
-    /// because the runtime has no edge producer yet. See the module docs.
     fn snapshot(&self, workspace_id: &str) -> SemanticLensSnapshot {
         let runtime = self.runtime.lock().expect("runtime lock poisoned");
         let nodes: Vec<LensNode> = runtime
@@ -65,22 +69,12 @@ impl InMemoryWorkbenchWritePath {
             .iter()
             .filter_map(|document| lens_node(&document.node, workspace_id))
             .collect();
-        let request = SemanticLensRequest::new(
-            workspace_id,
-            [DEFAULT_GRAPH_SPACE],
-            RetrievalMode::Auto,
-            DEFAULT_MAX_NODES,
-            None,
-            false,
-            DEFAULT_HOP_LIMIT,
-            Vec::new(),
-            Value::Null,
-        )
-        .expect("lens request parameters are validated before projection");
+        let edges = runtime.workspace_lens_edges(workspace_id);
+        let request = request_for_workspace(workspace_id);
         project_bounded(
             &request,
             nodes,
-            Vec::<LensEdge>::new(),
+            edges,
             InMemoryCliRuntime::current_time_ms() as u64,
         )
     }
@@ -100,7 +94,7 @@ impl WorkbenchApi for InMemoryWorkbenchWritePath {
         let mut body = JsonObject::new();
         body.insert("available".to_owned(), Value::Bool(true));
         body.insert("node_grounding".to_owned(), Value::Bool(true));
-        body.insert("edge_grounding".to_owned(), Value::Bool(false));
+        body.insert("edge_grounding".to_owned(), Value::Bool(true));
         body
     }
 
@@ -269,7 +263,7 @@ fn rejected_confirmation(reason: &str) -> JsonObject {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::lens_projection::{lens_id, RetrievalMode, SemanticLensRequest};
+    use crate::lens_projection::{lens_id, LensEdge, SemanticLensRequest};
     use crate::models::{IngestPipelineRequest, JsonObject, ProvenancePolicy};
     use crate::workbench::workbench_http::{
         build_workbench_handler, HttpRequestContext, WorkbenchApi, WorkbenchHttpAuth,
@@ -281,18 +275,7 @@ mod tests {
     }
 
     fn lens_request(workspace_id: &str) -> SemanticLensRequest {
-        SemanticLensRequest::new(
-            workspace_id,
-            [DEFAULT_GRAPH_SPACE],
-            RetrievalMode::Auto,
-            DEFAULT_MAX_NODES,
-            None,
-            false,
-            DEFAULT_HOP_LIMIT,
-            Vec::new(),
-            Value::Null,
-        )
-        .expect("lens request")
+        request_for_workspace(workspace_id)
     }
 
     fn interaction_payload() -> JsonObject {
@@ -344,6 +327,33 @@ mod tests {
         lens_node(&node, "ws").expect("lens node").id
     }
 
+    fn ingest_edge(runtime: &Arc<Mutex<InMemoryCliRuntime>>, id: &str, hyperedge: bool) -> String {
+        let node_id = ingested_node_id(runtime);
+        let mut source_ids = vec![node_id];
+        if hyperedge {
+            source_ids.push("second-source".to_owned());
+        }
+        runtime
+            .lock()
+            .expect("runtime lock poisoned")
+            .ingest_lens_edge(
+                "ws",
+                LensEdge {
+                    id: id.to_owned(),
+                    graph_space: DEFAULT_GRAPH_SPACE.to_owned(),
+                    namespace: "ws".to_owned(),
+                    source_ids,
+                    target_ids: vec!["target".to_owned()],
+                    relation: "related".to_owned(),
+                    entity_revision: None,
+                    metadata: Value::Object(serde_json::Map::new()),
+                    grounding: Vec::new(),
+                    payload: Value::Object(serde_json::Map::new()),
+                },
+            );
+        id.to_owned()
+    }
+
     fn grounded_proposal(workspace_id: &str, node_id: &str, evidence_id: &str) -> JsonObject {
         let mut request = JsonObject::new();
         request.insert(
@@ -378,7 +388,7 @@ mod tests {
     }
 
     #[test]
-    fn write_path_capabilities_report_node_only_grounding() {
+    fn write_path_capabilities_report_edge_grounding() {
         let path = write_path();
         let capabilities = path.write_path_capabilities();
         assert_eq!(
@@ -391,7 +401,7 @@ mod tests {
         );
         assert_eq!(
             capabilities.get("edge_grounding").and_then(Value::as_bool),
-            Some(false)
+            Some(true)
         );
     }
 
@@ -409,15 +419,30 @@ mod tests {
     }
 
     #[test]
-    fn validate_proposal_rejects_edge_evidence_because_the_rust_lens_has_no_edges() {
+    fn validate_proposal_accepts_edge_evidence_for_an_ingested_edge() {
         let (path, runtime) = seeded_write_path();
         let node_id = ingested_node_id(&runtime);
-        let payload = grounded_proposal("ws", &node_id, "edge-1");
+        let edge_id = ingest_edge(&runtime, "edge-1", false);
+        let payload = grounded_proposal("ws", &node_id, &edge_id);
         let body = path.validate_proposal(&payload).expect("validate");
-        assert_eq!(body.get("accepted").and_then(Value::as_bool), Some(false));
+        assert_eq!(body.get("accepted").and_then(Value::as_bool), Some(true));
         assert_eq!(
             body.get("reason").and_then(Value::as_str),
-            Some("evidence_not_in_scoped_lens")
+            Some("ready_for_explicit_confirmation")
+        );
+    }
+
+    #[test]
+    fn validate_proposal_accepts_hyperedge_evidence_for_an_ingested_hyperedge() {
+        let (path, runtime) = seeded_write_path();
+        let node_id = ingested_node_id(&runtime);
+        let edge_id = ingest_edge(&runtime, "hyperedge-1", true);
+        let payload = grounded_proposal("ws", &node_id, &edge_id);
+        let body = path.validate_proposal(&payload).expect("validate");
+        assert_eq!(body.get("accepted").and_then(Value::as_bool), Some(true));
+        assert_eq!(
+            body.get("reason").and_then(Value::as_str),
+            Some("ready_for_explicit_confirmation")
         );
     }
 

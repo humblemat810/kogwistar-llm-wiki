@@ -19,7 +19,7 @@ Execute the Rust port of `kogwistar-llm-wiki` (root repo, branch `rustport`, `ru
 | M1–M4 | seam, worker strategy, recovery, workbench | done (prior) |
 | M5 | larger parity slices (embedding, runtime, multimodal, grounding, archive, disambiguation, reconciliation, patch policy, codex bridge, compose TUI, daemon loops) | partly done; T5.5/8/12/14 pending contract discovery |
 | M6 | parity audit + CI gates (fmt/clippy/test green) | done — RMP-01 through RMP-14 closed; Docker/CI run `46396575721` is green |
-| M7 | version bump + PyPI publish + watch GitHub CI | pending |
+| M7 | version bump + PyPI publish + watch GitHub CI | done — `v0.6.0` / commit `41d8f8e`; PyPI wheel and sdist published 2026-12-03; release workflow `47079871508` succeeded |
 
 ## Commit convention
 `feat(rust-port): add T5.x <name> (M5)` per mini-milestone; never push-and-forget; watch GitHub CI after push.

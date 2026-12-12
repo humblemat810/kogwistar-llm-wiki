@@ -4,6 +4,7 @@
 //! graph truth. Only the request validation, projection bounds, and proposal
 //! validation are ported.
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -152,7 +153,7 @@ pub struct LensNode {
     pub payload: Value,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 pub struct LensEdge {
     pub id: String,
     pub graph_space: String,

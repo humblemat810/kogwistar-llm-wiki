@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 import subprocess
 import time
+import urllib.request
 import uuid
+
 import anyio
 import pytest
 from mcp import ClientSession
@@ -13,6 +16,7 @@ from tests._helpers.mcp_http import McpHttpClient
 
 IMAGE_NAME = "kogwistar-llm-wiki-rust-rmp-test"
 MCP_PORT = 18781
+WORKBENCH_PORT = 18784
 
 
 @pytest.fixture(scope="class")
@@ -24,7 +28,17 @@ def rust_container():
         text=True,
     )
     result = subprocess.run(
-        ["docker", "run", "-d", "--rm", "-p", f"{MCP_PORT}:8780", IMAGE_NAME],
+        [
+            "docker",
+            "run",
+            "-d",
+            "--rm",
+            "-p",
+            f"{MCP_PORT}:8780",
+            "-p",
+            f"{WORKBENCH_PORT}:8765",
+            IMAGE_NAME,
+        ],
         check=True,
         capture_output=True,
         text=True,
@@ -67,9 +81,40 @@ def _wait_until_healthy(container_id: str, *, timeout: float = 30.0) -> None:
     raise RuntimeError(f"Container {container_id} did not become healthy")
 
 
+def _workbench_request(
+    method: str, path: str, payload: dict | None = None
+) -> tuple[int, dict]:
+    body = json.dumps(payload).encode() if payload is not None else None
+    request = urllib.request.Request(
+        f"http://127.0.0.1:{WORKBENCH_PORT}{path}",
+        data=body,
+        method=method,
+        headers={"Content-Type": "application/json"},
+    )
+    with urllib.request.urlopen(request, timeout=5) as response:
+        return response.status, json.load(response)
+
+
 @pytest.mark.integration
 @pytest.mark.docker
 class TestRustMcpContainer:
+    def test_workbench_write_path_routes_are_live(self, rust_container):
+        status, capabilities = _workbench_request("GET", "/api/capabilities")
+        assert status == 200
+        assert capabilities["write_path"]["available"] is True
+        assert capabilities["write_path"]["edge_grounding"] is True
+
+        status, interaction = _workbench_request(
+            "POST", "/api/interactions", {"workspace_id": "ws", "query_text": "hello"}
+        )
+        assert status == 202
+        interaction_id = interaction["interaction_id"]
+        status, stored = _workbench_request(
+            "GET", f"/api/interactions?workspace_id=ws&interaction_id={interaction_id}"
+        )
+        assert status == 200
+        assert stored["status"] == "pending"
+
     def test_official_mcp_2_client_completes_lifecycle(self, rust_container):
         _, url = rust_container
 

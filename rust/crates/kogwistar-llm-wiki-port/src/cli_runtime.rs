@@ -10,6 +10,7 @@ use crate::daemon_loop::{MaintenanceDaemon, ProjectionDaemon};
 use crate::ids::stable_id;
 use crate::ingest::artifacts::{artifact_node, ArtifactNode};
 use crate::ingest::run::{ingest_run_plan, parsed_artifacts};
+use crate::lens_projection::LensEdge;
 use crate::models::{IngestPipelineArtifacts, IngestPipelineRequest};
 use crate::source_unit::SourceUnit;
 
@@ -49,6 +50,8 @@ pub struct IngestedDocument {
 struct RuntimeSnapshot {
     version: u32,
     documents: BTreeMap<String, Vec<IngestedDocument>>,
+    #[serde(default)]
+    lens_edges: BTreeMap<String, Vec<LensEdge>>,
     maintenance_jobs: Vec<Value>,
     interactions: Vec<Value>,
     events: Vec<Value>,
@@ -64,6 +67,7 @@ enum RuntimeSnapshotFormat {
 #[derive(Debug, Default)]
 pub struct InMemoryCliRuntime {
     documents: HashMap<String, Vec<IngestedDocument>>,
+    lens_edges: HashMap<String, Vec<LensEdge>>,
     maintenance_jobs: Vec<Value>,
     interactions: Vec<Value>,
     events: Vec<Value>,
@@ -371,6 +375,20 @@ impl InMemoryCliRuntime {
             .unwrap_or_default()
     }
 
+    pub fn ingest_lens_edge(&mut self, workspace_id: &str, edge: LensEdge) {
+        self.lens_edges
+            .entry(workspace_id.to_owned())
+            .or_default()
+            .push(edge);
+    }
+
+    pub fn workspace_lens_edges(&self, workspace_id: &str) -> Vec<LensEdge> {
+        self.lens_edges
+            .get(workspace_id)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     /// Current wall-clock time in milliseconds since the Unix epoch.
     pub fn current_time_ms() -> i64 {
         SystemTime::now()
@@ -525,6 +543,11 @@ impl InMemoryCliRuntime {
                 .iter()
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect(),
+            lens_edges: self
+                .lens_edges
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect(),
             maintenance_jobs: self.maintenance_jobs.clone(),
             interactions: self.interactions.clone(),
             events: self.events.clone(),
@@ -551,6 +574,7 @@ impl InMemoryCliRuntime {
         match snapshot {
             RuntimeSnapshotFormat::State(state) => {
                 runtime.documents = state.documents.into_iter().collect();
+                runtime.lens_edges = state.lens_edges.into_iter().collect();
                 runtime.maintenance_jobs = state.maintenance_jobs;
                 runtime.interactions = state.interactions;
                 runtime.events = state.events;

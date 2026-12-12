@@ -2,7 +2,9 @@ use std::collections::BTreeMap;
 
 use kogwistar_llm_wiki_port::cli::parse_cli_with_env;
 use kogwistar_llm_wiki_port::cli_runtime::{run_cli, InMemoryCliRuntime};
+use kogwistar_llm_wiki_port::lens_projection::LensEdge;
 use kogwistar_llm_wiki_port::models::IngestPipelineRequest;
+use serde_json::json;
 
 fn request() -> IngestPipelineRequest {
     IngestPipelineRequest {
@@ -209,4 +211,33 @@ fn dispatches_daemon_lifecycle_commands_to_rust_loops() {
     .unwrap();
     assert_eq!(control["request_enabled"], "true");
     assert_eq!(control["status"], "true");
+}
+
+#[test]
+fn lens_edges_survive_the_runtime_snapshot_round_trip() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("runtime.json");
+    let mut runtime = InMemoryCliRuntime::default();
+    runtime.ingest_lens_edge(
+        "ws",
+        LensEdge {
+            id: "edge-1".to_owned(),
+            graph_space: "default".to_owned(),
+            namespace: "ws".to_owned(),
+            source_ids: vec!["a".to_owned(), "b".to_owned()],
+            target_ids: vec!["c".to_owned()],
+            relation: "related".to_owned(),
+            entity_revision: None,
+            metadata: json!({}),
+            grounding: Vec::new(),
+            payload: json!({}),
+        },
+    );
+    runtime.save_to_path(path.to_str().unwrap()).unwrap();
+
+    let restored = InMemoryCliRuntime::load_from_path(path.to_str().unwrap()).unwrap();
+    let edges = restored.workspace_lens_edges("ws");
+    assert_eq!(edges.len(), 1);
+    assert_eq!(edges[0].id, "edge-1");
+    assert_eq!(edges[0].source_ids, ["a", "b"]);
 }
