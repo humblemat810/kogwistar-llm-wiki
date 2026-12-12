@@ -98,6 +98,39 @@ def _workbench_request(
 @pytest.mark.integration
 @pytest.mark.docker
 class TestRustMcpContainer:
+    def test_management_routes_are_live(self, rust_container):
+        status, snapshot = _workbench_request("GET", "/api/settings?workspace_id=ws")
+        assert status == 200
+        assert snapshot["effective"]["workspace_id"] == "ws"
+        status, updated = _workbench_request(
+            "POST", "/api/settings/desired", {"workspace_id": "ws", "settings": {"parser_model": "gpt-5-mini"}}
+        )
+        assert status == 200
+        assert updated["restart_required"] is True
+        status, models = _workbench_request("GET", "/api/models?role=parser")
+        assert status == 200
+        assert models["role"] == "parser"
+        status, preview = _workbench_request("GET", "/api/compose/preview?workspace_id=ws&mode=text-only")
+        assert status == 200
+        assert preview["valid"] is True
+        status, checked = _workbench_request("POST", "/api/compose/check", {"yaml": preview["yaml"]})
+        assert status == 200
+        assert checked["valid"] is True
+        status, address = _workbench_request("GET", "/api/address-book?workspace_id=ws")
+        assert status == 200
+        assert address["results"] == []
+        status, pending = _workbench_request("GET", "/api/crosslink-groups/pending?workspace_id=ws")
+        assert status == 200
+        assert pending["groups"] == []
+        status, captured = _workbench_request(
+            "POST", "/api/multimodal/capture", {"workspace_id": "ws", "units": [{"view_id": "view-1", "modality": "text"}]}
+        )
+        assert status == 201
+        assert captured["captured"] == 1
+        status, health = _workbench_request("GET", "/api/multimodal/status?workspace_id=ws")
+        assert status == 200
+        assert health["pending_units"] == 1
+
     def test_workbench_write_path_routes_are_live(self, rust_container):
         status, capabilities = _workbench_request("GET", "/api/capabilities")
         assert status == 200

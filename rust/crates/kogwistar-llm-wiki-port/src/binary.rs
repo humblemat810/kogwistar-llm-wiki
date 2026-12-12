@@ -12,6 +12,7 @@ use crate::mcp_http_server::{McpHttpAuth, McpHttpServer};
 use crate::mcp_runtime::InMemoryMcpGateway;
 use crate::mcp_server::{dispatch, handle_stdio_message, tool_specs, McpGateway, McpServerError};
 use crate::models::JsonObject;
+use crate::workbench::management::ManagementError;
 use crate::workbench::workbench_http::{
     serve_workbench, AgentGateway, TelemetrySink, WorkbenchApi, WorkbenchHttpAuth,
 };
@@ -88,10 +89,30 @@ struct RuntimeWorkbenchApi {
 
 impl Default for RuntimeWorkbenchApi {
     fn default() -> Self {
+        Self::new(&BTreeMap::new())
+    }
+}
+
+impl RuntimeWorkbenchApi {
+    fn new(environment: &BTreeMap<String, String>) -> Self {
+        let settings_path = environment
+            .get("LLM_WIKI_SETTINGS_PATH")
+            .map(std::path::PathBuf::from)
+            .or_else(|| {
+                environment.get("KOGWISTAR_DATA_DIR").map(|path| {
+                    std::path::PathBuf::from(path)
+                        .join("settings")
+                        .join("desired.json")
+                })
+            });
+        let model_catalog = environment
+            .get("LLM_WIKI_MODEL_CATALOG_JSON")
+            .and_then(|raw| serde_json::from_str(raw).ok());
         Self {
             write_path: InMemoryWorkbenchWritePath::new(Arc::new(Mutex::new(
                 InMemoryCliRuntime::default(),
-            ))),
+            )))
+            .with_management_config(settings_path, model_catalog),
         }
     }
 }
@@ -129,6 +150,14 @@ impl WorkbenchApi for RuntimeWorkbenchApi {
 
     fn write_path_capabilities(&self) -> JsonObject {
         self.write_path.write_path_capabilities()
+    }
+
+    fn management(
+        &self,
+        operation: &str,
+        payload: &JsonObject,
+    ) -> Result<JsonObject, ManagementError> {
+        self.write_path.management(operation, payload)
     }
 }
 
@@ -201,7 +230,7 @@ pub fn run_cli_binary(
             .parse()
             .map_err(|_| CliRuntimeError::InvalidChoice("port", "invalid".into()))?;
         serve_workbench(
-            Arc::new(RuntimeWorkbenchApi::default()),
+            Arc::new(RuntimeWorkbenchApi::new(environment)),
             workbench_gateway,
             WorkbenchHttpAuth::from_environment(environment).map_err(CliRuntimeError::Io)?,
             host,
@@ -222,7 +251,7 @@ pub fn run_cli_binary(
             .unwrap_or("8765")
             .parse()
             .map_err(|_| CliRuntimeError::InvalidChoice("port", "invalid".into()))?;
-        let workbench_api = Arc::new(RuntimeWorkbenchApi::default());
+        let workbench_api = Arc::new(RuntimeWorkbenchApi::new(environment));
         let workbench_auth =
             WorkbenchHttpAuth::from_environment(environment).map_err(CliRuntimeError::Io)?;
         let workbench_host = host.to_owned();

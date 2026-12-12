@@ -1,5 +1,6 @@
 //! Workbench HTTP transport mirroring Python .
 
+use super::management::ManagementError;
 use crate::configuration::identity::IdentityError;
 use crate::mcp_auth::{authenticate_bearer, build_mcp_auth, McpAuthSettings};
 use crate::models::JsonObject;
@@ -119,6 +120,16 @@ pub trait WorkbenchApi: Send + Sync {
         body.insert("node_grounding".to_owned(), Value::Bool(false));
         body.insert("edge_grounding".to_owned(), Value::Bool(false));
         body
+    }
+
+    fn management(
+        &self,
+        _operation: &str,
+        _payload: &JsonObject,
+    ) -> Result<JsonObject, ManagementError> {
+        Err(ManagementError::Unavailable(
+            "management routes are unavailable in this Rust runtime".to_owned(),
+        ))
     }
 }
 
@@ -309,6 +320,18 @@ impl CoreWorkbenchHandler {
     fn call_tool(&self, name: &str, arguments: &JsonObject) -> Result<JsonObject, String> {
         self.gateway.call_mcp_tool(name, arguments)
     }
+
+    fn management_route(&self, operation: &str, payload: &JsonObject) -> HttpResponse {
+        match self.api.management(operation, payload) {
+            Ok(body) => json_response(200, &management_value(&body)),
+            Err(ManagementError::Invalid(message)) => {
+                json_response(400, &json!({"error": message}))
+            }
+            Err(ManagementError::Unavailable(message)) => {
+                json_response(503, &json!({"error": message}))
+            }
+        }
+    }
 }
 
 impl HttpHandler for CoreWorkbenchHandler {
@@ -359,6 +382,33 @@ impl HttpHandler for CoreWorkbenchHandler {
                 };
                 json_response(200, &serde_json::to_value(response).unwrap_or(Value::Null))
             }
+            ("GET", "/api/settings") => {
+                self.management_route("settings", &management_query(&ctx, "default", &[]))
+            }
+            ("GET", "/api/settings/health") => {
+                self.management_route("settings_health", &management_query(&ctx, "default", &[]))
+            }
+            ("GET", "/api/compose/preview") => self.management_route(
+                "compose_preview",
+                &management_query(
+                    &ctx,
+                    "default",
+                    &[
+                        "backend",
+                        "project_name",
+                        "mode",
+                        "auth_mode",
+                        "model_revision",
+                        "embedding_dimension",
+                        "with_otel",
+                        "with_oauth",
+                    ],
+                ),
+            ),
+            ("GET", "/api/models") => self.management_route(
+                "models",
+                &management_query(&ctx, "default", &["role", "provider", "base_url"]),
+            ),
             ("GET", "/v1/models") => {
                 let response = ModelsResponse {
                     object: "list".to_owned(),
@@ -414,6 +464,25 @@ impl HttpHandler for CoreWorkbenchHandler {
                     None => json_response(404, &json!({"error": "not_found"})),
                 }
             }
+            ("GET", "/api/multimodal/status") => {
+                let payload = management_query(&ctx, "default", &[]);
+                match self.call_tool("multimodal_status", &payload) {
+                    Ok(body) => json_response(200, &management_value(&body)),
+                    Err(error) => json_response(400, &json!({"error": error})),
+                }
+            }
+            ("GET", "/api/contact-matches") => self.management_route(
+                "contact_matches",
+                &management_query(&ctx, "default", &["limit", "cursor"]),
+            ),
+            ("GET", "/api/crosslink-groups/pending") => self.management_route(
+                "crosslink_pending",
+                &management_query(&ctx, "default", &["limit"]),
+            ),
+            ("GET", "/api/address-book") => self.management_route(
+                "address_book",
+                &management_query(&ctx, "default", &["limit", "cursor", "query"]),
+            ),
             ("POST", "/mcp/tools/call") => {
                 let payload = match parse_json_body(&ctx.body) {
                     Ok(payload) => payload,
@@ -452,6 +521,51 @@ impl HttpHandler for CoreWorkbenchHandler {
                     Err(error) => json_response(503, &json!({"error": error})),
                 }
             }
+            ("POST", "/api/settings/desired") => match parse_json_body(&ctx.body) {
+                Ok(payload) => self.management_route("settings_desired", &payload),
+                Err(error) => json_response(400, &json!({"error": error.message})),
+            },
+            ("POST", "/api/settings/apply") => match parse_json_body(&ctx.body) {
+                Ok(payload) => self.management_route("settings_apply", &payload),
+                Err(error) => json_response(400, &json!({"error": error.message})),
+            },
+            ("POST", "/api/compose/preview") => match parse_json_body(&ctx.body) {
+                Ok(payload) => self.management_route("compose_preview", &payload),
+                Err(error) => json_response(400, &json!({"error": error.message})),
+            },
+            ("POST", "/api/compose/check") => match parse_json_body(&ctx.body) {
+                Ok(payload) => self.management_route("compose_check", &payload),
+                Err(error) => json_response(400, &json!({"error": error.message})),
+            },
+            ("POST", "/api/contact-matches/decision") => match parse_json_body(&ctx.body) {
+                Ok(payload) => self.management_route("contact_decision", &payload),
+                Err(error) => json_response(400, &json!({"error": error.message})),
+            },
+            ("POST", "/api/crosslink-groups/decision") => match parse_json_body(&ctx.body) {
+                Ok(payload) => self.management_route("crosslink_decision", &payload),
+                Err(error) => json_response(400, &json!({"error": error.message})),
+            },
+            ("POST", "/api/multimodal/capture") => match parse_json_body(&ctx.body) {
+                Ok(payload) => match self.call_tool("multimodal_capture", &payload) {
+                    Ok(body) => json_response(201, &management_value(&body)),
+                    Err(error) => json_response(400, &json!({"error": error})),
+                },
+                Err(error) => json_response(400, &json!({"error": error.message})),
+            },
+            ("POST", "/api/multimodal/index") => match parse_json_body(&ctx.body) {
+                Ok(payload) => match self.call_tool("multimodal_index", &payload) {
+                    Ok(body) => json_response(200, &management_value(&body)),
+                    Err(error) => json_response(400, &json!({"error": error})),
+                },
+                Err(error) => json_response(400, &json!({"error": error.message})),
+            },
+            ("POST", "/api/multimodal/search") => match parse_json_body(&ctx.body) {
+                Ok(payload) => match self.call_tool("multimodal_search", &payload) {
+                    Ok(body) => json_response(200, &management_value(&body)),
+                    Err(error) => json_response(400, &json!({"error": error})),
+                },
+                Err(error) => json_response(400, &json!({"error": error.message})),
+            },
             ("POST", "/api/proposal/validate") => {
                 let payload = match parse_json_body(&ctx.body) {
                     Ok(payload) => payload,
@@ -800,6 +914,31 @@ fn query_value(query: &HashMap<String, Vec<String>>, key: &str) -> Option<String
         .and_then(|values| values.first())
         .map(|value| value.trim().to_owned())
         .filter(|value| !value.is_empty())
+}
+
+fn management_value(body: &JsonObject) -> Value {
+    Value::Object(
+        body.iter()
+            .map(|(key, value)| (key.clone(), value.clone()))
+            .collect(),
+    )
+}
+
+fn management_query(
+    ctx: &HttpRequestContext,
+    default_workspace: &str,
+    keys: &[&str],
+) -> JsonObject {
+    let mut payload = JsonObject::from([(
+        "workspace_id".to_owned(),
+        Value::String(workspace_from_query(&ctx.query, default_workspace)),
+    )]);
+    for key in keys {
+        if let Some(value) = query_value(&ctx.query, key) {
+            payload.insert((*key).to_owned(), Value::String(value));
+        }
+    }
+    payload
 }
 
 /// Helper: resolve workspace_id from query params.

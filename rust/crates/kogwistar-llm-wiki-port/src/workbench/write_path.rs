@@ -23,6 +23,7 @@ use crate::lens_projection::{
 };
 use crate::models::JsonObject;
 
+use super::management::{InMemoryWorkbenchManagement, ManagementError};
 use super::workbench_http::WorkbenchApi;
 
 const DEFAULT_GRAPH_SPACE: &str = "default";
@@ -52,12 +53,44 @@ fn request_for_workspace(workspace_id: &str) -> SemanticLensRequest {
 /// Rust workbench write path backed by the in-memory CLI runtime.
 pub struct InMemoryWorkbenchWritePath {
     runtime: Arc<Mutex<InMemoryCliRuntime>>,
+    management: Mutex<InMemoryWorkbenchManagement>,
 }
 
 impl InMemoryWorkbenchWritePath {
     /// Build a write path over one shared in-memory runtime.
     pub fn new(runtime: Arc<Mutex<InMemoryCliRuntime>>) -> Self {
-        Self { runtime }
+        Self {
+            runtime,
+            management: Mutex::new(InMemoryWorkbenchManagement::default()),
+        }
+    }
+
+    pub fn with_management_config(
+        mut self,
+        settings_path: Option<std::path::PathBuf>,
+        model_catalog: Option<Value>,
+    ) -> Self {
+        self.management
+            .get_mut()
+            .expect("management lock poisoned")
+            .configure(settings_path, model_catalog);
+        self
+    }
+
+    pub fn seed_management(&self, operation: &str, payload: Value) {
+        let payload = payload
+            .as_object()
+            .map(|items| {
+                items
+                    .iter()
+                    .map(|(key, value)| (key.clone(), value.clone()))
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.management
+            .lock()
+            .expect("management lock poisoned")
+            .seed(operation, payload);
     }
 
     /// Resolve the bounded lens snapshot for one workspace.
@@ -96,6 +129,17 @@ impl WorkbenchApi for InMemoryWorkbenchWritePath {
         body.insert("node_grounding".to_owned(), Value::Bool(true));
         body.insert("edge_grounding".to_owned(), Value::Bool(true));
         body
+    }
+
+    fn management(
+        &self,
+        operation: &str,
+        payload: &JsonObject,
+    ) -> Result<JsonObject, ManagementError> {
+        self.management
+            .lock()
+            .expect("management lock poisoned")
+            .dispatch(operation, payload)
     }
 
     fn submit_interaction(&self, payload: &JsonObject) -> Result<JsonObject, String> {
