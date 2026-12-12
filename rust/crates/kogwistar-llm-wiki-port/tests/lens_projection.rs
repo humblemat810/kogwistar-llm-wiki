@@ -267,3 +267,62 @@ fn default_retrieval_status_is_graph() {
     assert_eq!(status.mode, "graph");
     assert!(!status.semantic_available);
 }
+
+#[test]
+fn validate_edit_proposal_rejects_edge_evidence_when_no_edges_in_lens() {
+    // Snapshot with only nodes, no edges - edge evidence is fail-closed rejected.
+    let req = base_request();
+    let snap = project_bounded(&req, vec![node("n1")], vec![], 0);
+    let proposal = json!({
+        "lens_id": snap.lens_id,
+        "source_watermark": snap.source_watermark,
+        "target_ids": ["n1"],
+        "evidence_ids": ["edge-1"],
+        "operation": "no_change",
+    });
+    let val = validate_edit_proposal(&snap, &proposal);
+    assert!(!val.accepted);
+    assert_eq!(val.reason, "evidence_not_in_scoped_lens");
+}
+
+#[test]
+fn validate_edit_proposal_accepts_edge_evidence_when_edge_in_lens() {
+    // Snapshot with an edge - edge evidence in lens is accepted.
+    let mut req = base_request();
+    req.max_edges = 10;
+    let edges = vec![edge("e1")];
+    let snap = project_bounded(&req, vec![node("n1")], edges, 0);
+    let proposal = json!({
+        "lens_id": snap.lens_id,
+        "source_watermark": snap.source_watermark,
+        "target_ids": ["n1", "e1"],
+        "evidence_ids": ["e1"],
+        "operation": "no_change",
+    });
+    let val = validate_edit_proposal(&snap, &proposal);
+    assert!(val.accepted);
+    assert_eq!(val.reason, "ready_for_explicit_confirmation");
+}
+
+#[test]
+fn validate_edit_proposal_accepts_hyperedge_evidence_when_hyperedge_in_lens() {
+    // Snapshot with a hyperedge - hyperedge evidence in lens is accepted.
+    let mut req = base_request();
+    req.max_edges = 10;
+    let mut he = edge("h1");
+    he.source_ids = vec!["a".to_owned(), "b".to_owned()];
+    he.target_ids = vec!["c".to_owned()];
+    assert!(is_hyperedge(&he));
+    let snap = project_bounded(&req, vec![], vec![he], 0);
+    assert_eq!(snap.hyperedges.len(), 1);
+    let proposal = json!({
+        "lens_id": snap.lens_id,
+        "source_watermark": snap.source_watermark,
+        "target_ids": ["h1"],
+        "evidence_ids": ["h1"],
+        "operation": "no_change",
+    });
+    let val = validate_edit_proposal(&snap, &proposal);
+    assert!(val.accepted);
+    assert_eq!(val.reason, "ready_for_explicit_confirmation");
+}
