@@ -5,8 +5,10 @@ from __future__ import annotations
 import json
 import re
 from collections import defaultdict
+from typing import Literal
 
 from kogwistar.engine_core.models import Edge, Node
+from kogwistar.provenance import ProvenanceViewV1
 from kogwistar_obsidian_sink.core.models import ProjectionEntity, SemanticRelationship
 
 from ..configuration.workspace import GraphSpace, WorkspaceNamespaces
@@ -14,6 +16,12 @@ from ..models import NamespaceEngines, ProjectionSnapshot
 from ..parsing.parse_views import ParseViewResolver
 from ..policies.rules import LlmWikiPolicies
 from ..utils import _temporary_namespace
+from .provenance import (
+    build_provenance_view as _build_provenance_view,
+)
+from .provenance import (
+    sanitize_projection_entity,
+)
 
 
 class ProjectionSnapshotMixin:
@@ -119,6 +127,7 @@ class ProjectionSnapshotMixin:
 
         return ProjectionSnapshot(
             entities=[
+                sanitize_projection_entity(
                 ProjectionEntity(
                     kg_id=str(node.id),
                     title=str(node.label),
@@ -130,9 +139,51 @@ class ProjectionSnapshotMixin:
                     relation=getattr(node, "relation", None),
                     relationships=list(relationships_by_source.get(str(node.id), [])),
                     body=str(node.summary),
+                    ),
+                    visible_ids=visible_ids,
                 )
                 for node in visible_nodes
             ]
+        )
+
+    def build_provenance_view(
+        self,
+        workspace_id: str,
+        root_id: str,
+        *,
+        principal_id: str,
+        view: Literal["internal", "external"] = "external",
+        graph_spaces: list[GraphSpace | str] | None = None,
+        max_depth: int = 8,
+        max_steps: int = 64,
+        require_complete: bool = False,
+    ) -> ProvenanceViewV1:
+        requested_spaces = self._normalize_graph_spaces(graph_spaces)
+        ns = WorkspaceNamespaces(workspace_id)
+        namespaces = [self._namespace_for_graph_space(ns, graph_space) for graph_space in requested_spaces]
+        resolver = ParseViewResolver(self.engines.conversation.meta_sqlite, workspace_id=workspace_id)
+        nodes = self._read_workspace_nodes(
+            workspace_id=workspace_id,
+            namespaces=namespaces,
+            graph_spaces=[space.value for space in requested_spaces],
+        )
+        nodes = [node for node in nodes if self._is_active_artifact(node, resolver)]
+        edges = self._read_workspace_edges(
+            workspace_id=workspace_id,
+            namespaces=namespaces,
+            graph_spaces=[space.value for space in requested_spaces],
+        )
+        edges = [edge for edge in edges if self._is_active_artifact(edge, resolver)]
+        return _build_provenance_view(
+            nodes=nodes,
+            edges=edges,
+            root_id=root_id,
+            principal_id=principal_id,
+            view=view,
+            workspace_id=workspace_id,
+            max_depth=max_depth,
+            max_steps=max_steps,
+            require_complete=require_complete,
         )
 
     @staticmethod

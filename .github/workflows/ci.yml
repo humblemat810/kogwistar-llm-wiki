@@ -19,8 +19,8 @@ env:
   # aligned with the revisions used by publish-dockerhub.yml.
   # The pinned core carries the browser-readiness work and the Python and
   # PGlite parity test the browser proof job runs.
-  KOGWISTAR_REVISION: b153c9818bf4bfa4e31de2f8d75f78993764c247
-  KG_DOC_PARSER_REVISION: 89809f07c3f1b95fbe41f8fce7931585ab19598a
+  KOGWISTAR_REVISION: e9673aa70ec933d1f4a8d33b35d31322329d4011
+  KG_DOC_PARSER_REVISION: cd068ee031737fd93000491692eaaf9913dc6509
   OBSIDIAN_SINK_REVISION: 7e741ad6978eee999dfef80c4146a67189e70e6f
   OBSIDIAN_SOURCE_REVISION: 9af1f445511a668f11d5d4c4b29452ea92e4f727
 
@@ -627,3 +627,4 @@ jobs:
         env:
           PGLITE_DSN: postgresql://postgres:postgres@127.0.0.1:5432/postgres
         run: python -m pytest tests/core/test_pglite_python_parity.py -q -p no:cacheprovider
+
