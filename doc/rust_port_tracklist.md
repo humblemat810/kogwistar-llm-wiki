@@ -21,7 +21,7 @@ Python fallback contracts live in src/kogwistar_llm_wiki/. Each Rust slice mirro
 | M7 | Version bump + publish new package to PyPI so downstream can pip install | done |
 | M9 | End-to-end Rust CLI + MCP server pathway: command parser, dispatch contracts, MCP tool registry/auth/transport, daemon/longrun/otel support | done |
 | M11 | Remaining Python-only contracts: parsing durable I/O, maintenance migration, daemons supervision, workbench HTTP/API/background, embeddings remote I/O, configuration bearer/JWT, cli runtime, agent host + MCP server, container entrypoint, otel, projections worker_impl | done |
-| M13 | Rust workbench HTTP route parity: durable interaction queue and proposal write path | in progress | T13.1-T13.5 and T13.7 done; T13.6 (remaining management routes) is still open. |
+| M13 | Rust workbench HTTP route parity: durable interaction queue and proposal write path | done | T13.1-T13.7 done; CI run `49044284869` passes all management, MCP, Python, Rust, and interop gates. |
 
 ## Fine working tracklist
 
@@ -58,11 +58,12 @@ Each tasklet: ID | description | Rust file(s) | test gate | status
 
 | M12 | Container MCP server, tracing parity, CI Docker matrix | done |
 
-### M13 — Rust workbench HTTP route parity (in progress)
+### M13 — Rust workbench HTTP route parity (done)
 
 - T13.1 | durable interaction queue: `POST /api/interactions` (202) and `GET /api/interactions` (200/404/400) | workbench/write_path.rs, workbench/workbench_http.rs | Rust test: `workbench::write_path::tests::http_interaction_routes_round_trip`, `::http_interaction_route_requires_query_parameters`, `::http_interaction_route_reports_not_found` | done
 - T13.2 | proposal write path: `POST /api/proposal/validate` and `POST /api/proposal/confirm` with Python-shaped accepted/requires_confirmation/reason/lens_id bodies | workbench/write_path.rs | Rust test: `::validate_proposal_rejects_invalid_request`, `::validate_proposal_rejects_stale_lens_id`, `::validate_proposal_accepts_no_change_for_the_current_lens`, `::confirm_proposal_requires_an_interaction_id`, `::confirm_proposal_rejects_an_unknown_interaction`, `::confirm_proposal_marks_the_interaction_confirmed` | done
 - T13.3 | fail-closed defaults so a Rust runtime without a write path never mutates or silently falls back | workbench/workbench_http.rs | Rust test: `::http_write_path_routes_fail_closed_without_a_write_path` | done
 - T13.4 | write-path capability reporting so clients can distinguish "out of scope" from "this runtime cannot represent that evidence" | workbench/workbench_http.rs, workbench/write_path.rs | Rust test: `::write_path_capabilities_report_node_only_grounding`; `/api/capabilities` carries `write_path` on both Python and Rust | done
 - T13.5 | edge/hyperedge lens producer so a grounded Rust proposal can cite edge evidence | lens_projection.rs, cli_runtime.rs, workbench/write_path.rs | `::validate_proposal_accepts_edge_evidence_for_an_ingested_edge`, `::validate_proposal_accepts_hyperedge_evidence_for_an_ingested_hyperedge`, `::write_path_capabilities_report_edge_grounding`, and `--test cli_runtime lens_edges_survive_the_runtime_snapshot_round_trip` | done — edges use the Python 80/12 edge/hyperedge budgets and survive snapshot reopen |
+- T13.6 | remaining management routes: staged/redacted settings and health, model discovery, Compose preview/check, address book and contact decisions, crosslink review, and multimodal capture/index/status/search | workbench/management.rs, workbench/workbench_http.rs, binary.rs | `--test workbench_management` 4/4 including fail-closed defaults, cursor/version checks, and all five surfaces; Docker `::test_management_routes_are_live`; CI run `49044284869` | done — settings persistence, confirmation/version guards, stable cursors, and existing multimodal gateway reuse are wired through CLI/container |
 - T13.7 | wire the Rust workbench HTTP listener into the Rust CLI and container entrypoint | binary.rs, Dockerfile.rust | `binary::tests::workbench_binary_serves_the_real_write_path`; Docker `tests/integration/test_rust_mcp_container.py` 9/9 including `::test_workbench_write_path_routes_are_live` | done — `workbench`/`serve` use the real write path and the Rust container exposes 8765 alongside MCP 8780 |
