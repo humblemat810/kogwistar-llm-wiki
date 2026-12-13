@@ -115,14 +115,11 @@ The first application slice is implemented without a Kogwistar source change:
   `POST /api/proposal/validate`, and `POST /api/proposal/confirm` are
   served by the Rust HTTP transport and fail closed when no Rust write path
   is configured. `/api/capabilities` reports the write-path grounding scope
-  on both runtimes: the Python path grounds node and edge evidence, while the
-  Rust path is currently **node-scoped** and reports `edge_grounding: false`.
-  The Rust routes are also a library surface for now: the Rust CLI
-  `workbench` command returns a server contract instead of starting a
-  listener, and the Rust container serves only the MCP transport. The
-  remaining Python-only routes, the missing Rust edge/hyperedge lens
-  producer, and the runtime wiring are tracked in
-  `doc/rust_port_tracklist.md`.
+  on both runtimes: Python and Rust ground node, edge, and hyperedge
+  evidence. The Rust CLI and container now start the real Workbench HTTP
+  listener and expose the durable management and write routes alongside the
+  MCP transport. Unconfigured adapters still fail closed. The detailed M13
+  implementation and test gates are tracked in `doc/rust_port_tracklist.md`.
 
 The browser package is intentionally not an HTTP server. The included
 `workbench` command is the local/default host; another host may expose the same

@@ -1,5 +1,33 @@
 ﻿# Changelog
 
+## [0.7.0] - 2026-12-13
+
+### Added
+- Complete the Rust Workbench HTTP parity milestone (M13, 7/7): durable interaction queue, proposal validation/confirmation, edge and hyperedge lens grounding, durable management decisions, provider settings, Compose projection, source-map-aware multimodal capture, and live CLI/container HTTP wiring.
+- Propagate W3C trace context across the Python API, MCP boundary, and Rust runtime while retaining the existing `X-Trace-Id` compatibility path.
+- Add shared Rust observability and portable memory crates, including an OTLP/HTTP exporter usable from native and browser-compatible runtimes.
+- Add safe provenance projection views that separate visible derived-artifact metadata from source disclosure and relationship properties.
+- Restore the Workbench ADR pack with diagrams and UI references, and record the native/WASM runtime compatibility audit in `doc/wasm_runtime_compatibility_audit.md`.
+
+### Changed
+- Bumped version from 0.6.0 to 0.7.0 (minor: additive runtime and workbench capabilities; the Python authority path remains supported).
+- Moved the browser workbench application layer to the sibling `kogwistar-wasm-workbench` repository while retaining the reusable Rust memory and observability crates in this repository.
+- Aligned CI with the published Kogwistar 0.8.4 release and the parser revision that matches the 0.8.4 contract stack.
+- Made the interop Compose service assertion independent of Docker Compose output ordering without weakening the exact service-set contract.
+
+### Compatibility
+- Python remains the default authority path; Rust MCP and Workbench paths reuse the same graph, ACL, provenance, lifecycle, event, and transaction semantics.
+- Rust Workbench now exposes live management and write routes, including edge/hyperedge-grounded proposals; unconfigured adapters still fail closed.
+- Browser execution is owned by `kogwistar-wasm-workbench`. WASI compilation and browser execution remain separate claims, and no duplicate browser graph implementation is shipped here.
+
+### CI / Verification
+- Release PR CI run `49092789567` passed all 12 jobs, including Rust format/clippy/tests, CPython 3.12-3.14, PyPy 3.11, Python lint, MCP Python/Rust containers, and the 10-test interop MCP/trace gate.
+- Rust Workbench M13 is closed at 7/7 with the Rust, Python, container, management, and interop gates green.
+- Release metadata unit baseline: `tests/unit/test_pypi_release.py` and `tests/unit/test_packaging_dependencies.py` passed 7/7 before the version edit.
+- Post-change local release gate: version verification passed, release metadata tests passed 7/7, the sdist and wheel passed `twine check`, and Rust fmt/Clippy plus 759/759 workspace tests passed.
+
+[0.7.0]: https://github.com/humblemat810/kogwistar-llm-wiki/releases/tag/v0.7.0
+
 ## [0.6.0] - 2026-12-03
 
 ### Added
