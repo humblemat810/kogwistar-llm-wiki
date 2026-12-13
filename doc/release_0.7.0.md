@@ -15,6 +15,10 @@ The Rust crates remain internal implementation crates and are not published as
 separate PyPI distributions. The user-facing release version is the Python
 package version in `pyproject.toml`.
 
+Dependency metadata follow-up: version 0.7.1 raises the parser and sink lower
+bounds after their matching Kogwistar 0.8.4 releases were published. The 0.7.0
+runtime behavior is unchanged.
+
 ## Highlights
 
 ### Rust Workbench parity
