@@ -53,7 +53,7 @@ def _structured(response: dict[str, Any]) -> dict[str, Any]:
 class TestInteropMcpContainer:
     def test_compose_declares_only_python_and_rust_runtimes(self, interop_containers):
         services = _compose("config", "--services").stdout.split()
-        assert services == ["python-mcp", "rust-mcp"]
+        assert sorted(services) == ["python-mcp", "rust-mcp"]
         python_env = _compose(
             "exec",
             "-T",
