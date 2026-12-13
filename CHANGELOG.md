@@ -21,7 +21,8 @@
 - Browser execution is owned by `kogwistar-wasm-workbench`. WASI compilation and browser execution remain separate claims, and no duplicate browser graph implementation is shipped here.
 
 ### CI / Verification
-- Release PR CI run `49092789567` passed all 12 jobs, including Rust format/clippy/tests, CPython 3.12-3.14, PyPy 3.11, Python lint, MCP Python/Rust containers, and the 10-test interop MCP/trace gate.
+- Pre-release baseline CI run `49092789567` passed all 12 jobs, including Rust format/clippy/tests, CPython 3.12-3.14, PyPy 3.11, Python lint, MCP Python/Rust containers, and the 10-test interop MCP/trace gate.
+- Release PR #69 CI run `49100170731` passed all 12 jobs with the same Rust, Python, PyPy, lint, MCP container, interop, and PGlite browser-proof gates.
 - Rust Workbench M13 is closed at 7/7 with the Rust, Python, container, management, and interop gates green.
 - Release metadata unit baseline: `tests/unit/test_pypi_release.py` and `tests/unit/test_packaging_dependencies.py` passed 7/7 before the version edit.
 - Post-change local release gate: version verification passed, release metadata tests passed 7/7, the sdist and wheel passed `twine check`, and Rust fmt/Clippy plus 759/759 workspace tests passed.
