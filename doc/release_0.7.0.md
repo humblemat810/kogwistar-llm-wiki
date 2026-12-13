@@ -104,8 +104,8 @@ PyPI and Docker Hub publication workflows.
 ## Publication Artifacts
 
 - PyPI source distribution and wheel for `kogwistar-llm-wiki==0.7.0`
-- Docker Hub `kogwistar-llm-wiki:0.7.0`, `0.7`, and `latest`
-- Docker Hub `kogwistar-llm-wiki:all-0.7.0`, `all-0.7`, and `all`
+- Docker Hub `kogwistar-llm-wiki:v0.7.0`, `v0.7`, and `latest`
+- Docker Hub `kogwistar-llm-wiki:all-v0.7.0`, `all-v0.7`, and `all`
 - GitHub release `v0.7.0` with this document and the changelog entry
 
 ## Known Boundaries
