@@ -76,8 +76,12 @@ Baseline evidence before the version edit:
 - Version gate failed as expected because `pyproject.toml` still reported
   `0.6.0`.
 - Release metadata tests passed 7/7.
-- PR #68 CI run `49092789567` passed all 12 jobs, including the 10-test interop
-  MCP/trace container gate and the Rust format, Clippy, and test job.
+- Pre-release baseline PR #68 CI run `49092789567` passed all 12 jobs,
+  including the 10-test interop MCP/trace container gate and the Rust format,
+  Clippy, and test job.
+- Release PR #69 CI run `49100170731` passed all 12 jobs, including the
+  PGlite browser proof and every Python, Rust, MCP container, interop, lint,
+  and resource-report gate.
 
 Post-change local evidence:
 
