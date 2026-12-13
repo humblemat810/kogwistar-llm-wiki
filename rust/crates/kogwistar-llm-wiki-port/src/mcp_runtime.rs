@@ -1,4 +1,5 @@
 use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -9,7 +10,7 @@ use crate::cli_runtime::{CliRuntimeError, InMemoryCliRuntime};
 use crate::configuration::identity::LlmWikiIdentity;
 use crate::llm_client::LlmClient;
 use crate::mcp_server::{McpCallContext, McpGateway, McpServerError};
-use crate::models::{IngestPipelineRequest, ProvenancePolicy};
+use crate::models::{IngestPipelineRequest, JsonObject, ProvenancePolicy};
 use crate::multimodal_projection::{
     embed_pending, FakeMultimodalEncoder, InMemoryMultimodalProjectionStore, MultimodalEncoder,
     MultimodalSourceUnit, SourceModality,
@@ -159,11 +160,111 @@ fn to_json_object(value: &Value) -> Option<BTreeMap<String, Value>> {
     })
 }
 
+fn multimodal_source_key(workspace_id: &str, source_id: &str, source_revision_id: &str) -> String {
+    format!("{workspace_id}\u{1f}{source_id}\u{1f}{source_revision_id}")
+}
+
+fn validate_multimodal_unit(
+    unit: &MultimodalSourceUnit,
+    source_map: &JsonObject,
+) -> Result<(), String> {
+    for (key, actual) in [
+        ("workspace_id", unit.workspace_id.as_str()),
+        ("source_id", unit.source_id.as_deref().unwrap_or("")),
+        (
+            "source_revision_id",
+            unit.source_revision_id.as_deref().unwrap_or(""),
+        ),
+    ] {
+        if source_map.get(key).and_then(Value::as_str) != Some(actual) {
+            return Err(format!("authoritative source map mismatch: {key}"));
+        }
+    }
+    let namespace = unit
+        .source_namespace
+        .as_deref()
+        .unwrap_or(&unit.workspace_id);
+    let namespace_authorized = source_map.get("source_namespace").and_then(Value::as_str)
+        == Some(namespace)
+        || source_map
+            .get("authorized_namespaces")
+            .and_then(Value::as_array)
+            .is_some_and(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|item| item == namespace)
+            });
+    if !namespace_authorized {
+        return Err("source namespace is not authorized for this workspace".to_owned());
+    }
+    if unit.modality == SourceModality::Text {
+        let raw_text = source_map
+            .get("raw_text")
+            .and_then(Value::as_str)
+            .ok_or_else(|| "text projection requires source map text".to_owned())?;
+        let locator = unit
+            .locator
+            .as_ref()
+            .ok_or_else(|| "text projection requires a bounded source map span".to_owned())?;
+        let start = locator
+            .get("start_char")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "invalid text range".to_owned())? as usize;
+        let end = locator
+            .get("end_char")
+            .and_then(Value::as_u64)
+            .ok_or_else(|| "invalid text range".to_owned())? as usize;
+        if start > end
+            || end > raw_text.chars().count()
+            || unit.text.as_deref()
+                != Some(
+                    raw_text
+                        .chars()
+                        .skip(start)
+                        .take(end - start)
+                        .collect::<String>()
+                        .as_str(),
+                )
+        {
+            return Err("multimodal text does not match the source map span".to_owned());
+        }
+        let expected_digest = source_map
+            .get("source_digest")
+            .and_then(Value::as_str)
+            .unwrap_or("");
+        if expected_digest != format!("{:x}", Sha256::digest(raw_text.as_bytes())) {
+            return Err("multimodal source digest does not match the source map".to_owned());
+        }
+    }
+    let expected_ref = source_map
+        .get("content_ref")
+        .and_then(Value::as_str)
+        .unwrap_or("");
+    if !expected_ref.is_empty() && unit.content_ref.as_deref() != Some(expected_ref) {
+        return Err("multimodal asset reference does not match the source map".to_owned());
+    }
+    if unit.modality != SourceModality::Text {
+        let expected_hash = source_map
+            .get("asset_sha256")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_lowercase();
+        if expected_hash.is_empty()
+            || unit.asset_sha256.as_deref().unwrap_or("").to_lowercase() != expected_hash
+        {
+            return Err("multimodal asset digest does not match the source map".to_owned());
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, Default)]
 pub struct InMemoryMcpGateway {
-    runtime: Mutex<InMemoryCliRuntime>,
+    runtime: Arc<Mutex<InMemoryCliRuntime>>,
     memory: Mutex<MemoryService>,
     multimodal: Mutex<InMemoryMultimodalProjectionStore>,
+    multimodal_source_maps: Mutex<BTreeMap<String, JsonObject>>,
     auth_required: bool,
     identity: Mutex<Option<crate::configuration::identity::LlmWikiIdentity>>,
     store_path: Option<PathBuf>,
@@ -173,11 +274,12 @@ pub struct InMemoryMcpGateway {
 impl InMemoryMcpGateway {
     pub fn new(runtime: InMemoryCliRuntime) -> Self {
         Self {
-            runtime: Mutex::new(runtime),
+            runtime: Arc::new(Mutex::new(runtime)),
             memory: Mutex::new(MemoryService::new(
                 MemoryServiceConfig::from_env_or_defaults(Some(true)),
             )),
             multimodal: Mutex::new(InMemoryMultimodalProjectionStore::default()),
+            multimodal_source_maps: Mutex::new(BTreeMap::new()),
             auth_required: false,
             identity: Mutex::new(None),
             store_path: None,
@@ -210,13 +312,63 @@ impl InMemoryMcpGateway {
         self
     }
 
+    pub fn shared_runtime(&self) -> Arc<Mutex<InMemoryCliRuntime>> {
+        Arc::clone(&self.runtime)
+    }
+
+    pub fn register_multimodal_source_map(&self, payload: Value) -> Result<(), String> {
+        let source_map =
+            to_json_object(&payload).ok_or_else(|| "source map must be an object".to_owned())?;
+        for key in ["workspace_id", "source_id", "source_revision_id"] {
+            if source_map
+                .get(key)
+                .and_then(Value::as_str)
+                .unwrap_or("")
+                .trim()
+                .is_empty()
+            {
+                return Err(format!("source map requires {key}"));
+            }
+        }
+        let key = multimodal_source_key(
+            source_map
+                .get("workspace_id")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            source_map
+                .get("source_id")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+            source_map
+                .get("source_revision_id")
+                .and_then(Value::as_str)
+                .unwrap_or(""),
+        );
+        self.multimodal_source_maps
+            .lock()
+            .expect("source map lock poisoned")
+            .insert(key, source_map);
+        Ok(())
+    }
+
+    fn has_multimodal_acl(&self, workspace_id: &str) -> bool {
+        self.multimodal_source_maps
+            .lock()
+            .expect("source map lock poisoned")
+            .values()
+            .any(|source_map| {
+                source_map.get("workspace_id").and_then(Value::as_str) == Some(workspace_id)
+            })
+    }
+
     pub fn new_with_llm_client(llm_client: Arc<dyn LlmClient>) -> InMemoryMcpGateway {
         InMemoryMcpGateway {
-            runtime: Mutex::new(InMemoryCliRuntime::default()),
+            runtime: Arc::new(Mutex::new(InMemoryCliRuntime::default())),
             memory: Mutex::new(MemoryService::new(
                 MemoryServiceConfig::from_env_or_defaults(Some(true)),
             )),
             multimodal: Mutex::new(InMemoryMultimodalProjectionStore::default()),
+            multimodal_source_maps: Mutex::new(BTreeMap::new()),
             auth_required: false,
             identity: Mutex::new(None),
             store_path: None,
@@ -229,11 +381,12 @@ impl InMemoryMcpGateway {
         runtime: InMemoryCliRuntime,
     ) -> InMemoryMcpGateway {
         InMemoryMcpGateway {
-            runtime: Mutex::new(runtime),
+            runtime: Arc::new(Mutex::new(runtime)),
             memory: Mutex::new(MemoryService::new(
                 MemoryServiceConfig::from_env_or_defaults(Some(true)),
             )),
             multimodal: Mutex::new(InMemoryMultimodalProjectionStore::default()),
+            multimodal_source_maps: Mutex::new(BTreeMap::new()),
             auth_required: false,
             identity: Mutex::new(None),
             store_path: None,
@@ -609,6 +762,70 @@ impl InMemoryMcpGateway {
                             "multimodal_capture units must be an array".to_owned(),
                         )
                     })?;
+                if units.is_empty() || units.len() > 100 {
+                    return Err(McpServerError::Gateway(
+                        "multimodal_capture requires between 1 and 100 units".to_owned(),
+                    ));
+                }
+                let source_maps = self
+                    .multimodal_source_maps
+                    .lock()
+                    .expect("source map lock poisoned");
+                let mut validated_units = Vec::new();
+                for (index, item) in units.iter().enumerate() {
+                    let obj = item.as_object().ok_or_else(|| {
+                        McpServerError::Gateway("multimodal unit must be an object".to_owned())
+                    })?;
+                    if obj.contains_key("embedding_reference") {
+                        return Err(McpServerError::Gateway(
+                            "embedding_reference is host-generated and cannot be supplied"
+                                .to_owned(),
+                        ));
+                    }
+                    let unit_workspace = opt_str_from_obj(obj, "workspace_id").unwrap_or_default();
+                    if unit_workspace != workspace_id {
+                        return Err(McpServerError::Gateway(
+                            "multimodal unit belongs to a different workspace".to_owned(),
+                        ));
+                    }
+                    let source_id = opt_str_from_obj(obj, "source_id").unwrap_or_default();
+                    let source_revision_id =
+                        opt_str_from_obj(obj, "source_revision_id").unwrap_or_default();
+                    if source_id.is_empty() || source_revision_id.is_empty() {
+                        return Err(McpServerError::Gateway(
+                            "multimodal unit requires source_id and source_revision_id".to_owned(),
+                        ));
+                    }
+                    let key = multimodal_source_key(&workspace_id, &source_id, &source_revision_id);
+                    let source_map = source_maps.get(&key).ok_or_else(|| {
+                        McpServerError::Gateway(
+                            "authoritative source map revision is unavailable".to_owned(),
+                        )
+                    })?;
+                    let view_id =
+                        opt_str_from_obj(obj, "view_id").unwrap_or_else(|| format!("unit-{index}"));
+                    let modality = modality_from_str(
+                        opt_str_from_obj(obj, "modality")
+                            .as_deref()
+                            .unwrap_or("text"),
+                    );
+                    let mut unit = MultimodalSourceUnit::new(&view_id, &workspace_id, modality);
+                    unit.content_ref = opt_str_from_obj(obj, "content_ref");
+                    unit.asset_sha256 = opt_str_from_obj(obj, "asset_sha256");
+                    unit.text = opt_str_from_obj(obj, "text");
+                    unit.source_id = Some(source_id);
+                    unit.source_revision_id = Some(source_revision_id);
+                    unit.source_namespace = opt_str_from_obj(obj, "source_namespace");
+                    unit.locator = obj.get("locator").cloned();
+                    unit.metadata = obj
+                        .get("metadata")
+                        .and_then(Value::as_object)
+                        .cloned()
+                        .unwrap_or_default();
+                    validate_multimodal_unit(&unit, source_map).map_err(McpServerError::Gateway)?;
+                    validated_units.push(unit);
+                }
+                drop(source_maps);
                 let mut store = self
                     .multimodal
                     .lock()
@@ -616,28 +833,12 @@ impl InMemoryMcpGateway {
                 let encoder = FakeMultimodalEncoder;
                 let profile = encoder.profile();
                 let mut captured = 0usize;
-                for item in units {
-                    let obj = item.as_object().ok_or_else(|| {
-                        McpServerError::Gateway("multimodal unit must be an object".to_owned())
-                    })?;
-                    let view_id = opt_str_from_obj(obj, "view_id")
-                        .unwrap_or_else(|| format!("unit-{captured}"));
-                    let modality = modality_from_str(
-                        opt_str_from_obj(obj, "modality")
-                            .as_deref()
-                            .unwrap_or("text"),
-                    );
-                    let content_ref = opt_str_from_obj(obj, "content_ref");
-                    let mut unit = MultimodalSourceUnit::new(&view_id, &workspace_id, modality);
-                    unit.content_ref = content_ref;
-                    let embeddings =
-                        encoder
-                            .encode_documents(&[unit.clone()], None)
-                            .map_err(|error| {
-                                McpServerError::Gateway(format!(
-                                    "multimodal encoding failed: {error}"
-                                ))
-                            })?;
+                for unit in validated_units {
+                    let embeddings = encoder
+                        .encode_documents(std::slice::from_ref(&unit), None)
+                        .map_err(|error| {
+                            McpServerError::Gateway(format!("multimodal encoding failed: {error}"))
+                        })?;
                     let embedding = embeddings.into_iter().next().unwrap_or_default();
                     store
                         .upsert_embedding(&unit, embedding, profile)
@@ -648,12 +849,19 @@ impl InMemoryMcpGateway {
                 }
                 Ok(json!({
                     "command": "multimodal_capture",
+                    "status": "captured",
                     "workspace_id": workspace_id,
                     "captured": captured,
+                    "stage_counts": store.stage_counts(&workspace_id),
                 }))
             }
             "multimodal_index" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
+                if !self.has_multimodal_acl(&workspace_id) {
+                    return Err(McpServerError::Gateway(
+                        "multimodal projection is not authorized".to_owned(),
+                    ));
+                }
                 let batch_size = opt_usize(arguments, "batch_size");
                 let mut store = self
                     .multimodal
@@ -671,14 +879,23 @@ impl InMemoryMcpGateway {
                 })?;
                 Ok(json!({
                     "command": "multimodal_index",
+                    "status": "indexed",
                     "workspace_id": workspace_id,
                     "indexed": indexed,
+                    "embedded_count": indexed,
+                    "stage_counts": store.stage_counts(&workspace_id),
+                    "profile_fingerprint": FakeMultimodalEncoder.profile().fingerprint(),
                 }))
             }
             "multimodal_search" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
                 let query_text = opt_str(arguments, "query_text").unwrap_or_default();
                 let limit = opt_usize(arguments, "limit").unwrap_or(10);
+                if !self.has_multimodal_acl(&workspace_id) {
+                    return Ok(
+                        json!({"status": "degraded", "workspace_id": workspace_id, "reason": "source_authorization_not_configured", "hits": []}),
+                    );
+                }
                 let mut vector = [0.0f64, 0.0];
                 if !query_text.is_empty() {
                     let sum: u64 = query_text
@@ -694,16 +911,23 @@ impl InMemoryMcpGateway {
                 let hits = store.search(&vector, Some(&workspace_id), limit);
                 Ok(json!({
                     "command": "multimodal_search",
+                    "status": "ok",
                     "workspace_id": workspace_id,
                     "query_text": query_text,
                     "hits": hits
                         .iter()
-                        .map(|hit| json!({"view_id": hit.view_id, "score": hit.score}))
+                        .map(|hit| json!({"view_id": hit.view_id, "score": hit.score, "source_revision_id": hit.source_revision_id, "dereference_status": hit.dereference_status, "metadata": hit.metadata}))
                         .collect::<Vec<_>>(),
+                    "timing_ms": {"query_embedding": 0, "vector_search": 0, "reference_resolution": 0},
                 }))
             }
             "multimodal_status" => {
                 let workspace_id = req_str(arguments, "workspace_id")?;
+                if !self.has_multimodal_acl(&workspace_id) {
+                    return Err(McpServerError::Gateway(
+                        "multimodal projection is not authorized".to_owned(),
+                    ));
+                }
                 let store = self
                     .multimodal
                     .lock()
@@ -711,8 +935,12 @@ impl InMemoryMcpGateway {
                 let pending = store.pending_units(Some(&workspace_id)).len();
                 Ok(json!({
                     "command": "multimodal_status",
+                    "status": "ready",
                     "workspace_id": workspace_id,
                     "pending_units": pending,
+                    "readiness": {"ready": true},
+                    "profile": {"fingerprint": FakeMultimodalEncoder.profile().fingerprint(), "model": FakeMultimodalEncoder.profile().model, "dimension": FakeMultimodalEncoder.profile().dimension, "metric": FakeMultimodalEncoder.profile().metric.as_str()},
+                    "stage_counts": store.stage_counts(&workspace_id),
                 }))
             }
             "propose" => {

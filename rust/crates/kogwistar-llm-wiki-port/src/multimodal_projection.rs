@@ -1,4 +1,4 @@
-﻿/// Multimodal capture and projection contracts.
+/// Multimodal capture and projection contracts.
 ///
 /// Mirrors Python `SourceModality`contract `src/kogwistar_llm_wiki/embeddings/multimodal_projection.py`.
 use serde::{Deserialize, Serialize};
@@ -99,6 +99,14 @@ pub struct MultimodalSourceUnit {
     pub text: Option<String>,
     pub metadata: serde_json::Map<String, Value>,
     pub embedding_profile: Option<String>,
+    #[serde(default)]
+    pub source_id: Option<String>,
+    #[serde(default)]
+    pub source_revision_id: Option<String>,
+    #[serde(default)]
+    pub source_namespace: Option<String>,
+    #[serde(default)]
+    pub locator: Option<Value>,
 }
 
 impl MultimodalSourceUnit {
@@ -111,6 +119,10 @@ impl MultimodalSourceUnit {
             content_ref: None,
             asset_sha256: None,
             embedding_profile: None,
+            source_id: None,
+            source_revision_id: None,
+            source_namespace: None,
+            locator: None,
             text: None,
             metadata: Map::new(),
         }
@@ -169,6 +181,10 @@ pub struct MultimodalSearchHit {
     pub view_id: String,
     pub score: f64,
     pub metadata: BTreeMap<String, serde_json::Value>,
+    #[serde(default)]
+    pub source_revision_id: Option<String>,
+    #[serde(default)]
+    pub dereference_status: String,
 }
 
 /// Multimodal encoder: produces embedding sets for source units.
@@ -193,6 +209,7 @@ pub struct InMemoryMultimodalProjectionStore {
         Vec<Vec<f64>>,
         MultimodalEmbeddingProfile,
     )>,
+    indexed_view_ids: std::collections::BTreeSet<String>,
 }
 
 impl InMemoryMultimodalProjectionStore {
@@ -215,12 +232,33 @@ impl InMemoryMultimodalProjectionStore {
     pub fn pending_units(&self, workspace_id: Option<&str>) -> Vec<&MultimodalSourceUnit> {
         self.units
             .iter()
+            .filter(|(unit, _, _)| !self.indexed_view_ids.contains(&unit.view_id))
             .filter(|(unit, _, _)| match workspace_id {
                 Some(ws) => unit.workspace_id == ws,
                 None => true,
             })
             .map(|(unit, _, _)| unit)
             .collect()
+    }
+
+    pub fn stage_counts(&self, workspace_id: &str) -> Value {
+        let stage1 = self
+            .units
+            .iter()
+            .filter(|(unit, _, _)| unit.workspace_id == workspace_id)
+            .count();
+        let stage2 = self
+            .units
+            .iter()
+            .filter(|(unit, _, _)| {
+                unit.workspace_id == workspace_id && self.indexed_view_ids.contains(&unit.view_id)
+            })
+            .count();
+        serde_json::json!({"stage1": stage1, "stage2": stage2, "pending_stage2": stage1 - stage2})
+    }
+
+    pub fn mark_indexed(&mut self, view_ids: impl IntoIterator<Item = String>) {
+        self.indexed_view_ids.extend(view_ids);
     }
 
     #[must_use]
@@ -233,6 +271,7 @@ impl InMemoryMultimodalProjectionStore {
         let mut hits: Vec<(f64, &MultimodalSourceUnit)> = self
             .units
             .iter()
+            .filter(|(unit, _, _)| self.indexed_view_ids.contains(&unit.view_id))
             .filter(|(unit, _, _)| match workspace_id {
                 Some(ws) => unit.workspace_id == ws,
                 None => true,
@@ -251,6 +290,8 @@ impl InMemoryMultimodalProjectionStore {
                 view_id: unit.view_id.clone(),
                 score,
                 metadata: unit.metadata.clone().into_iter().collect(),
+                source_revision_id: unit.source_revision_id.clone(),
+                dereference_status: "unresolved".to_owned(),
             })
             .collect()
     }
@@ -297,7 +338,14 @@ pub fn embed_pending(
         ));
     }
     let units = store.pending_units(_workspace);
-    Ok(units.len())
+    let view_ids = units
+        .into_iter()
+        .take(max_units.unwrap_or(usize::MAX))
+        .map(|unit| unit.view_id.clone())
+        .collect::<Vec<_>>();
+    let count = view_ids.len();
+    store.mark_indexed(view_ids);
+    Ok(count)
 }
 pub struct FakeMultimodalEncoder;
 
@@ -460,6 +508,7 @@ mod tests {
         assert_eq!(pending.len(), 1);
         assert_eq!(pending[0].view_id, "view-1");
 
+        store.mark_indexed(["view-1".to_owned()]);
         let hits = store.search(&[1.0, 2.0], Some("ws-1"), 5);
         assert!(!hits.is_empty());
         assert_eq!(hits[0].view_id, "view-1");

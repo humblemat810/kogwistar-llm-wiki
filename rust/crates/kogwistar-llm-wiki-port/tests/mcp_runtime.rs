@@ -2,6 +2,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use kogwistar_llm_wiki_port::cli_runtime::InMemoryCliRuntime;
 use kogwistar_llm_wiki_port::llm_client::{LlmClient, LlmProviderError};
@@ -364,6 +365,10 @@ fn unknown_tool_is_rejected() {
 fn all_18_mcp_tools_are_dispatched_through_runtime() {
     let runtime = InMemoryCliRuntime::default();
     let gateway = InMemoryMcpGateway::new(runtime);
+    gateway.register_multimodal_source_map(json!({
+        "workspace_id": "ws", "source_namespace": "ws", "source_id": "source-1", "source_revision_id": "source-1@rev-1",
+        "raw_text": "a rabbit in a lecture", "source_digest": format!("{:x}", Sha256::digest(b"a rabbit in a lecture"))
+    })).unwrap();
     let specs = kogwistar_llm_wiki_port::mcp_server::tool_specs().unwrap();
     assert_eq!(
         specs.len(),
@@ -410,7 +415,7 @@ fn all_18_mcp_tools_are_dispatched_through_runtime() {
                 "confirmed": true,
             })
         } else if name == "multimodal_capture" {
-            json!({"workspace_id": "ws", "units": []})
+            json!({"workspace_id": "ws", "units": [{"view_id": "view-1", "workspace_id": "ws", "source_id": "source-1", "source_revision_id": "source-1@rev-1", "source_namespace": "ws", "modality": "text", "locator": {"start_char": 0, "end_char": 21}, "text": "a rabbit in a lecture"}]})
         } else {
             json!({"workspace_id": "ws"})
         };

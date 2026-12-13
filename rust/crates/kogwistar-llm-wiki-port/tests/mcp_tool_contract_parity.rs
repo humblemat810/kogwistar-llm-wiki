@@ -1,4 +1,5 @@
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use kogwistar_llm_wiki_port::cli_runtime::InMemoryCliRuntime;
 use kogwistar_llm_wiki_port::mcp_runtime::{tool_scope, InMemoryMcpGateway};
@@ -54,6 +55,10 @@ fn every_declared_tool_has_scope_classification() {
 #[test]
 fn every_supported_tool_dispatches_without_python() {
     let gateway = InMemoryMcpGateway::new(InMemoryCliRuntime::default());
+    gateway.register_multimodal_source_map(json!({
+        "workspace_id": "ws", "source_namespace": "ws", "source_id": "source-1", "source_revision_id": "source-1@rev-1",
+        "raw_text": "a rabbit in a lecture", "source_digest": format!("{:x}", Sha256::digest(b"a rabbit in a lecture"))
+    })).unwrap();
     let specs = tool_specs().expect("tool specs parse");
     let mut interaction_id = None;
 
@@ -93,6 +98,7 @@ fn unsupported_tool_fails_explicitly() {
 #[test]
 fn read_tools_return_data_and_write_tools_mutate() {
     let gateway = InMemoryMcpGateway::new(InMemoryCliRuntime::default());
+    gateway.register_multimodal_source_map(json!({"workspace_id": "parity-ws", "source_namespace": "parity-ws", "source_id": "source-1", "source_revision_id": "source-1@rev-1"})).unwrap();
 
     // Write: ingest
     let ingest = dispatch(
@@ -184,7 +190,9 @@ fn minimal_arguments(tool: &str) -> Value {
             "rationale": "parity rationale", "evidence": [{"kind": "source_span", "evidence_id": "e1"}],
         }}),
         "memory_review" => json!({"workspace_id": "ws"}),
-        "multimodal_capture" => json!({"workspace_id": "ws", "units": []}),
+        "multimodal_capture" => {
+            json!({"workspace_id": "ws", "units": [{"view_id": "view-1", "workspace_id": "ws", "source_id": "source-1", "source_revision_id": "source-1@rev-1", "source_namespace": "ws", "modality": "text", "locator": {"start_char": 0, "end_char": 21}, "text": "a rabbit in a lecture"}]})
+        }
         "multimodal_index" => json!({"workspace_id": "ws"}),
         "multimodal_search" => json!({"workspace_id": "ws", "query_text": "test"}),
         "multimodal_status" => json!({"workspace_id": "ws"}),

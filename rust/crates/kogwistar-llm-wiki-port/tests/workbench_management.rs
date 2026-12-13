@@ -5,13 +5,14 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
 use kogwistar_llm_wiki_port::cli_runtime::InMemoryCliRuntime;
 use kogwistar_llm_wiki_port::mcp_runtime::InMemoryMcpGateway;
 use kogwistar_llm_wiki_port::mcp_server::dispatch;
 use kogwistar_llm_wiki_port::models::JsonObject;
 use kogwistar_llm_wiki_port::workbench::workbench_http::{
-    create_workbench_server, AgentGateway, TelemetrySink, WorkbenchHttpAuth,
+    create_workbench_server, AgentGateway, TelemetrySink, WorkbenchApi, WorkbenchHttpAuth,
 };
 use kogwistar_llm_wiki_port::workbench::write_path::InMemoryWorkbenchWritePath;
 
@@ -76,12 +77,26 @@ fn api(settings_path: std::path::PathBuf) -> InMemoryWorkbenchWritePath {
         .with_management_config(Some(settings_path), Some(json!({"parser": ["gpt-test"]})))
 }
 
+fn object(value: Value) -> JsonObject {
+    value
+        .as_object()
+        .map(|items| {
+            items
+                .iter()
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn serve(api: InMemoryWorkbenchWritePath) -> u16 {
+    serve_with_gateway(api, Arc::new(InMemoryMcpGateway::default()))
+}
+
+fn serve_with_gateway(api: InMemoryWorkbenchWritePath, gateway: Arc<InMemoryMcpGateway>) -> u16 {
     let server = create_workbench_server(
         Arc::new(api),
-        Arc::new(Gateway {
-            inner: Arc::new(InMemoryMcpGateway::default()),
-        }),
+        Arc::new(Gateway { inner: gateway }),
         WorkbenchHttpAuth::default(),
         "127.0.0.1",
         0,
@@ -150,6 +165,15 @@ fn settings_models_and_compose_routes_are_live() {
     assert_eq!(status, 200);
     assert_eq!(preview["valid"], true);
     let yaml = preview["yaml"].as_str().expect("yaml").to_owned();
+    for required in [
+        "app-data-init:",
+        "KOGWISTAR_DATA_DIR",
+        "LLM_WIKI_AUTH_MODE",
+        "POSTGRES_PASSWORD",
+        "postgres_data:",
+    ] {
+        assert!(yaml.contains(required), "missing {required}");
+    }
     let (status, checked) = request(
         port,
         "POST",
@@ -158,6 +182,17 @@ fn settings_models_and_compose_routes_are_live() {
     );
     assert_eq!(status, 200);
     assert_eq!(checked["valid"], true);
+    let (status, optional) = request(
+        port,
+        "POST",
+        "/api/compose/preview",
+        Some(
+            json!({"workspace_id": "ws", "mode": "text-only", "with_otel": true, "with_oauth": true}),
+        ),
+    );
+    assert_eq!(status, 200);
+    assert!(optional["yaml"].as_str().unwrap().contains("grafana:"));
+    assert!(optional["yaml"].as_str().unwrap().contains("oauth:"));
 }
 
 #[test]
@@ -167,13 +202,15 @@ fn contact_and_crosslink_routes_enforce_confirmation_and_versions() {
     api.seed_management(
         "address_entry",
         json!({"entity_ids": ["a", "b"], "display_names": ["Person"], "contact_points": []}),
-    );
+    )
+    .unwrap();
     api.seed_management(
         "address_entry",
         json!({"entity_ids": ["c"], "display_names": ["Second"], "contact_points": []}),
-    );
-    api.seed_management("contact_candidate", json!({"candidate_key": "contact-match:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "entity_ids": ["a", "b"], "evidence_snapshot_id": "snapshot-1", "last_reconciled_evidence_version": 1}));
-    api.seed_management("crosslink_group", json!({"artifact_id": "group-1", "label": "Group", "summary": "Review", "metadata": {"version": 1}}));
+    )
+    .unwrap();
+    api.seed_management("contact_candidate", json!({"candidate_key": "contact-match:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "entity_ids": ["a", "b"], "evidence_snapshot_id": "snapshot-1", "last_reconciled_evidence_version": 1})).unwrap();
+    api.seed_management("crosslink_group", json!({"artifact_id": "group-1", "label": "Group", "summary": "Review", "metadata": {"version": 1}})).unwrap();
     let port = serve(api);
 
     let (status, address) = request(
@@ -254,15 +291,20 @@ fn contact_and_crosslink_routes_enforce_confirmation_and_versions() {
 #[test]
 fn multimodal_routes_reuse_the_gateway_projection_store() {
     let temp = tempfile::tempdir().unwrap();
-    let port = serve(api(temp.path().join("desired.json")));
+    let gateway = Arc::new(InMemoryMcpGateway::default());
+    gateway
+        .register_multimodal_source_map(multimodal_source_map())
+        .expect("source map");
+    let port = serve_with_gateway(api(temp.path().join("desired.json")), gateway);
     let (status, captured) = request(
         port,
         "POST",
         "/api/multimodal/capture",
-        Some(json!({"workspace_id": "ws", "units": [{"view_id": "view-1", "modality": "text"}]})),
+        Some(json!({"workspace_id": "ws", "units": [multimodal_unit()]})),
     );
     assert_eq!(status, 201);
-    assert_eq!(captured["captured"], 1);
+    assert_eq!(captured["status"], "captured");
+    assert_eq!(captured["stage_counts"]["pending_stage2"], 1);
     let (status, indexed) = request(
         port,
         "POST",
@@ -270,10 +312,13 @@ fn multimodal_routes_reuse_the_gateway_projection_store() {
         Some(json!({"workspace_id": "ws", "batch_size": 8})),
     );
     assert_eq!(status, 200);
-    assert_eq!(indexed["indexed"], 1);
+    assert_eq!(indexed["status"], "indexed");
+    assert_eq!(indexed["embedded_count"], 1);
+    assert_eq!(indexed["stage_counts"]["pending_stage2"], 0);
     let (status, health) = request(port, "GET", "/api/multimodal/status?workspace_id=ws", None);
     assert_eq!(status, 200);
-    assert_eq!(health["pending_units"], 1);
+    assert_eq!(health["status"], "ready");
+    assert_eq!(health["stage_counts"]["stage2"], 1);
     let (status, found) = request(
         port,
         "POST",
@@ -282,6 +327,79 @@ fn multimodal_routes_reuse_the_gateway_projection_store() {
     );
     assert_eq!(status, 200);
     assert!(found["hits"].is_array());
+    assert_eq!(found["hits"][0]["source_revision_id"], "source-1@rev-1");
+    assert_eq!(found["hits"][0]["dereference_status"], "unresolved");
+}
+
+fn multimodal_unit() -> Value {
+    json!({
+        "view_id": "view-1",
+        "workspace_id": "ws",
+        "source_id": "source-1",
+        "source_revision_id": "source-1@rev-1",
+        "source_namespace": "ws",
+        "modality": "text",
+        "locator": {"kind": "text_range", "start_char": 0, "end_char": 21},
+        "text": "a rabbit in a lecture"
+    })
+}
+
+fn multimodal_source_map() -> Value {
+    json!({
+        "workspace_id": "ws",
+        "source_namespace": "ws",
+        "source_id": "source-1",
+        "source_revision_id": "source-1@rev-1",
+        "raw_text": "a rabbit in a lecture",
+        "source_digest": format!("{:x}", Sha256::digest(b"a rabbit in a lecture")),
+        "content_ref": Value::Null,
+        "asset_sha256": Value::Null
+    })
+}
+
+#[test]
+fn multimodal_capture_fails_closed_without_an_authoritative_source_map() {
+    let temp = tempfile::tempdir().unwrap();
+    let port = serve(api(temp.path().join("desired.json")));
+    let (status, _) = request(
+        port,
+        "POST",
+        "/api/multimodal/capture",
+        Some(json!({"workspace_id": "ws", "units": [multimodal_unit()]})),
+    );
+    assert_eq!(status, 400);
+}
+
+#[test]
+fn management_decisions_survive_a_reload() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("desired.json");
+    let first = api(path.clone());
+    first.seed_management("contact_candidate", json!({"candidate_key": "contact-match:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "entity_ids": ["a", "b"], "evidence_snapshot_id": "snapshot-1", "last_reconciled_evidence_version": 1})).unwrap();
+    first.seed_management("crosslink_group", json!({"artifact_id": "group-1", "label": "Group", "summary": "Review", "metadata": {"version": 1}})).unwrap();
+    first.management("contact_decision", &object(json!({"workspace_id": "ws", "candidate_key": "contact-match:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "evidence_snapshot_id": "snapshot-1", "expected_evidence_version": 1, "decision": "same_entity", "confirmed": true}))).unwrap();
+    first.management("crosslink_decision", &object(json!({"workspace_id": "ws", "decisions": [{"artifact_id": "group-1", "decision": "approve", "expected_version": 1}]}))).unwrap();
+    drop(first);
+
+    let second = api(path);
+    assert_eq!(
+        second
+            .management("contact_matches", &object(json!({"workspace_id": "ws"})))
+            .unwrap()["results"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
+    assert_eq!(
+        second
+            .management("crosslink_pending", &object(json!({"workspace_id": "ws"})))
+            .unwrap()["groups"]
+            .as_array()
+            .unwrap()
+            .len(),
+        0
+    );
 }
 
 #[test]

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, Write};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 
@@ -95,6 +95,13 @@ impl Default for RuntimeWorkbenchApi {
 
 impl RuntimeWorkbenchApi {
     fn new(environment: &BTreeMap<String, String>) -> Self {
+        Self::new_with_gateway(environment, Arc::new(InMemoryMcpGateway::default()))
+    }
+
+    fn new_with_gateway(
+        environment: &BTreeMap<String, String>,
+        gateway: Arc<InMemoryMcpGateway>,
+    ) -> Self {
         let settings_path = environment
             .get("LLM_WIKI_SETTINGS_PATH")
             .map(std::path::PathBuf::from)
@@ -109,10 +116,9 @@ impl RuntimeWorkbenchApi {
             .get("LLM_WIKI_MODEL_CATALOG_JSON")
             .and_then(|raw| serde_json::from_str(raw).ok());
         Self {
-            write_path: InMemoryWorkbenchWritePath::new(Arc::new(Mutex::new(
-                InMemoryCliRuntime::default(),
-            )))
-            .with_management_config(settings_path, model_catalog),
+            write_path: InMemoryWorkbenchWritePath::new(gateway.shared_runtime())
+                .with_management_config(settings_path, model_catalog)
+                .with_management_environment(environment.clone()),
         }
     }
 }
@@ -222,7 +228,9 @@ pub fn run_cli_binary(
     ensure_resource_authorizer_supported(environment)?;
     if invocation.command == crate::cli::CliCommand::Workbench {
         let gateway = Arc::new(build_mcp_gateway(&invocation, environment)?);
-        let workbench_gateway = Arc::new(RuntimeWorkbenchGateway { gateway });
+        let workbench_gateway = Arc::new(RuntimeWorkbenchGateway {
+            gateway: Arc::clone(&gateway),
+        });
         let host = invocation.first_argument("host").unwrap_or("127.0.0.1");
         let port: u16 = invocation
             .first_argument("port")
@@ -230,7 +238,7 @@ pub fn run_cli_binary(
             .parse()
             .map_err(|_| CliRuntimeError::InvalidChoice("port", "invalid".into()))?;
         serve_workbench(
-            Arc::new(RuntimeWorkbenchApi::new(environment)),
+            Arc::new(RuntimeWorkbenchApi::new_with_gateway(environment, gateway)),
             workbench_gateway,
             WorkbenchHttpAuth::from_environment(environment).map_err(CliRuntimeError::Io)?,
             host,
@@ -251,7 +259,10 @@ pub fn run_cli_binary(
             .unwrap_or("8765")
             .parse()
             .map_err(|_| CliRuntimeError::InvalidChoice("port", "invalid".into()))?;
-        let workbench_api = Arc::new(RuntimeWorkbenchApi::new(environment));
+        let workbench_api = Arc::new(RuntimeWorkbenchApi::new_with_gateway(
+            environment,
+            Arc::clone(&gateway),
+        ));
         let workbench_auth =
             WorkbenchHttpAuth::from_environment(environment).map_err(CliRuntimeError::Io)?;
         let workbench_host = host.to_owned();
@@ -382,7 +393,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::lens_projection::{lens_id, RetrievalMode, SemanticLensRequest};
     use crate::workbench::workbench_http::create_workbench_server;
+    use crate::workbench::write_path::lens_node;
     use std::io::{Cursor, Read, Write};
     use std::net::TcpStream;
     use std::thread;
@@ -494,5 +507,73 @@ mod tests {
         );
         assert_eq!(status, 200);
         assert_eq!(stored["status"], "pending");
+    }
+
+    #[test]
+    fn workbench_api_shares_the_mcp_graph_runtime() {
+        let gateway = Arc::new(InMemoryMcpGateway::default());
+        let api = RuntimeWorkbenchApi::new_with_gateway(&BTreeMap::new(), Arc::clone(&gateway));
+        dispatch(
+            "ingest",
+            &json!({"workspace_id": "shared", "source_uri": "https://example.com/shared.md", "title": "Shared", "raw_text": "shared evidence"}),
+            gateway.as_ref(),
+        )
+        .expect("ingest");
+        let documents = gateway
+            .shared_runtime()
+            .lock()
+            .unwrap()
+            .workspace_documents("shared");
+        let node_id = lens_node(&documents[0].node, "shared").unwrap().id;
+        let mut lens_request = SemanticLensRequest::new(
+            "shared",
+            ["default"],
+            RetrievalMode::Auto,
+            40,
+            None,
+            false,
+            1,
+            Vec::new(),
+            Value::Null,
+        )
+        .unwrap();
+        lens_request.max_edges = 80;
+        lens_request.max_hyperedges = 12;
+        let payload: JsonObject = serde_json::from_value(json!({
+            "request": {"workspace_id": "shared"},
+            "proposal": {"lens_id": lens_id(&lens_request), "source_watermark": Value::Null, "operation": "update", "target_ids": [node_id.clone()], "evidence_ids": [node_id]}
+        })).unwrap();
+        assert_eq!(api.validate_proposal(&payload).unwrap()["accepted"], true);
+    }
+
+    #[test]
+    fn settings_snapshot_uses_the_injected_provider_environment() {
+        let environment = BTreeMap::from([
+            ("KOGWISTAR_PARSER_PROVIDER".to_owned(), "ollama".to_owned()),
+            (
+                "KOGWISTAR_PARSER_MODEL".to_owned(),
+                "configured-model".to_owned(),
+            ),
+            (
+                "KOGWISTAR_PARSER_BASE_URL".to_owned(),
+                "https://user:secret@example.com/models?token=secret".to_owned(),
+            ),
+            ("LLM_WIKI_OTEL_ENABLED".to_owned(), "true".to_owned()),
+        ]);
+        let api = RuntimeWorkbenchApi::new(&environment);
+        let snapshot = api
+            .management(
+                "settings",
+                &JsonObject::from([("workspace_id".to_owned(), Value::String("ws".to_owned()))]),
+            )
+            .unwrap();
+        assert_eq!(snapshot["effective"]["parser"]["provider"], "ollama");
+        assert_eq!(snapshot["effective"]["parser"]["model"], "configured-model");
+        assert_eq!(
+            snapshot["effective"]["parser"]["base_url"],
+            "https://example.com/models"
+        );
+        assert_eq!(snapshot["effective"]["otel"]["enabled"], true);
+        assert!(!serde_json::to_string(&snapshot).unwrap().contains("secret"));
     }
 }

@@ -10,6 +10,7 @@
 //! Runtime surface: the Rust CLI and container expose these routes through
 //! the workbench HTTP listener. See T13.7 in `doc/rust_port_tracklist.md`.
 
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value;
@@ -77,7 +78,15 @@ impl InMemoryWorkbenchWritePath {
         self
     }
 
-    pub fn seed_management(&self, operation: &str, payload: Value) {
+    pub fn with_management_environment(mut self, environment: BTreeMap<String, String>) -> Self {
+        self.management
+            .get_mut()
+            .expect("management lock poisoned")
+            .configure_environment(environment);
+        self
+    }
+
+    pub fn seed_management(&self, operation: &str, payload: Value) -> Result<(), ManagementError> {
         let payload = payload
             .as_object()
             .map(|items| {
@@ -90,7 +99,7 @@ impl InMemoryWorkbenchWritePath {
         self.management
             .lock()
             .expect("management lock poisoned")
-            .seed(operation, payload);
+            .seed(operation, payload)
     }
 
     /// Resolve the bounded lens snapshot for one workspace.

@@ -83,12 +83,15 @@ pub struct InMemoryWorkbenchManagement {
     desired: JsonObject,
     settings_path: Option<PathBuf>,
     model_catalog: Option<Value>,
+    environment: BTreeMap<String, String>,
     runtime_multimodal_enabled: Option<bool>,
     runtime_otel_enabled: Option<bool>,
     contact_candidates: Vec<JsonObject>,
+    contact_decisions: BTreeMap<String, JsonObject>,
     address_entries: Vec<JsonObject>,
     crosslink_groups: Vec<JsonObject>,
     crosslink_decisions: BTreeMap<String, JsonObject>,
+    persistent_loaded: bool,
 }
 
 impl InMemoryWorkbenchManagement {
@@ -97,13 +100,19 @@ impl InMemoryWorkbenchManagement {
         self.model_catalog = model_catalog;
     }
 
-    pub fn seed(&mut self, operation: &str, payload: JsonObject) {
+    pub fn configure_environment(&mut self, environment: BTreeMap<String, String>) {
+        self.environment = environment;
+    }
+
+    pub fn seed(&mut self, operation: &str, payload: JsonObject) -> Result<(), ManagementError> {
+        self.ensure_loaded()?;
         match operation {
             "address_entry" => self.address_entries.push(payload),
             "contact_candidate" => self.contact_candidates.push(payload),
             "crosslink_group" => self.crosslink_groups.push(payload),
             _ => {}
         }
+        self.save_persistent_state()
     }
 
     pub fn dispatch(
@@ -111,6 +120,7 @@ impl InMemoryWorkbenchManagement {
         operation: &str,
         payload: &JsonObject,
     ) -> Result<JsonObject, ManagementError> {
+        self.ensure_loaded()?;
         match operation {
             "settings" => self.settings_snapshot(string(payload, "workspace_id", "default")),
             "settings_health" => Ok(object(json!({
@@ -200,6 +210,82 @@ impl InMemoryWorkbenchManagement {
         }
     }
 
+    fn management_state_path(&self) -> Option<PathBuf> {
+        self.settings_path
+            .as_ref()
+            .map(|path| path.with_file_name("management.json"))
+    }
+
+    fn ensure_loaded(&mut self) -> Result<(), ManagementError> {
+        if self.persistent_loaded {
+            return Ok(());
+        }
+        if let Some(path) = self.management_state_path().filter(|path| path.exists()) {
+            let raw = std::fs::read_to_string(path).map_err(|error| invalid(error.to_string()))?;
+            let state: Value =
+                serde_json::from_str(&raw).map_err(|error| invalid(error.to_string()))?;
+            self.contact_candidates = state
+                .get("contact_candidates")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().map(|item| object(item.clone())).collect())
+                .unwrap_or_default();
+            self.contact_decisions = object(
+                state
+                    .get("contact_decisions")
+                    .cloned()
+                    .unwrap_or_else(|| json!({})),
+            )
+            .into_iter()
+            .map(|(key, value)| (key, object(value)))
+            .collect();
+            self.address_entries = state
+                .get("address_entries")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().map(|item| object(item.clone())).collect())
+                .unwrap_or_default();
+            self.crosslink_groups = state
+                .get("crosslink_groups")
+                .and_then(Value::as_array)
+                .map(|items| items.iter().map(|item| object(item.clone())).collect())
+                .unwrap_or_default();
+            self.crosslink_decisions = object(
+                state
+                    .get("crosslink_decisions")
+                    .cloned()
+                    .unwrap_or_else(|| json!({})),
+            )
+            .into_iter()
+            .map(|(key, value)| (key, object(value)))
+            .collect();
+        }
+        self.persistent_loaded = true;
+        Ok(())
+    }
+
+    fn save_persistent_state(&self) -> Result<(), ManagementError> {
+        let Some(path) = self.management_state_path() else {
+            return Ok(());
+        };
+        let parent = path.parent().unwrap_or_else(|| Path::new("."));
+        std::fs::create_dir_all(parent).map_err(|error| invalid(error.to_string()))?;
+        let mut temporary =
+            tempfile::NamedTempFile::new_in(parent).map_err(|error| invalid(error.to_string()))?;
+        let state = json!({
+            "version": 1,
+            "contact_candidates": self.contact_candidates,
+            "contact_decisions": self.contact_decisions,
+            "address_entries": self.address_entries,
+            "crosslink_groups": self.crosslink_groups,
+            "crosslink_decisions": self.crosslink_decisions,
+        });
+        serde_json::to_writer_pretty(&mut temporary, &state)
+            .map_err(|error| invalid(error.to_string()))?;
+        temporary
+            .persist(path)
+            .map_err(|error| invalid(error.error.to_string()))?;
+        Ok(())
+    }
+
     fn load_desired(&self) -> Result<JsonObject, ManagementError> {
         let Some(path) = &self.settings_path else {
             return Ok(self.desired.clone());
@@ -233,6 +319,21 @@ impl InMemoryWorkbenchManagement {
 
     fn settings_snapshot(&self, workspace_id: &str) -> Result<JsonObject, ManagementError> {
         let desired = self.load_desired()?;
+        let parser = crate::providers::resolve_parser_provider_settings(&self.environment);
+        let maintenance =
+            crate::providers::resolve_maintenance_provider_settings(&self.environment, false)
+                .map(|settings| settings.parser)
+                .unwrap_or_else(|_| parser.parser.clone());
+        let data_dir = self
+            .environment
+            .get("KOGWISTAR_DATA_DIR")
+            .cloned()
+            .or_else(|| {
+                self.settings_path
+                    .as_ref()
+                    .and_then(|path| path.parent())
+                    .map(|path| path.to_string_lossy().into_owned())
+            });
         let pending = desired.keys().cloned().collect::<Vec<_>>();
         let live = [
             "multimodal_enabled",
@@ -252,17 +353,17 @@ impl InMemoryWorkbenchManagement {
             "version": 1,
             "effective": {
                 "workspace_id": workspace_id,
-                "backend": "inmemory",
-                "data_dir": self.settings_path.as_ref().and_then(|path| path.parent()).map(|path| path.to_string_lossy()),
-                "parser": {"provider": "deterministic", "model": "default", "base_url": ""},
-                "maintenance": {"provider": "deterministic", "model": "default", "enabled": true},
+                "backend": self.environment.get("KOGWISTAR_VECTOR_BACKEND").map(String::as_str).unwrap_or("inmemory"),
+                "data_dir": data_dir,
+                "parser": {"provider": parser.parser.provider, "model": parser.parser.model, "base_url": safe_endpoint(parser.parser.base_url.as_deref().unwrap_or("")), "temperature": parser.parser.temperature},
+                "maintenance": {"provider": maintenance.provider, "model": maintenance.model, "base_url": safe_endpoint(maintenance.base_url.as_deref().unwrap_or("")), "temperature": maintenance.temperature, "enabled": self.environment.get("LLM_WIKI_MAINTENANCE_ENABLED").map(String::as_str).unwrap_or("true") != "false"},
                 "embeddings": {},
-                "multimodal": {"enabled": self.runtime_multimodal_enabled.unwrap_or(false), "configured": true},
-                "otel": {"enabled": self.runtime_otel_enabled.unwrap_or(false)},
+                "multimodal": {"enabled": self.runtime_multimodal_enabled.unwrap_or_else(|| self.environment.contains_key("LLM_WIKI_EMBEDDING_SERVICE_URL") || self.environment.contains_key("LLM_WIKI_EMBEDDING_VLLM_URL")), "configured": self.environment.contains_key("LLM_WIKI_EMBEDDING_SERVICE_URL") || self.environment.contains_key("LLM_WIKI_EMBEDDING_VLLM_URL")},
+                "otel": {"enabled": self.runtime_otel_enabled.unwrap_or_else(|| self.environment.get("LLM_WIKI_OTEL_ENABLED").is_some_and(|value| matches!(value.as_str(), "1" | "true" | "yes")))},
                 "codex_memory": {"enabled": desired.get("codex_memory_enabled").and_then(Value::as_bool).unwrap_or(true), "raw_transcripts": false}
             },
             "desired": desired,
-            "components": {},
+            "components": {"multimodal_embedding": {"state": if self.runtime_multimodal_enabled.unwrap_or(false) { "up" } else { "disabled" }}, "otel": {"state": if self.runtime_otel_enabled.unwrap_or(false) { "up" } else { "disabled" }}},
             "pending_changes": pending,
             "restart_required": restart_required,
             "reembedding_required": reembedding_required,
@@ -489,8 +590,11 @@ impl InMemoryWorkbenchManagement {
             "decision_node_id".to_owned(),
             Value::String(decision_node_id.clone()),
         );
+        self.contact_decisions
+            .insert(candidate_key.to_owned(), event);
         self.contact_candidates
             .retain(|candidate| string(candidate, "candidate_key", "") != candidate_key);
+        self.save_persistent_state()?;
         Ok(object(
             json!({"status": "recorded", "workspace_id": workspace_id, "candidate_key": candidate_key, "evidence_snapshot_id": evidence_snapshot_id, "evidence_version": expected_version + 1, "decision": decision, "decision_node_id": decision_node_id, "patch_id": Value::Null, "patch_intent": "not_applied", "graph_patch_status": "not_applied"}),
         ))
@@ -542,6 +646,7 @@ impl InMemoryWorkbenchManagement {
                 .insert(decision.artifact_id.clone(), event);
             results.push(json!({"artifact_id": decision.artifact_id, "status": status, "decision": decision.decision, "error": Value::Null}));
         }
+        self.save_persistent_state()?;
         Ok(object(
             json!({"status": "ok", "workspace_id": workspace_id, "results": results}),
         ))
@@ -563,12 +668,128 @@ fn safe_endpoint(raw: &str) -> String {
 }
 
 fn render_compose(options: &ComposeOptions) -> String {
-    let database = if options.backend == "postgres" {
-        "  postgres:\n    image: postgres:18\n    healthcheck:\n      test: [\"CMD-SHELL\", \"pg_isready\"]\n"
+    let uses_postgres = options.backend == "postgres";
+    let embedding_backend = if options.embedding_backend == "auto" {
+        if options.mode == "gpu" {
+            "vllm"
+        } else {
+            "transformers"
+        }
     } else {
-        ""
+        options.embedding_backend.as_str()
     };
-    format!("services:\n  llm-wiki:\n    image: kogwistar-llm-wiki:local\n    environment:\n      KOGWISTAR_WORKSPACE: {}\n      KOGWISTAR_POSTGRES_DSN: postgresql://postgres:postgres@postgres:5432/postgres\n    healthcheck:\n      test: [\"CMD\", \"true\"]\n{}", options.workspace, database)
+    let mut lines = vec![
+        format!("name: {}", options.project_name),
+        "services:".to_owned(),
+    ];
+    if uses_postgres {
+        lines.extend([
+            "  postgres:".to_owned(),
+            "    image: pgvector/pgvector:pg17".to_owned(),
+            "    environment:".to_owned(),
+            "      POSTGRES_DB: llm_wiki".to_owned(),
+            "      POSTGRES_USER: llm_wiki".to_owned(),
+            "      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}".to_owned(),
+            "    volumes: [postgres_data:/var/lib/postgresql/data]".to_owned(),
+            "    healthcheck:".to_owned(),
+            "      test: [\"CMD-SHELL\", \"pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB\"]"
+                .to_owned(),
+            "      interval: 5s".to_owned(),
+            "      timeout: 5s".to_owned(),
+            "      retries: 12".to_owned(),
+        ]);
+    }
+    lines.extend([
+        "  app-data-init:".to_owned(),
+        "    build: {context: ., dockerfile: Dockerfile}".to_owned(),
+        "    image: ${LLM_WIKI_IMAGE:-kogwistar-llm-wiki:local}".to_owned(),
+        "    user: \"0:0\"".to_owned(),
+        "    entrypoint: [/bin/sh, -c]".to_owned(),
+        "    command: ['mkdir -p /var/lib/llm-wiki/conversation /var/lib/llm-wiki/knowledge /var/lib/llm-wiki/wisdom /var/lib/llm-wiki/workflow /var/lib/llm-wiki/logs /var/lib/llm-wiki/parser-cache /var/lib/llm-wiki/kogwistar-cache && chown -R 10001:10001 /var/lib/llm-wiki']".to_owned(),
+        "    volumes: [app_data:/var/lib/llm-wiki]".to_owned(),
+        "    restart: \"no\"".to_owned(),
+        "  llm-wiki:".to_owned(),
+        "    build: {context: ., dockerfile: Dockerfile}".to_owned(),
+        "    image: ${LLM_WIKI_IMAGE:-kogwistar-llm-wiki:local}".to_owned(),
+        "    depends_on:".to_owned(),
+        "      app-data-init: {condition: service_completed_successfully}".to_owned(),
+    ]);
+    if uses_postgres {
+        lines.push("      postgres: {condition: service_healthy}".to_owned());
+    }
+    lines.extend([
+        "    environment:".to_owned(),
+        "      KOGWISTAR_DATA_DIR: /var/lib/llm-wiki".to_owned(),
+        format!("      KOGWISTAR_VECTOR_BACKEND: {}", options.backend),
+        format!("      LLM_WIKI_WORKSPACE: {}", options.workspace),
+        format!("      LLM_WIKI_AUTH_MODE: \"{}\"", options.auth_mode),
+        format!("      LLM_WIKI_AUTH_REQUIRED: \"${{LLM_WIKI_AUTH_REQUIRED:-{}}}\"", options.auth_mode != "disabled"),
+        "      LLM_WIKI_API_TOKEN: \"${LLM_WIKI_API_TOKEN:-}\"".to_owned(),
+        "      KOGWISTAR_PARSER_PROVIDER: ${KOGWISTAR_PARSER_PROVIDER:-ollama}".to_owned(),
+        "      KOGWISTAR_PARSER_MODEL: ${KOGWISTAR_PARSER_MODEL:-gemma4:e2b}".to_owned(),
+        "      KOGWISTAR_MAINTENANCE_PROVIDER: ${KOGWISTAR_MAINTENANCE_PROVIDER:-ollama}".to_owned(),
+        "      KOGWISTAR_MAINTENANCE_MODEL: ${KOGWISTAR_MAINTENANCE_MODEL:-gemma4:e2b}".to_owned(),
+        format!("      LLM_WIKI_OTEL_ENABLED: \"${{LLM_WIKI_OTEL_ENABLED:-{}}}\"", options.with_otel),
+        "    volumes: [app_data:/var/lib/llm-wiki]".to_owned(),
+        "    ports: ['127.0.0.1:${LLM_WIKI_REST_PORT:-8765}:8765', '127.0.0.1:${LLM_WIKI_MCP_PORT:-8780}:8780']".to_owned(),
+        "    healthcheck: {test: ['CMD', 'true']}".to_owned(),
+    ]);
+    if uses_postgres {
+        lines.push("      KOGWISTAR_POSTGRES_DSN: postgresql+psycopg://llm_wiki:${POSTGRES_PASSWORD}@postgres:5432/llm_wiki".to_owned());
+    }
+    if options.mode != "text-only" {
+        let embedding_url = if embedding_backend == "vllm" {
+            "http://embedding:8000"
+        } else {
+            "http://embedding:8790"
+        };
+        lines.extend([
+            format!("      LLM_WIKI_EMBEDDING_SERVICE_URL: {embedding_url}"),
+            format!("      LLM_WIKI_MULTIMODAL_MODEL_REVISION: {}", options.model_revision),
+            format!("      LLM_WIKI_MULTIMODAL_DIMENSION: {}", options.embedding_dimension),
+            format!("      LLM_WIKI_EMBEDDING_MAX_MODEL_LEN: {}", options.embedding_max_model_len),
+            format!("      LLM_WIKI_EMBEDDING_CROP_TOKEN_BUDGET: {}", options.embedding_crop_token_budget),
+            "  embedding:".to_owned(),
+            if embedding_backend == "vllm" { "    image: ${LLM_WIKI_EMBEDDING_VLLM_IMAGE}".to_owned() } else { "    build: {context: ., dockerfile: Dockerfile.embedding-service}".to_owned() },
+            format!("    environment: {{LLM_WIKI_MULTIMODAL_MODEL_REVISION: {}, LLM_WIKI_MULTIMODAL_DIMENSION: {}}}", options.model_revision, options.embedding_dimension),
+            "    healthcheck: {test: ['CMD', 'true']}".to_owned(),
+        ]);
+        if options.mode == "gpu" {
+            lines.push("    deploy: {resources: {reservations: {devices: [{driver: nvidia, count: 1, capabilities: [gpu]}]}}}".to_owned());
+        }
+    }
+    if options.with_otel {
+        lines.extend([
+            "  otel-collector:".to_owned(),
+            "    image: otel/opentelemetry-collector-contrib:latest".to_owned(),
+            "    profiles: [otel]".to_owned(),
+            "  grafana:".to_owned(),
+            "    image: grafana/grafana:latest".to_owned(),
+            "    profiles: [otel]".to_owned(),
+            "    ports: ['127.0.0.1:${GRAFANA_PORT:-3000}:3000']".to_owned(),
+        ]);
+    }
+    if options.with_oauth {
+        lines.extend([
+            "  oauth:".to_owned(),
+            "    image: ghcr.io/navikt/mock-oauth2-server:2.2.1".to_owned(),
+            "    profiles: [oauth]".to_owned(),
+            "    expose: ['8080']".to_owned(),
+        ]);
+    }
+    lines.extend(["volumes:".to_owned(), "  app_data:".to_owned()]);
+    if uses_postgres {
+        lines.push("  postgres_data:".to_owned());
+    }
+    if options.mode != "text-only" {
+        lines.push(if embedding_backend == "vllm" {
+            "  embedding_vllm_hf_cache:".to_owned()
+        } else {
+            "  embedding_hf_cache:".to_owned()
+        });
+    }
+    lines.push(String::new());
+    lines.join("\n")
 }
 
 fn paginate(
