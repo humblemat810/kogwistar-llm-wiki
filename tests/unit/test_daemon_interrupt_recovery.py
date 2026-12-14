@@ -4,6 +4,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from kogwistar_llm_wiki.configuration.identity import durable_storage_namespace_context
 from kogwistar_llm_wiki.configuration.workspace import WorkspaceNamespaces
 from kogwistar_llm_wiki.daemon import MaintenanceDaemon, ProjectionDaemon
 from kogwistar_llm_wiki.ingest_pipeline import (
@@ -43,9 +44,7 @@ def test_maintenance_daemon_startup_repairs_missing_lane_projection_rows(tmp_pat
     pipeline.run(_request())
 
     ns = WorkspaceNamespaces("demo")
-    durable_namespace = str(
-        getattr(engines.conversation, "namespace", "conversation") or "conversation"
-    )
+    durable_namespace = ns.conv_bg
     assert (
         engines.conversation.meta_sqlite.clear_projected_lane_messages(
             durable_namespace
@@ -69,18 +68,18 @@ def test_maintenance_daemon_startup_repairs_missing_lane_projection_rows(tmp_pat
     ] == ["kogwistar-llm-wiki:demo:maintenance_daemon"]
 
     repaired = {item.namespace: item for item in recovery.repaired_lane_projections}
-    assert repaired[durable_namespace].repaired_count == 1
-    assert repaired[ns.conv_bg].repaired_count == 0
+    assert repaired[ns.conv_bg].repaired_count == 1
     assert repaired[ns.conv_fg].repaired_count == 0
 
     daemon._worker.process_pending_jobs("demo")
 
-    maintenance_rows = engines.conversation.list_projected_lane_messages(
-        inbox_id="inbox:worker:maintenance"
-    )
-    foreground_rows = engines.conversation.list_projected_lane_messages(
-        inbox_id="inbox:foreground"
-    )
+    with durable_storage_namespace_context(ns.conv_bg):
+        maintenance_rows = engines.conversation.list_projected_lane_messages(
+            inbox_id="inbox:worker:maintenance"
+        )
+        foreground_rows = engines.conversation.list_projected_lane_messages(
+            inbox_id="inbox:foreground"
+        )
     assert len(maintenance_rows) == 1
     assert maintenance_rows[0].status == "completed"
     assert len(foreground_rows) == 1
@@ -115,9 +114,7 @@ def test_projection_daemon_startup_recovery_is_bounded(tmp_path, monkeypatch):
     )
     manifest_before = meta.get_named_projection(ns.projection_manifest, "demo")
     assert manifest_before is not None
-    durable_namespace = str(
-        getattr(engines.conversation, "namespace", "conversation") or "conversation"
-    )
+    durable_namespace = ns.conv_bg
     assert meta.clear_projected_lane_messages(durable_namespace) == 1
 
     vault_root = tmp_path / "projection-vault"
@@ -152,7 +149,7 @@ def test_projection_daemon_startup_recovery_is_bounded(tmp_path, monkeypatch):
     assert manifest_surface.details["failed_count"] == 0
 
     repaired = {item.namespace: item for item in recovery.repaired_lane_projections}
-    assert repaired[durable_namespace].repaired_count == 1
+    assert repaired[ns.conv_bg].repaired_count == 1
     manifest_after = meta.get_named_projection(ns.projection_manifest, "demo")
     assert manifest_after == manifest_before
     assert not vault_root.exists()
@@ -195,9 +192,10 @@ def test_restart_after_interrupt_reclaims_expired_job_lease(tmp_path, monkeypatc
         status="DONE",
         limit=10,
     )
-    foreground_rows = restarted.conversation.list_projected_lane_messages(
-        inbox_id="inbox:foreground"
-    )
+    with durable_storage_namespace_context(ns.conv_bg):
+        foreground_rows = restarted.conversation.list_projected_lane_messages(
+            inbox_id="inbox:foreground"
+        )
     assert len(done_jobs) == 1
     assert len(foreground_rows) == 1
     assert foreground_rows[0].msg_type == "reply.maintenance.completed"

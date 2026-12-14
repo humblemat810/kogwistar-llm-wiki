@@ -31,7 +31,7 @@ if os.getenv("KOGWISTAR_LLM_WIKI_LONGRUN") == "1" or os.getenv("KOGWISTAR_LONGRU
 
 import pytest
 
-pytestmark = [pytest.mark.slow, pytest.mark.ci_full]
+pytestmark = [pytest.mark.slow, pytest.mark.ci_full, pytest.mark.longrun]
 
 from kg_doc_parser.workflow_ingest.page_index import parse_page_index_document
 from kg_doc_parser.workflow_ingest.providers import (

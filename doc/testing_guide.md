@@ -83,6 +83,10 @@ Docker/pgvector work. Keep required PR CI focused on regressions that can
 provide a fast, repeatable signal; use the full workflow for release and
 scheduled coverage.
 
+Real-provider tests remain excluded through the `llm_real` marker. Tests that
+use a fake provider or an attached fake payload remain part of the daily full
+suite and are not skipped merely because a real model credential is absent.
+
 ### Live PostgreSQL/pgvector Container
 
 The full CI provisions `pgvector/pgvector:pg17` as a GitHub Actions service

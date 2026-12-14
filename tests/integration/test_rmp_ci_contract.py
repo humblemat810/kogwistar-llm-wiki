@@ -7,7 +7,7 @@ import yaml
 
 WORKFLOW = Path(".github/workflows/ci.yml")
 FULL_WORKFLOW = Path(".github/workflows/ci-full.yml")
-CORE_REVISION = "e9673aa70ec933d1f4a8d33b35d31322329d4011"
+CORE_REVISION = "dfe9cdb994fac32d5be2638743edb5309882bd03"
 
 
 def _workflow() -> dict[str, object]:
@@ -127,6 +127,8 @@ def test_full_ci_provisions_pgvector_and_runs_explicit_container_gates() -> None
         for command in commands
         if "test-results/pytest-full.log" in command
     )
+    assert "not manual" in full_suite
+    assert "not llm_real" in full_suite
     assert "not docker" in full_suite
     assert "--ignore=tests/integration/test_postgres_acl_crosslink_profile.py" in full_suite
     assert "--ignore=tests/integration/test_profile_scoped_vector_backends.py" in full_suite

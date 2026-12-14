@@ -10,6 +10,7 @@ def test_root_package_uses_parser_published_distribution_name() -> None:
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
 
     dependencies = project["project"]["dependencies"]
+    assert "kogwistar>=0.8.5" in dependencies
     assert any(
         requirement.startswith("graph-knowledge-doc-parser")
         for requirement in dependencies
@@ -26,11 +27,11 @@ def test_root_package_uses_parser_published_distribution_name() -> None:
 def test_release_metadata_matches_current_wiki_version() -> None:
     root = Path(__file__).resolve().parents[2]
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    release_notes = (root / "doc" / "release_0.7.1.md").read_text(encoding="utf-8")
+    release_notes = (root / "doc" / "release_0.7.2.md").read_text(encoding="utf-8")
 
-    assert project["project"]["version"] == "0.7.1"
-    assert "# LLM-Wiki 0.7.1" in release_notes
-    assert "Release tag: `v0.7.1`" in release_notes
+    assert project["project"]["version"] == "0.7.2"
+    assert "# LLM-Wiki 0.7.2" in release_notes
+    assert "Release tag: `v0.7.2`" in release_notes
 
 
 def test_all_parser_checkout_workflows_use_the_published_parser_revision() -> None:
