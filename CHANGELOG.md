@@ -1,18 +1,40 @@
 ﻿# Changelog
 
+## [0.7.2] - 2026-12-14
+
+### Changed
+- Bumped version from 0.7.1 to 0.7.2 (patch: container-backed CI and dependency-floor correction; runtime behavior is otherwise unchanged).
+- Updated the Kogwistar floor to `0.8.5` and every CI/container checkout pin to the published Core 0.8.5 merge commit.
+- Made the daily full suite provision a real PostgreSQL/pgvector service, run the Docker-backed and live-vector gates explicitly, and keep each selected test in exactly one gate.
+
+### Fixed
+- Marked the long-run workflow module with `longrun` so opt-in probes no longer leak into the daily deterministic full suite.
+- Corrected daemon and lane-message tests to use the durable `ws:<workspace>:conv:bg` namespace instead of the legacy `"conversation"` namespace.
+- Corrected the knowledge-derivation regression to claim maintenance jobs through the production `jobs.claim` API so the worker receives the real queued payload.
+- Isolated PostgreSQL lane-message tests with a unique schema per test to prevent completed rows from contaminating later runs.
+- Required Core 0.8.5, which restores the Python SQLite/PostgreSQL lane-message projection primitives used by idempotent sends.
+
+### CI / Verification
+- The Docker-backed integration gate passed 24/24.
+- The live PostgreSQL/pgvector gate passed 3/3 after enabling the `vector` extension and probing a real vector distance.
+- The previously failing daemon, knowledge-derivation, and lane-message regression set passed 11/11.
+- Real-provider tests remain excluded by `llm_real`; fake-provider and attached fake-payload tests remain included in the daily full suite.
+
+[0.7.2]: https://github.com/humblemat810/kogwistar-llm-wiki/releases/tag/v0.7.2
+
 ## [0.7.1] - 2026-12-13
 
 ### Changed
 - Bumped version from 0.7.0 to 0.7.1 (patch: dependency metadata correction; runtime behavior is unchanged).
-- Raised the published dependency floors to `graph-knowledge-doc-parser>=0.2.24,<0.3` and `kogwistar-obsidian-sink>=0.2.5,<0.3`.
-- Published the matching sibling releases: KG Doc Parser 0.2.24 and Kogwistar Obsidian Sink 0.2.5, both aligned with Kogwistar 0.8.4.
+- Raised the published dependency floors to `graph-knowledge-doc-parser>=0.2.25,<0.3` and `kogwistar-obsidian-sink>=0.2.6,<0.3`.
+- Published the matching sibling releases: KG Doc Parser 0.2.25 and Kogwistar Obsidian Sink 0.2.6, both aligned with Kogwistar 0.8.5.
 
 ### Fixed
-- Prevented dependency resolvers from selecting older parser or sink releases that pin Kogwistar 0.8.1/0.8.2 while LLM-Wiki requires Kogwistar 0.8.4.
+- Prevented dependency resolvers from selecting older parser or sink releases that pin Kogwistar 0.8.1/0.8.2/0.8.4 while LLM-Wiki requires Kogwistar 0.8.5.
 - Made fresh-index installation deterministic across the Core, parser, sink, and LLM-Wiki package set.
 
 ### Verification
-- Release metadata tests passed 8/8, the 0.7.1 sdist and wheel passed `twine check`, and a fresh-index resolver selected Kogwistar 0.8.4, KG Doc Parser 0.2.24, and Obsidian Sink 0.2.5.
+- Release metadata tests passed 15/15, the 0.7.2 sdist and wheel passed `twine check`, and a fresh-index resolver selected Kogwistar 0.8.5, KG Doc Parser 0.2.25, and Obsidian Sink 0.2.6.
 
 [0.7.1]: https://github.com/humblemat810/kogwistar-llm-wiki/releases/tag/v0.7.1
 

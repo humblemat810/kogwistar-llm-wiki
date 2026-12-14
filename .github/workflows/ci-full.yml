@@ -9,15 +9,34 @@ permissions:
   contents: read
 
 env:
-  KOGWISTAR_REVISION: e9673aa70ec933d1f4a8d33b35d31322329d4011
-  KG_DOC_PARSER_REVISION: cd068ee031737fd93000491692eaaf9913dc6509
-  OBSIDIAN_SINK_REVISION: 7e741ad6978eee999dfef80c4146a67189e70e6f
+  KOGWISTAR_REVISION: dfe9cdb994fac32d5be2638743edb5309882bd03
+  KG_DOC_PARSER_REVISION: 92b8f80088a435d104c561d032b8390376c3a095
+  OBSIDIAN_SINK_REVISION: ec532fa332cb67955d59558d475a5fee35bab477
 
 jobs:
   full-python:
     name: Full Python suite
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
+    services:
+      postgres:
+        image: pgvector/pgvector:pg17
+        env:
+          POSTGRES_DB: kogwistar
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: kogwistar
+        ports:
+          - "5433:5432"
+        options: >-
+          --health-cmd "pg_isready -U postgres -d kogwistar"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 20
+          --health-start-period 5s
+    env:
+      LLM_WIKI_TEST_PG_DSN: postgresql+psycopg://postgres:kogwistar@127.0.0.1:5433/kogwistar
+      KOGWISTAR_TEST_PG_DSN: postgresql://postgres:kogwistar@127.0.0.1:5433/kogwistar
+      KOGWISTAR_LLM_WIKI_TEST_PG_DSN: postgresql://postgres:kogwistar@127.0.0.1:5433/kogwistar
     steps:
       - name: Checkout application
         uses: actions/checkout@v7
@@ -80,13 +99,49 @@ jobs:
             -e ".[test,otel,agent]"
           uv pip install --system -r requirements/ci-cpython.txt "chromadb>=0.6"
 
+      - name: Verify Docker and Compose are available
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker version
+          docker compose version
+
+      - name: Prepare the live pgvector test database
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/prepare_pgvector_test_db.py --dsn "$LLM_WIKI_TEST_PG_DSN"
+
+      - name: Run Docker-backed integration gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pytest \
+            tests/integration/test_python_mcp_container.py \
+            tests/integration/test_rust_mcp_container.py \
+            tests/integration/test_interop_mcp_container.py \
+            tests/integration/test_mcp_runtime_trace_parity.py \
+            -q -p no:cacheprovider \
+            --confcutdir=tests/integration --tb=short
+
+      - name: Run live pgvector integration gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pytest \
+            tests/integration/test_postgres_acl_crosslink_profile.py \
+            tests/integration/test_profile_scoped_vector_backends.py \
+            -q -p no:cacheprovider --tb=short
+
       - name: Run full deterministic suite
         shell: bash
         run: |
           set -euo pipefail
           mkdir -p test-results
           python -m pytest \
-            -m "not manual and not llm_real and not longrun and not requires_ollama" \
+            -m "not manual and not llm_real and not longrun and not requires_ollama and not docker" \
+            --ignore=tests/integration/test_postgres_acl_crosslink_profile.py \
+            --ignore=tests/integration/test_profile_scoped_vector_backends.py \
             tests -q --durations=25 --durations-min=0 \
             --junitxml test-results/junit-full.xml \
             -p no:cacheprovider 2>&1 | tee test-results/pytest-full.log

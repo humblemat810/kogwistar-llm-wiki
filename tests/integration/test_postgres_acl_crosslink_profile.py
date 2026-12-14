@@ -154,10 +154,11 @@ def test_postgres_acl_enabled_crosslink_preserves_matching_span_policies(
         assert expected[0] == "public"
         assert signature(policy("node", endpoint_ids[1])) == expected
         assert signature(policy("edge", edge_id)) == expected
-        grounding_id = f"{edge_id}::mention::0"
-        assert signature(policy("grounding", edge_id, grounding_id)) == expected
-        for span_index in range(2):
-            span_id = f"{grounding_id}::span::{span_index}"
+        grounding_ids, span_ids = engine.acl.usage_ids_for_item(edge)
+        assert len(grounding_ids) == 1
+        assert len(span_ids) == 2
+        assert signature(policy("grounding", edge_id, grounding_ids[0])) == expected
+        for span_id in span_ids:
             assert signature(policy("span", edge_id, span_id)) == expected
     finally:
         if engines is not None:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import uuid
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from kogwistar.runtime.runtime import WorkflowRuntime
 from kogwistar.server.auth_middleware import claims_ctx
 from kogwistar.server.chat_service import ChatRunService
 from kogwistar.server.run_registry import RunRegistry
+from sqlalchemy import create_engine, text
 
 from kogwistar_llm_wiki.configuration.identity import durable_storage_namespace_context
 from kogwistar_llm_wiki.configuration.workspace import WorkspaceNamespaces
@@ -84,9 +86,15 @@ def _build_namespace_engines(backend_name: str, tmp_path: Path):
         if not dsn:
             pytest.skip("KOGWISTAR_LLM_WIKI_TEST_PG_DSN not set")
         pytest.importorskip("pgvector")
+        schema = f"lane_test_{uuid.uuid4().hex}"
+        admin = create_engine(dsn, pool_pre_ping=True)
+        with admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{schema}"'))
+        admin.dispose()
         return build_postgres_namespace_engines(
             base_dir=tmp_path / "postgres",
             dsn=dsn,
+            schema=schema,
         )
     raise ValueError(f"Unsupported backend_name={backend_name!r}")
 
@@ -329,20 +337,23 @@ def test_worker_recovers_after_lane_message_projection_repair(tmp_path: Path, mo
     materialize_maintenance_designs(engines.workflow)
     pipeline.run(_request())
 
-    namespace = str(getattr(engines.conversation, "namespace", "default") or "default")
+    ns = WorkspaceNamespaces("demo")
+    namespace = ns.conv_bg
     assert engines.conversation.meta_sqlite.clear_projected_lane_messages(namespace) == 1
-    assert (
-        engines.conversation.list_projected_lane_messages(
-            inbox_id="inbox:worker:maintenance"
+    with durable_storage_namespace_context(namespace):
+        assert (
+            engines.conversation.list_projected_lane_messages(
+                inbox_id="inbox:worker:maintenance"
+            )
+            == []
         )
-        == []
-    )
 
     repair = engines.conversation.repair_lane_message_projection(namespace=namespace)
     assert repair.repaired_count == 1
-    repaired_rows = engines.conversation.list_projected_lane_messages(
-        inbox_id="inbox:worker:maintenance"
-    )
+    with durable_storage_namespace_context(namespace):
+        repaired_rows = engines.conversation.list_projected_lane_messages(
+            inbox_id="inbox:worker:maintenance"
+        )
     assert len(repaired_rows) == 1
     assert repaired_rows[0].status == "pending"
 
@@ -354,12 +365,13 @@ def test_worker_recovers_after_lane_message_projection_repair(tmp_path: Path, mo
     )
     worker.process_pending_jobs("demo")
 
-    maintenance_after = engines.conversation.list_projected_lane_messages(
-        inbox_id="inbox:worker:maintenance"
-    )
-    foreground_rows = engines.conversation.list_projected_lane_messages(
-        inbox_id="inbox:foreground"
-    )
+    with durable_storage_namespace_context(namespace):
+        maintenance_after = engines.conversation.list_projected_lane_messages(
+            inbox_id="inbox:worker:maintenance"
+        )
+        foreground_rows = engines.conversation.list_projected_lane_messages(
+            inbox_id="inbox:foreground"
+        )
     assert maintenance_after[0].status == "completed"
     assert len(foreground_rows) == 1
     assert foreground_rows[0].msg_type == "reply.maintenance.completed"

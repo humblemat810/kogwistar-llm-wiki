@@ -464,7 +464,7 @@ def test_execution_wisdom_derivation_uses_history_failures(pipeline, ingest_requ
         raise RuntimeError("history failure")
 
     failing_worker.resolver.register("distill")(mock_distill)
-    failed_jobs = engines.conversation.meta_sqlite.claim_index_jobs(
+    failed_jobs = engines.conversation.jobs.claim(
         limit=10,
         lease_seconds=60,
         namespace=ns.maintenance_jobs,

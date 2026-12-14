@@ -503,6 +503,7 @@ Full reference: [doc/cli_reference.md](doc/cli_reference.md)
 | [doc/pypy_3_12_compatibility_matrix.md](doc/pypy_3_12_compatibility_matrix.md) | Current PyPy dependency and native-boundary evidence ledger |
 | [doc/python_slots_memory_layout_plan.md](doc/python_slots_memory_layout_plan.md) | Measured Python object-layout optimization plan and benchmark protocol |
 | [doc/pypy_slots_validation_report.md](doc/pypy_slots_validation_report.md) | Current Python 3.12, PyPy, and slots validation evidence |
+| [doc/release_0.7.2.md](doc/release_0.7.2.md) | Version 0.7.2 container-backed full-suite and Core 0.8.5 release gates |
 | [doc/release_0.7.1.md](doc/release_0.7.1.md) | Version 0.7.1 dependency-floor correction and installability gate |
 | [doc/release_0.7.0.md](doc/release_0.7.0.md) | Version 0.7.0 Rust Workbench, trace, provenance, portability, and release gates |
 | [doc/release_0.4.1.md](doc/release_0.4.1.md) | Version 0.4.1 release notes, dependency pins, and verified CI gates |
