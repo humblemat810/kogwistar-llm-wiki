@@ -8,6 +8,8 @@ import yaml
 WORKFLOW = Path(".github/workflows/ci.yml")
 FULL_WORKFLOW = Path(".github/workflows/ci-full.yml")
 CORE_REVISION = "dfe9cdb994fac32d5be2638743edb5309882bd03"
+PARSER_REVISION = "92b8f80088a435d104c561d032b8390376c3a095"
+SINK_REVISION = "ec532fa332cb67955d59558d475a5fee35bab477"
 
 
 def _workflow() -> dict[str, object]:
@@ -48,6 +50,20 @@ def test_workflows_pin_the_bumped_kogwistar_core() -> None:
         content = path.read_text(encoding="utf-8")
         assert CORE_REVISION in content, path
         assert "9f36d88a8148e7a643fa72ca49f955228f17308d" not in content, path
+
+
+def test_workflows_pin_the_core_aligned_sibling_releases() -> None:
+    workflow_files = sorted(Path(".github/workflows").glob("*.yml"))
+    pinned_workflows = [
+        path
+        for path in workflow_files
+        if "KG_DOC_PARSER_REVISION" in path.read_text(encoding="utf-8")
+    ]
+    assert pinned_workflows
+    for path in pinned_workflows:
+        content = path.read_text(encoding="utf-8")
+        assert PARSER_REVISION in content, path
+        assert SINK_REVISION in content, path
 
 
 def test_ci_declares_reproducible_mcp_container_matrix() -> None:

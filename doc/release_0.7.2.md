@@ -6,6 +6,8 @@
 - Version: `0.7.2`
 - Release type: patch
 - Kogwistar floor: `0.8.5`
+- KG Doc Parser range: `0.2.25` to `<0.3`
+- Obsidian Sink range: `0.2.6` to `<0.3`
 - Daily full workflow: `.github/workflows/ci-full.yml`
 - Real-provider policy: excluded through `llm_real`; fake-provider tests remain
   included
@@ -44,6 +46,8 @@
   suite: 42/42 passed.
 - Core PostgreSQL Python/Rust lane-message oracle selectors passed in the Core
   release CI parity job.
+- The published dependency chain resolves Kogwistar 0.8.5, KG Doc Parser
+  0.2.25, and Obsidian Sink 0.2.6 without conflicting Core pins.
 
 The scheduled daily full workflow must be green before the `v0.7.2` tag is
 published.

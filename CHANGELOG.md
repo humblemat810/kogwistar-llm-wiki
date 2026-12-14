@@ -26,15 +26,15 @@
 
 ### Changed
 - Bumped version from 0.7.0 to 0.7.1 (patch: dependency metadata correction; runtime behavior is unchanged).
-- Raised the published dependency floors to `graph-knowledge-doc-parser>=0.2.24,<0.3` and `kogwistar-obsidian-sink>=0.2.5,<0.3`.
-- Published the matching sibling releases: KG Doc Parser 0.2.24 and Kogwistar Obsidian Sink 0.2.5, both aligned with Kogwistar 0.8.4.
+- Raised the published dependency floors to `graph-knowledge-doc-parser>=0.2.25,<0.3` and `kogwistar-obsidian-sink>=0.2.6,<0.3`.
+- Published the matching sibling releases: KG Doc Parser 0.2.25 and Kogwistar Obsidian Sink 0.2.6, both aligned with Kogwistar 0.8.5.
 
 ### Fixed
 - Prevented dependency resolvers from selecting older parser or sink releases that pin Kogwistar 0.8.1/0.8.2 while LLM-Wiki requires Kogwistar 0.8.4.
 - Made fresh-index installation deterministic across the Core, parser, sink, and LLM-Wiki package set.
 
 ### Verification
-- Release metadata tests passed 8/8, the 0.7.1 sdist and wheel passed `twine check`, and a fresh-index resolver selected Kogwistar 0.8.4, KG Doc Parser 0.2.24, and Obsidian Sink 0.2.5.
+- Release metadata tests passed 15/15, the 0.7.2 sdist and wheel passed `twine check`, and a fresh-index resolver selected Kogwistar 0.8.5, KG Doc Parser 0.2.25, and Obsidian Sink 0.2.6.
 
 [0.7.1]: https://github.com/humblemat810/kogwistar-llm-wiki/releases/tag/v0.7.1
 
