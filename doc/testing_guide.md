@@ -62,8 +62,9 @@ commits of the `kogwistar`, `kg-doc-parser`, and `kogwistar-obsidian-sink`
 sibling repositories. Its default Python job runs the `ci` marker while
 excluding `ci_full`; tests that use real providers are marked `manual`, and
 intentionally long tests are marked `slow`. The workflow runs Ruff and the
-vendored Rust workspace checks separately. Docker, live databases, Ollama,
-real LLM credentials, and GPU model tests remain opt-in.
+vendored Rust workspace checks separately. Required PR CI includes a focused
+Docker MCP matrix; the full workflow adds explicit Docker and live pgvector
+gates. Ollama, real LLM credentials, and GPU model tests remain opt-in.
 
 The Python job prints the slowest 25 tests using `--durations`, so a growing
 CI runtime is visible in the job log rather than hidden behind one total.
@@ -77,9 +78,44 @@ multi-step workflows and are materially slower than unit contracts.
 The excluded coverage is not deleted. `.github/workflows/ci-full.yml` runs the
 broader deterministic suite on CPython 3.13 every Sunday and through
 `workflow_dispatch`, including `ci_full` and `slow` tests while excluding only
-manual, real-provider, long-run, Ollama-dependent work. Keep required PR CI
-focused on regressions that can provide a fast, repeatable signal; use the full
-workflow for release and scheduled coverage.
+manual, real-provider, long-run, Ollama-dependent, and already-explicitly-run
+Docker/pgvector work. Keep required PR CI focused on regressions that can
+provide a fast, repeatable signal; use the full workflow for release and
+scheduled coverage.
+
+### Live PostgreSQL/pgvector Container
+
+The full CI provisions `pgvector/pgvector:pg17` as a GitHub Actions service
+container. It verifies Docker and Compose are available, enables the `vector`
+extension, executes a real vector-distance probe, and then runs the live
+pgvector ACL/profile integration tests. Docker-marked MCP tests run in their
+own explicit gate. The remaining deterministic suite excludes those already
+executed cases, so each selected test still runs once rather than being
+duplicated.
+
+Use the same service locally with the dedicated Compose file:
+
+```powershell
+docker compose -f compose.test-pgvector.yml up -d --wait
+$env:LLM_WIKI_TEST_PG_DSN = 'postgresql+psycopg://postgres:kogwistar@127.0.0.1:5433/kogwistar'
+$env:PYTHONPATH = "$PWD\src;$PWD\kogwistar;$PWD\kg-doc-parser;$PWD\kogwistar-obsidian-sink"
+python -m pip install "psycopg[binary]>=3.1" "pgvector>=0.3.6"
+python scripts\prepare_pgvector_test_db.py --dsn $env:LLM_WIKI_TEST_PG_DSN
+python -m pytest `
+  tests\integration\test_postgres_acl_crosslink_profile.py `
+  tests\integration\test_profile_scoped_vector_backends.py `
+  -q -p no:cacheprovider --tb=short
+```
+
+Stop and remove the disposable database when finished:
+
+```powershell
+docker compose -f compose.test-pgvector.yml down -v
+```
+
+Set `KOGWISTAR_TEST_PG_PORT` before `up` to use a different host port. The
+Compose database is intentionally ephemeral; do not point it at a persistent
+production database.
 
 ### Per-Test Resource Reports
 
