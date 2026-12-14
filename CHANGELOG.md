@@ -30,7 +30,7 @@
 - Published the matching sibling releases: KG Doc Parser 0.2.25 and Kogwistar Obsidian Sink 0.2.6, both aligned with Kogwistar 0.8.5.
 
 ### Fixed
-- Prevented dependency resolvers from selecting older parser or sink releases that pin Kogwistar 0.8.1/0.8.2 while LLM-Wiki requires Kogwistar 0.8.4.
+- Prevented dependency resolvers from selecting older parser or sink releases that pin Kogwistar 0.8.1/0.8.2/0.8.4 while LLM-Wiki requires Kogwistar 0.8.5.
 - Made fresh-index installation deterministic across the Core, parser, sink, and LLM-Wiki package set.
 
 ### Verification
