@@ -1,5 +1,18 @@
 ﻿# Changelog
 
+## [0.7.3] - 2026-12-20
+
+### Changed
+- Bumped version from 0.7.2 to 0.7.3 (patch: downstream dependency alignment; runtime behavior is otherwise unchanged).
+- Updated the Kogwistar floor to `0.8.6`, KG Doc Parser to `0.2.26`, and Obsidian Sink to `0.2.7`.
+- Adopted the Kogwistar 0.8.6 ACL scope-matching fix for unset and exact workspace and graph-space values.
+
+### Verification
+- Kogwistar 0.8.6, KG Doc Parser 0.2.26, and Obsidian Sink 0.2.7 have been published.
+- Packaging dependency, release metadata, and PyPy profile tests were updated for the aligned dependency chain.
+
+[0.7.3]: https://github.com/humblemat810/kogwistar-llm-wiki/releases/tag/v0.7.3
+
 ## [0.7.2] - 2026-12-14
 
 ### Changed
