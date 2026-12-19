@@ -128,6 +128,30 @@ def test_maintain_rejects_unknown_explicit_source_ids_without_partial_enqueue(pi
     pipeline.engines.close()
 
 
+def test_maintain_rejects_source_document_id_owned_by_another_workspace(pipeline):
+    gateway = AgentGateway(WorkbenchApi(pipeline))
+    foreign = gateway.ingest(
+        {
+            "workspace_id": "foreign-workspace",
+            "source_uri": "https://example.test/foreign-source.txt",
+            "title": "Foreign source",
+            "raw_text": "This source belongs to another workspace.",
+        }
+    )
+    foreign_source_id = foreign["artifacts"]["source_document_id"]
+
+    with pytest.raises(ValueError, match="do not resolve"):
+        gateway.maintain(
+            {
+                "workspace_id": "ws-agent",
+                "source_document_ids": [foreign_source_id],
+                "objective": "inspect it",
+            }
+        )
+    gateway.api.close()
+    pipeline.engines.close()
+
+
 def test_explicit_source_maintenance_resolves_revision_without_catalog_scan(pipeline, monkeypatch):
     gateway = AgentGateway(WorkbenchApi(pipeline))
     ingested = gateway.ingest(

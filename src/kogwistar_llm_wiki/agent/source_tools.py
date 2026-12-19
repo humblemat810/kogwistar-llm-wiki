@@ -201,7 +201,17 @@ class AgentSourceMixin(AgentGatewayHost):
                 return None
         metadata = dict(document.metadata or {})
         declared_workspace = str(metadata.get("workspace_id") or "").strip()
-        if declared_workspace and declared_workspace != workspace_id:
+        if not declared_workspace:
+            # workspace_id may be nested inside the metadata JSON string
+            raw_metadata = metadata.get("metadata")
+            if isinstance(raw_metadata, str):
+                try:
+                    parsed = json.loads(raw_metadata)
+                    if isinstance(parsed, dict):
+                        declared_workspace = str(parsed.get("workspace_id") or "").strip()
+                except (json.JSONDecodeError, TypeError):
+                    pass
+        if declared_workspace != workspace_id:
             return None
         declared_source_id = str(
             metadata.get("logical_source_document_id")
@@ -266,7 +276,7 @@ class AgentSourceMixin(AgentGatewayHost):
             if metadata.get("graph_space") != "source" and metadata.get("artifact_kind") != "source_revision":
                 continue
             declared_workspace = str(metadata.get("workspace_id") or "").strip()
-            if declared_workspace and declared_workspace != workspace_id:
+            if declared_workspace != workspace_id:
                 continue
             source_id = str(
                 metadata.get("logical_source_document_id")

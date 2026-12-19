@@ -18,14 +18,14 @@ pub fn and_where(clauses: &[(&str, Value)]) -> Value {
 #[must_use]
 pub fn belongs_to_workspace(metadata: Option<&Value>, workspace_id: &str) -> bool {
     let Some(metadata) = metadata.and_then(Value::as_object) else {
-        return true;
+        return false;
     };
     let declared = metadata
         .get("workspace_id")
         .and_then(Value::as_str)
         .unwrap_or_default()
         .trim();
-    declared.is_empty() || declared == workspace_id
+    !declared.is_empty() && declared == workspace_id
 }
 
 #[must_use]

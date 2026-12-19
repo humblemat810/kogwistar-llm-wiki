@@ -13,6 +13,9 @@
 
 - Adopt the Kogwistar 0.8.6 ACL scope-matching fix for unset and exact
   workspace and graph-space values.
+
+- Enforce workspace ACL for direct agent maintenance calls and the Rust MCP
+  maintenance queue, including source-document ownership checks.
 - Align downstream packages on the same published Core release:
   KG Doc Parser 0.2.26 and Obsidian Sink 0.2.7.
 - Keep Python and Rust dependency surfaces explicit so resolvers cannot select
@@ -21,6 +24,8 @@
 ## Verification
 
 - Kogwistar 0.8.6 is published to PyPI and its release workflow is green.
+- Focused ACL coverage passed: 23 Python capability tests and 17 Rust
+  maintenance/durable-store tests.
 - Packaging dependency and release metadata tests pass.
 - Parser and sink release metadata tests pass after their dependency bumps.
 
