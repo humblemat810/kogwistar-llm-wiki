@@ -634,8 +634,17 @@ impl InMemoryMcpGateway {
                 let objective = opt_str(arguments, "objective").unwrap_or_default();
                 let max_rounds = opt_usize(arguments, "max_rounds");
                 let mut runtime = self.runtime.lock().expect("runtime lock poisoned");
-                let acl = configured_workspace_acl().unwrap_or(Value::Object(serde_json::Map::new()));
-                let job = runtime.queue_maintenance(&workspace_id, &topic, &objective, max_rounds, request_identity, &acl)
+                let acl =
+                    configured_workspace_acl().unwrap_or(Value::Object(serde_json::Map::new()));
+                let job = runtime
+                    .queue_maintenance(
+                        &workspace_id,
+                        &topic,
+                        &objective,
+                        max_rounds,
+                        request_identity,
+                        &acl,
+                    )
                     .map_err(|error| McpServerError::Gateway(error.to_string()))?;
                 Ok(json!({
                     "command": "maintain",
