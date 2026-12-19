@@ -17,11 +17,27 @@ from ..agent.protocol import (
 from ..maintenance.maintenance_control import configured_default_request_max_rounds
 from ..models import IngestPipelineRequest
 from .host import AgentGatewayHost, JsonObject, SourceDocumentRecord, ToolArguments
+from kogwistar.server.auth_middleware import claims_ctx
+
+from ..configuration.identity import IdentityError, authorize, identity_from_durable_claims
 
 
 class AgentMaintenanceToolsMixin(AgentGatewayHost):
     def maintain(self, arguments: ToolArguments) -> JsonObject:
         workspace_id = str(arguments.get("workspace_id") or "").strip()
+        # Workspace ACL: reapply workspace membership before queuing maintenance jobs.
+        # Mirrors the MCP dispatch authorization so direct gateway calls are also guarded.
+        claims = claims_ctx.get()
+        if isinstance(claims, Mapping):
+            try:
+                identity = identity_from_durable_claims(claims)
+                authorize(identity, workspace_id=workspace_id or None, scope="write")
+            except IdentityError as exc:
+                if exc.status == 401:
+                    # No authenticated principal in claims context; fail open.
+                    pass
+                else:
+                    raise ValueError(f"forbidden: {exc}") from exc
         topic = str(arguments.get("topic") or "").strip()
         objective = str(arguments.get("objective") or arguments.get("policy") or "").strip()
         if not workspace_id or not topic and not arguments.get("source_document_ids"):

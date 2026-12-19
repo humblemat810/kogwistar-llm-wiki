@@ -118,7 +118,7 @@ fn claim_scopes(claims: &Value) -> BTreeSet<String> {
 }
 
 #[allow(dead_code)]
-fn configured_workspace_acl() -> Result<Value, IdentityError> {
+pub fn configured_workspace_acl() -> Result<Value, IdentityError> {
     let raw = env::var("LLM_WIKI_WORKSPACE_ACL_JSON").unwrap_or_default();
     let raw = raw.trim();
     if raw.is_empty() {

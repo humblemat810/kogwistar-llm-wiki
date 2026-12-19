@@ -10,13 +10,13 @@ def test_root_package_uses_parser_published_distribution_name() -> None:
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
 
     dependencies = project["project"]["dependencies"]
-    assert "kogwistar>=0.8.5" in dependencies
+    assert "kogwistar>=0.8.6" in dependencies
     assert any(
         requirement.startswith("graph-knowledge-doc-parser")
         for requirement in dependencies
     )
-    assert "graph-knowledge-doc-parser>=0.2.25,<0.3" in dependencies
-    assert "kogwistar-obsidian-sink>=0.2.6,<0.3" in dependencies
+    assert "graph-knowledge-doc-parser>=0.2.26,<0.3" in dependencies
+    assert "kogwistar-obsidian-sink>=0.2.7,<0.3" in dependencies
     assert "kg-doc-parser" not in project["project"]["dependencies"]
     assert project["tool"]["uv"]["sources"]["graph-knowledge-doc-parser"] == {
         "path": "kg-doc-parser",
@@ -27,16 +27,16 @@ def test_root_package_uses_parser_published_distribution_name() -> None:
 def test_release_metadata_matches_current_wiki_version() -> None:
     root = Path(__file__).resolve().parents[2]
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    release_notes = (root / "doc" / "release_0.7.2.md").read_text(encoding="utf-8")
+    release_notes = (root / "doc" / "release_0.7.3.md").read_text(encoding="utf-8")
 
-    assert project["project"]["version"] == "0.7.2"
-    assert "# LLM-Wiki 0.7.2" in release_notes
-    assert "Release tag: `v0.7.2`" in release_notes
+    assert project["project"]["version"] == "0.7.3"
+    assert "# LLM-Wiki 0.7.3" in release_notes
+    assert "Release tag: `v0.7.3`" in release_notes
 
 
 def test_all_parser_checkout_workflows_use_the_published_parser_revision() -> None:
     root = Path(__file__).resolve().parents[2]
-    expected_revision = "92b8f80088a435d104c561d032b8390376c3a095"
+    expected_revision = "7d822b99e07b9f10ea2cfd74adf3ddfba19098ed"
     old_revision = "cd068ee031737fd93000491692eaaf9913dc6509"
     parser_workflows = []
 

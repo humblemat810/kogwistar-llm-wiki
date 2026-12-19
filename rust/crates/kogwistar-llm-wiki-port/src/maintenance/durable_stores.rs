@@ -50,7 +50,7 @@ pub fn belongs_to_workspace(metadata: &Map<String, Value>, workspace_id: &str) -
         .and_then(Value::as_str)
         .unwrap_or("")
         .trim();
-    declared.is_empty() || declared == workspace_id
+    !declared.is_empty() && declared == workspace_id
 }
 
 /// Normalize graph metadata, merging a nested `"metadata"` JSON string.

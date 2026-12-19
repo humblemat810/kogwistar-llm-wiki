@@ -41,9 +41,9 @@ fn belongs_to_workspace_matches_boundary() {
     let meta = obj(&[("workspace_id", json!("ws:1"))]);
     assert!(belongs_to_workspace(&meta, "ws:1"));
     assert!(!belongs_to_workspace(&meta, "ws:2"));
-    assert!(belongs_to_workspace(&Map::new(), "ws:2"));
+    assert!(!belongs_to_workspace(&Map::new(), "ws:2"));
     let blank = obj(&[("workspace_id", json!("   "))]);
-    assert!(belongs_to_workspace(&blank, "ws:2"));
+    assert!(!belongs_to_workspace(&blank, "ws:2"));
 }
 
 #[test]
