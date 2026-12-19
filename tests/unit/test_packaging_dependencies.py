@@ -36,7 +36,7 @@ def test_release_metadata_matches_current_wiki_version() -> None:
 
 def test_all_parser_checkout_workflows_use_the_published_parser_revision() -> None:
     root = Path(__file__).resolve().parents[2]
-    expected_revision = "92b8f80088a435d104c561d032b8390376c3a095"
+    expected_revision = "7d822b99e07b9f10ea2cfd74adf3ddfba19098ed"
     old_revision = "cd068ee031737fd93000491692eaaf9913dc6509"
     parser_workflows = []
 
