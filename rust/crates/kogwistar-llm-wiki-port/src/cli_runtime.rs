@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use crate::cli::CliInvocation;
+use crate::configuration::identity::{authorize, LlmWikiIdentity};
 use crate::daemon_loop::{MaintenanceDaemon, ProjectionDaemon};
 use crate::ids::stable_id;
 use crate::ingest::artifacts::{artifact_node, ArtifactNode};
@@ -21,6 +22,7 @@ pub enum CliRuntimeError {
     Io(String),
     IngestRun,
     UnsupportedCommand,
+    Forbidden(String),
 }
 
 impl std::fmt::Display for CliRuntimeError {
@@ -33,6 +35,7 @@ impl std::fmt::Display for CliRuntimeError {
             Self::Io(value) => write!(formatter, "{value}"),
             Self::IngestRun => write!(formatter, "invalid ingest request"),
             Self::UnsupportedCommand => write!(formatter, "unsupported CLI runtime command"),
+            Self::Forbidden(message) => write!(formatter, "forbidden: {message}"),
         }
     }
 }
@@ -179,7 +182,13 @@ impl InMemoryCliRuntime {
         topic: &str,
         objective: &str,
         max_rounds: Option<usize>,
-    ) -> Value {
+        identity: Option<&LlmWikiIdentity>,
+        acl: &Value,
+    ) -> Result<Value, CliRuntimeError> {
+        // Workspace ACL: enforce workspace membership before queuing maintenance jobs.
+        if let Err(error) = authorize(identity, Some(workspace_id), "write", acl) {
+            return Err(CliRuntimeError::Forbidden(error.message));
+        }
         let job_id = stable_id(
             "kogwistar_llm_wiki.maintenance_job",
             &[workspace_id, topic, objective],
@@ -200,7 +209,7 @@ impl InMemoryCliRuntime {
             "job_id": job_id,
             "status": "queued",
         }));
-        job
+        Ok(job)
     }
 
     pub fn history(&self, workspace_id: &str, session_id: Option<&str>, limit: usize) -> Value {

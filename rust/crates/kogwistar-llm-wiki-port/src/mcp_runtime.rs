@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::sync::Mutex;
 
 use crate::cli_runtime::{CliRuntimeError, InMemoryCliRuntime};
+use crate::configuration::auth::configured_workspace_acl;
 use crate::configuration::identity::LlmWikiIdentity;
 use crate::llm_client::LlmClient;
 use crate::mcp_server::{McpCallContext, McpGateway, McpServerError};
@@ -418,7 +419,7 @@ impl InMemoryMcpGateway {
         if identity_ref.is_none() {
             return Err("forbidden: authenticated identity is required".to_owned());
         }
-        let acl = Value::Object(serde_json::Map::new());
+        let acl = configured_workspace_acl().unwrap_or(Value::Object(serde_json::Map::new()));
         crate::configuration::identity::authorize(identity_ref, Some(workspace_id), scope, &acl)
             .map(|_| true)
             .map_err(|error| error.message)
@@ -633,7 +634,9 @@ impl InMemoryMcpGateway {
                 let objective = opt_str(arguments, "objective").unwrap_or_default();
                 let max_rounds = opt_usize(arguments, "max_rounds");
                 let mut runtime = self.runtime.lock().expect("runtime lock poisoned");
-                let job = runtime.queue_maintenance(&workspace_id, &topic, &objective, max_rounds);
+                let acl = configured_workspace_acl().unwrap_or(Value::Object(serde_json::Map::new()));
+                let job = runtime.queue_maintenance(&workspace_id, &topic, &objective, max_rounds, request_identity, &acl)
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
                 Ok(json!({
                     "command": "maintain",
                     "workspace_id": workspace_id,

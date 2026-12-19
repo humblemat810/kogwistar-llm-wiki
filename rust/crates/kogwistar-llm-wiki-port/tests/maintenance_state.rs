@@ -6,12 +6,12 @@ use serde_json::{json, Value};
 
 #[test]
 fn workspace_guard_is_fail_open_only_when_missing() {
-    assert!(belongs_to_workspace(None, "workspace-a"));
+    assert!(!belongs_to_workspace(None, "workspace-a"));
     assert!(belongs_to_workspace(
         Some(&json!({"workspace_id": "workspace-a"})),
         "workspace-a"
     ));
-    assert!(belongs_to_workspace(
+    assert!(!belongs_to_workspace(
         Some(&json!({"workspace_id": ""})),
         "workspace-a"
     ));
