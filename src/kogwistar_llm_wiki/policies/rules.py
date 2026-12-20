@@ -20,6 +20,8 @@ from kogwistar.policy import (
 )
 from kogwistar.json_types import JsonValue
 
+from .promotion_review import PromotionReviewContext, PromotionReviewer
+
 
 def _and_where(*clauses: Mapping[str, JsonValue]) -> dict[str, JsonValue]:
     """Build a portable Chroma conjunction for app-owned metadata filters."""
@@ -40,14 +42,31 @@ class LlmWikiArtifactTaxonomy:
 @dataclass(frozen=True, slots=True)
 class LlmWikiPromotionPolicy:
     default_accept_threshold: float = 0.95
+    auto_accept_mode: str = "threshold"
+    reviewer: PromotionReviewer | None = None
+    approval_mode: str = "automatic"
 
     def decide(
         self,
         *,
         promotion_mode: str,
         auto_accept_threshold: float,
+        auto_accept_mode: str = "threshold",
+        reviewer: PromotionReviewer | None = None,
+        approval_mode: str | None = None,
+        review_context: PromotionReviewContext | None = None,
         metadata: Mapping[str, JsonValue] | None = None,
     ) -> PromotionDecision:
+        accepted_mode = str(auto_accept_mode or "threshold").strip().lower()
+        if accepted_mode == "llm":
+            return self._decide_llm(
+                promotion_mode=promotion_mode,
+                reviewer=reviewer or self.reviewer,
+                approval_mode=approval_mode or self.approval_mode,
+                review_context=review_context,
+                metadata=metadata,
+            )
+        # threshold path -- unchanged default policy
         core = DefaultPromotionPolicy(default_accept_threshold=self.default_accept_threshold)
         return core.decide(
             PromotionContext(
@@ -57,6 +76,77 @@ class LlmWikiPromotionPolicy:
                 metadata=dict(metadata or {}),
                 promotion_approved=str(promotion_mode or "").strip().lower() == "sync",
             )
+        )
+
+    def _decide_llm(
+        self,
+        *,
+        promotion_mode: str,
+        reviewer: PromotionReviewer | None,
+        approval_mode: str,
+        review_context: PromotionReviewContext | None,
+        metadata: Mapping[str, JsonValue] | None,
+    ) -> PromotionDecision:
+        base_meta = dict(metadata or {})
+        base_meta["auto_accept_mode"] = "llm"
+        mode = str(promotion_mode or "").strip().lower()
+        if mode != "sync":
+            return PromotionDecision(
+                False, "promotion was not explicitly approved", metadata=base_meta
+            )
+        if reviewer is None:
+            return PromotionDecision(
+                False,
+                "llm promotion check unavailable (no reviewer configured)",
+                metadata=base_meta,
+            )
+        if review_context is None:
+            return PromotionDecision(
+                False,
+                "llm promotion check unavailable (no review context)",
+                metadata=base_meta,
+            )
+        try:
+            verdict = reviewer.review(review_context)
+        except Exception as exc:  # fail closed: never auto-promote on error
+            return PromotionDecision(
+                False,
+                f"llm promotion check failed: {type(exc).__name__}",
+                metadata=base_meta,
+            )
+        verdict_meta = {
+            **base_meta,
+            "promotion_verdict": verdict.verdict,
+            "promotion_confidence": verdict.confidence,
+            "promotion_evidence_ids": list(verdict.evidence_ids),
+        }
+        # grounding: cited evidence ids must come from the reviewed pack
+        allowed = review_context.allowed_evidence_ids()
+        if not set(verdict.evidence_ids).issubset(allowed):
+            return PromotionDecision(
+                False,
+                "llm critic cited evidence outside the reviewed pack",
+                metadata=verdict_meta,
+            )
+        v = str(verdict.verdict).strip().lower()
+        if v == "reject":
+            return PromotionDecision(False, "llm critic rejected promotion", metadata=verdict_meta)
+        if v == "review":
+            return PromotionDecision(False, "llm critic requested human review", metadata=verdict_meta)
+        if v != "approve":
+            return PromotionDecision(False, "llm critic returned invalid verdict", metadata=verdict_meta)
+        eff_mode = str(approval_mode or "automatic").strip().lower()
+        verdict_meta["promotion_approved"] = eff_mode == "automatic"
+        if eff_mode == "human":
+            return PromotionDecision(
+                False,
+                "llm critic approved but approval_mode requires human review",
+                metadata=verdict_meta,
+            )
+        return PromotionDecision(
+            True,
+            "llm critic approved promotion",
+            metadata=verdict_meta,
         )
 
 
@@ -198,19 +288,10 @@ class LlmWikiLifecyclePolicy:
 
     def requires_provenance(self, artifact_kind: str) -> bool:
         return str(artifact_kind or "").strip() in {
-            self.taxonomy.promoted_knowledge,
-            self.taxonomy.derived_knowledge,
-            self.taxonomy.execution_wisdom,
+            self.taxonomy.maintenance_job_request,
+            self.taxonomy.candidate_link,
+            self.taxonomy.promotion_candidate,
         }
-
-    def replacement_ids(self, existing: list[Node | str]) -> list[str]:
-        out: list[str] = []
-        for item in existing:
-            item_id = getattr(item, "id", item)
-            text = str(item_id or "").strip()
-            if text:
-                out.append(text)
-        return out
 
 
 @dataclass(frozen=True, slots=True)
@@ -286,3 +367,4 @@ __all__ = [
     "LlmWikiWisdomPolicy",
     "build_default_policies",
 ]
+

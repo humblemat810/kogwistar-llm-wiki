@@ -15,6 +15,7 @@ from ..diagnostics.debug_helpers import (
     now_ms,
 )
 from ..models import IngestPipelineArtifacts, IngestPipelineRequest
+from ..policies.promotion_review import PromotionReviewContext
 from ..providers.role_config import normalize_provider_name
 from .contracts import (  # noqa: F401 - compatibility type seam
     IngestPipelineHost,
@@ -201,9 +202,24 @@ class IngestRunMixin:
         promotion_policy = self.policies.promotion
         if promotion_policy is None:
             raise RuntimeError("promotion policy is not initialized")
+        review_context: PromotionReviewContext | None = None
+        if str(request.auto_accept_mode or "threshold").strip().lower() == "llm":
+            review_context = PromotionReviewContext(
+                workspace_id=request.workspace_id,
+                source_document_id=source_document_id,
+                promotion_candidate_id=promotion_candidate_id,
+                promotion_evidence_pack_id=promotion_evidence_pack_id,
+                title=request.title,
+                raw_text=request.raw_text,
+                node_ids=tuple(n.id for n in graph_extraction.nodes),
+                edge_ids=tuple(e.id for e in graph_extraction.edges),
+            )
         promotion_decision = promotion_policy.decide(
             promotion_mode=request.promotion_mode,
             auto_accept_threshold=request.auto_accept_threshold,
+            auto_accept_mode=request.auto_accept_mode,
+            approval_mode=request.approval_mode,
+            review_context=review_context,
             metadata={
                 "workspace_id": request.workspace_id,
                 "source_document_id": source_document_id,
@@ -322,3 +338,5 @@ class IngestRunMixin:
             source_document_id=source_document_id,
             **fields,
         )
+
+
