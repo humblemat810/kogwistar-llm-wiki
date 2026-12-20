@@ -110,62 +110,62 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     demo_p.set_defaults(func=handlers["demo"])
 
     ingest_p = sub.add_parser("ingest", help="Read a source document into the workspace")
-    demo_p.add_argument("--workspace", required=True, help="Workspace ID")
-    demo_p.add_argument("--source", required=True, help="Path to the source document")
-    demo_p.add_argument("--title", default=None, help="Optional document title")
-    demo_p.add_argument(
+    ingest_p.add_argument("--workspace", required=True, help="Workspace ID")
+    ingest_p.add_argument("--source", required=True, help="Path to the source document")
+    ingest_p.add_argument("--title", default=None, help="Optional document title")
+    ingest_p.add_argument(
         "--source-format",
         choices=["text", "markdown"],
         default="text",
         help="How to interpret the source document",
     )
-    demo_p.add_argument(
+    ingest_p.add_argument(
         "--operation-mode",
         choices=["parse_first", "maintenance_first", "hybrid"],
         default="parse_first",
         help="Ingest operation mode",
     )
-    demo_p.add_argument(
+    ingest_p.add_argument(
         "--parser-mode",
         choices=["heuristic", "ollama", "gemini", "openai", "azure_openai"],
         default="heuristic",
         help="Parser mode to use for the document",
     )
-    demo_p.add_argument(
+    ingest_p.add_argument(
         "--parser-lane",
         choices=["page_index", "workflow_layered"],
         default="page_index",
         help="Parser lane to use for the document",
     )
-    demo_p.add_argument(
+    ingest_p.add_argument(
         "--llm-provider",
         default=None,
         help="Explicit parser provider override (for example ollama, gemini, openai, or azure_openai)",
     )
-    demo_p.add_argument(
+    ingest_p.add_argument(
         "--llm-model",
         default=None,
         help="Explicit parser model or deployment name override",
     )
-    demo_p.add_argument(
+    ingest_p.add_argument(
         "--promotion-mode",
         choices=["pending", "sync"],
         default="sync",
         help="Whether to auto-promote the extracted knowledge",
     )
-    demo_p.add_argument(
+    ingest_p.add_argument(
         "--auto-accept-mode",
         choices=["threshold", "llm"],
         default="threshold",
         help="How to decide promotion: threshold-based (default) or LLM critic review",
     )
-    demo_p.add_argument(
+    ingest_p.add_argument(
         "--approval-mode",
         choices=["automatic", "human"],
         default="automatic",
         help="Whether approved items auto-promote or require human review",
     )
-    demo_p.add_argument(
+    ingest_p.add_argument(
         "--debug-run-dir",
         default=os.environ.get("KOGWISTAR_DEBUG_RUN_DIR"),
         help="Write debug traces, logs, and sqlite statistics to this directory",
@@ -477,4 +477,5 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     control_p.add_argument("--runtime-only", action="store_true", help="Do not persist the requested state")
     control_p.set_defaults(func=handlers["maintenance_control"])
     return parser
+
 
