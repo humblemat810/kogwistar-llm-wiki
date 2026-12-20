@@ -84,13 +84,25 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
         default=None,
         help="Explicit parser model or deployment name override",
     )
-    demo_p.add_argument(
+    ingest_p.add_argument(
         "--promotion-mode",
         choices=["pending", "sync"],
         default="sync",
         help="Whether to auto-promote the extracted knowledge",
     )
-    demo_p.add_argument(
+    ingest_p.add_argument(
+        "--auto-accept-mode",
+        choices=["threshold", "llm"],
+        default="threshold",
+        help="How to decide promotion: threshold-based (default) or LLM critic review",
+    )
+    ingest_p.add_argument(
+        "--approval-mode",
+        choices=["automatic", "human"],
+        default="automatic",
+        help="Whether approved items auto-promote or require human review",
+    )
+    ingest_p.add_argument(
         "--debug-run-dir",
         default=os.environ.get("KOGWISTAR_DEBUG_RUN_DIR"),
         help="Write debug traces, logs, and sqlite statistics to this directory",
@@ -140,6 +152,18 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
         choices=["pending", "sync"],
         default="sync",
         help="Whether to auto-promote the extracted knowledge",
+    )
+    ingest_p.add_argument(
+        "--auto-accept-mode",
+        choices=["threshold", "llm"],
+        default="threshold",
+        help="How to decide promotion: threshold-based (default) or LLM critic review",
+    )
+    ingest_p.add_argument(
+        "--approval-mode",
+        choices=["automatic", "human"],
+        default="automatic",
+        help="Whether approved items auto-promote or require human review",
     )
     ingest_p.add_argument(
         "--debug-run-dir",
