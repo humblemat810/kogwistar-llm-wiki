@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import cast
 
@@ -288,10 +288,19 @@ class LlmWikiLifecyclePolicy:
 
     def requires_provenance(self, artifact_kind: str) -> bool:
         return str(artifact_kind or "").strip() in {
-            self.taxonomy.maintenance_job_request,
-            self.taxonomy.candidate_link,
-            self.taxonomy.promotion_candidate,
+            self.taxonomy.promoted_knowledge,
+            self.taxonomy.derived_knowledge,
+            self.taxonomy.execution_wisdom,
         }
+
+    def replacement_ids(self, existing: Sequence[PolicyEntityLike | str]) -> list[str]:
+        out: list[str] = []
+        for item in existing:
+            item_id = getattr(item, "id", item)
+            text = str(item_id or "").strip()
+            if text:
+                out.append(text)
+        return out
 
 
 @dataclass(frozen=True, slots=True)

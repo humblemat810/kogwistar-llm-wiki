@@ -239,7 +239,7 @@ class MaintenanceWorker(
         )
         self.engines.conversation.jobs.require_available(claim=True)
         # Rate limiting: apply cooldown between jobs in a claim batch
-        if self.maintenance_job_cooldown_ms > 0:
+        if getattr(self, "maintenance_job_cooldown_ms", 0) > 0:
             now_ms = time.time() * 1000
             if hasattr(self, '_last_job_completed_monotonic'):
                 elapsed = now_ms - self._last_job_completed_monotonic
