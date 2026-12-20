@@ -19,8 +19,10 @@ Python Implementation:
 - Verified against graph-directed-incidence-v1.json fixture
 
 Rust Implementation:
-- No explicit graph_endpoint_incidence_from_records() function
-- Endpoint role semantics exist embedded in graph_neighbors_from_records_with_jump and graph_viz_cytoscape_from_records
+- graph_endpoint_incidence_from_records() implemented in
+  kogwistar/rust/crates/kogwistar-store/src/sections/graph_traversal.rs
+- Filters by role/src/tgt + endpoint_type/node/edge + doc_id, excludes tombstoned,
+  dedupes/sorts via BTreeSet.
 
 Test Fixture:
 - kogwistar/contracts/golden/graph-directed-incidence-v1.json (BOM removed for valid JSON)
