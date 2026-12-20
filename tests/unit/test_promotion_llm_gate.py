@@ -1,5 +1,3 @@
-from collections.abc import Mapping
-from typing import cast
 
 from pydantic import ValidationError
 import json
@@ -280,3 +278,4 @@ def test_build_promotion_reviewer_returns_callable_reviewer(monkeypatch):
     )
     assert result.verdict == "approve"
     assert result.confidence == 0.8
+
