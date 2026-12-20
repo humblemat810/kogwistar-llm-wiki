@@ -160,6 +160,8 @@ def daemon_maintenance(
             poll_interval=args.interval,
             data_dir=args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or ".",
             background_interval=args.background_interval,
+            maintenance_call_interval_ms=args.maintenance_call_interval_ms,
+            maintenance_job_cooldown_ms=args.maintenance_job_cooldown_ms,
             contact_observation_providers=scan_providers,
             contact_stream_authorizer=scan_authorizer,
         )
@@ -228,6 +230,8 @@ def maintenance_control(args: argparse.Namespace) -> None:
 
     result = send_control_command(
         args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or ".",
+        maintenance_call_interval_ms=getattr(args, "maintenance_call_interval_ms", None),
+        maintenance_job_cooldown_ms=getattr(args, "maintenance_job_cooldown_ms", None),
         request_enabled=args.request_enabled,
         background_enabled=args.background_enabled,
         enabled=args.enabled,
@@ -283,6 +287,8 @@ def serve_combined(
         poll_interval=args.maintenance_interval,
         data_dir=args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or ".",
         background_interval=args.background_interval,
+            maintenance_call_interval_ms=args.maintenance_call_interval_ms,
+            maintenance_job_cooldown_ms=args.maintenance_job_cooldown_ms,
         contact_observation_providers=api.contact_scan_observation_providers(),
         contact_stream_authorizer=api.authorize_contact_stream,
     )

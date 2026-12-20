@@ -257,6 +257,8 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     serve_p.add_argument("--mcp-path", default="/mcp", help="MCP HTTP path")
     serve_p.add_argument("--maintenance-interval", type=float, default=10.0)
     serve_p.add_argument("--background-interval", type=float, default=600.0)
+    serve_p.add_argument("--maintenance-call-interval-ms", type=int, default=0)
+    serve_p.add_argument("--maintenance-job-cooldown-ms", type=int, default=0)
     serve_p.set_defaults(func=handlers["serve"])
 
     embedding_p = sub.add_parser(
@@ -465,6 +467,8 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     control_p = daemon_sub.add_parser("maintenance-control", help="Change maintenance modes through the local daemon control channel")
     control_p.add_argument("--request-enabled", choices=["true", "false"], default=None)
     control_p.add_argument("--background-enabled", choices=["true", "false"], default=None)
+    control_p.add_argument("--maintenance-call-interval-ms", type=int, default=None, help="Minimum gap between provider calls (ms)")
+    control_p.add_argument("--maintenance-job-cooldown-ms", type=int, default=None, help="Delay between jobs in a claim batch (ms)")
     control_p.add_argument("--enabled", choices=["true", "false"], default=None, help="Enable or pause profile-driven maintenance")
     control_p.add_argument("--profile", choices=["high", "balanced", "budgeted", "lite"], default=None)
     control_p.add_argument("--profile-ladder-json", default=None, help="Ordered JSON profile/provider quota ladder")
@@ -477,5 +481,7 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     control_p.add_argument("--runtime-only", action="store_true", help="Do not persist the requested state")
     control_p.set_defaults(func=handlers["maintenance_control"])
     return parser
+
+
 
 

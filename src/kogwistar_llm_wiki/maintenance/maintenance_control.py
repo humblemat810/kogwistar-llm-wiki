@@ -31,6 +31,8 @@ REQUEST_MAX_ROUNDS_ENV = "LLM_WIKI_MAINTENANCE_DEFAULT_REQUEST_MAX_ROUNDS"
 REQUEST_ENABLED_ENV = "LLM_WIKI_MAINTENANCE_REQUEST_ENABLED"
 BACKGROUND_ENABLED_ENV = "LLM_WIKI_MAINTENANCE_BACKGROUND_ENABLED"
 MULTI_WORKER_ENV = "KOGWISTAR_MAINTENANCE_MULTI_WORKER"
+CALL_INTERVAL_ENV = "LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS"
+JOB_COOLDOWN_ENV = "LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS"
 
 
 def configured_default_request_max_rounds() -> int:
@@ -50,6 +52,13 @@ def _configured_bool(name: str, default: bool) -> bool:
     if raw is None or not raw.strip():
         return default
     return _bool_value(raw, default=default)
+
+
+def _configured_int(name: str, default: int) -> int:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return _int_value(raw, default=default)
 
 
 def _mapping_value(source: Mapping[str, object], key: str) -> Mapping[str, object] | None:
@@ -95,6 +104,8 @@ def _multi_worker_socket_path(root: Path) -> Path:
 class MaintenanceControlState:
     request_enabled: bool = True
     background_enabled: bool = False
+    maintenance_call_interval_ms: int = 0
+    maintenance_job_cooldown_ms: int = 0
     # The dataclass default preserves the historical in-process constructor;
     # file/env loading applies the fail-closed deployment default.
     enabled: bool = True
@@ -127,6 +138,20 @@ class MaintenanceControlState:
             background_enabled=_bool_value(
                 raw.get("background_enabled"),
                 default=_configured_bool(BACKGROUND_ENABLED_ENV, False),
+            ),
+            maintenance_call_interval_ms=max(
+                0,
+                _int_value(
+                    raw.get("maintenance_call_interval_ms"),
+                    default=_configured_int(CALL_INTERVAL_ENV, 0),
+                ),
+            ),
+            maintenance_job_cooldown_ms=max(
+                0,
+                _int_value(
+                    raw.get("maintenance_job_cooldown_ms"),
+                    default=_configured_int(JOB_COOLDOWN_ENV, 0),
+                ),
             ),
             enabled=_bool_value(raw.get("enabled"), default=configured_maintenance_enabled()),
             profile=profile,
@@ -198,6 +223,8 @@ class MaintenanceControl:
         *,
         request_enabled: object = None,
         background_enabled: object = None,
+        maintenance_call_interval_ms: object = None,
+        maintenance_job_cooldown_ms: object = None,
         enabled: object = None,
         profile: object = None,
         profile_ladder: object = None,
@@ -218,6 +245,16 @@ class MaintenanceControl:
                 values["request_enabled"] = _bool_value(request_enabled, default=current.request_enabled)
             if background_enabled is not None:
                 values["background_enabled"] = _bool_value(background_enabled, default=current.background_enabled)
+            if maintenance_call_interval_ms is not None:
+                values["maintenance_call_interval_ms"] = max(
+                    0,
+                    _int_value(maintenance_call_interval_ms, default=current.maintenance_call_interval_ms),
+                )
+            if maintenance_job_cooldown_ms is not None:
+                values["maintenance_job_cooldown_ms"] = max(
+                    0,
+                    _int_value(maintenance_job_cooldown_ms, default=current.maintenance_job_cooldown_ms),
+                )
             if enabled is not None:
                 values["enabled"] = _bool_value(enabled, default=current.enabled)
             if profile is not None:
@@ -348,6 +385,8 @@ def send_control_command(data_dir: str | os.PathLike[str], **command: object) ->
         state = control.update(
             request_enabled=payload.get("request_enabled"),
             background_enabled=payload.get("background_enabled"),
+            maintenance_call_interval_ms=payload.get("maintenance_call_interval_ms"),
+            maintenance_job_cooldown_ms=payload.get("maintenance_job_cooldown_ms"),
             enabled=payload.get("enabled"),
             profile=payload.get("profile"),
             profile_ladder=payload.get("profile_ladder"),

@@ -138,6 +138,21 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
             instance_id=self._instance_id,
         )
 
+    def _apply_control_to_worker(self) -> None:
+        """Push the current control state onto the live worker between polls."""
+
+        self._worker.request_enabled = self.control_state.request_enabled
+        self._worker.background_enabled = self.control_state.background_enabled
+        self._worker.fair_scheduling = bool(self._effective_profile_ladder(self.control_state))
+        self._worker.maintenance_call_interval_ms = max(
+            0,
+            int(self.control_state.maintenance_call_interval_ms),
+        )
+        self._worker.maintenance_job_cooldown_ms = max(
+            0,
+            int(self.control_state.maintenance_job_cooldown_ms),
+        )
+
     def _stop_for_context_limit(self) -> None:
         """Persistently stop all maintenance modes when the model cannot fit a request."""
 
@@ -215,9 +230,7 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
                 )
                 if self.control_state.request_enabled or self.control_state.background_enabled:
                     self._schedule_background_cycle(self.control_state)
-                self._worker.request_enabled = self.control_state.request_enabled
-                self._worker.background_enabled = self.control_state.background_enabled
-                self._worker.fair_scheduling = bool(self._effective_profile_ladder(self.control_state))
+                self._apply_control_to_worker()
                 if self.control_state.request_enabled or self.control_state.background_enabled:
                     selected_profile = self._select_profile_level(self.control_state)
                     ladder_exhausted = bool(self._effective_profile_ladder(self.control_state)) and not selected_profile.profile.enabled

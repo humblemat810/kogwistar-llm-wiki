@@ -32,3 +32,21 @@ prevent provider call bursts when processing large corpuses.
 - `policies/rules.py`: align `LlmWikiLifecyclePolicy` with the core
   `KnowledgeLifecyclePolicy` protocol (`requires_provenance` artifact stages
   and `replacement_ids`).
+
+### Runtime control (no container restart)
+
+Both knobs are wired end to end and can be changed while the daemon runs via
+the existing `daemon maintenance-control` channel (Unix-socket when the daemon
+is up, durable `control.json` fallback otherwise):
+
+```bash
+python -m kogwistar_llm_wiki daemon maintenance-control \
+  --maintenance-call-interval-ms 250 \
+  --maintenance-job-cooldown-ms 50
+```
+
+The running daemon picks the change up on its next poll cycle and pushes the
+values onto the live worker. Environment defaults are also available:
+
+- `LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS`
+- `LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS`

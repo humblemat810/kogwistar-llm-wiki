@@ -58,6 +58,8 @@ class MaintenanceDaemon(MaintenanceDaemonRuntime):
         *,
         data_dir: str | os.PathLike[str] | None = None,
         background_interval: float = 600.0,
+        maintenance_call_interval_ms: int = 0,
+        maintenance_job_cooldown_ms: int = 0,
         contact_observation_providers: Mapping[str, ContactScanObservationProvider] | None = None,
         contact_stream_authorizer: AuthorizeContactStream | None = None,
     ) -> None:
@@ -66,15 +68,17 @@ class MaintenanceDaemon(MaintenanceDaemonRuntime):
             raise TypeError("contact scan providers require an explicit stream authorizer")
         if contact_stream_authorizer is not None and not callable(contact_stream_authorizer):
             raise TypeError("contact stream authorizer must be callable")
-        worker_factory = (
-            partial(
-                MaintenanceWorker,
+        worker_factory = partial(
+            MaintenanceWorker,
+            maintenance_call_interval_ms=maintenance_call_interval_ms,
+            maintenance_job_cooldown_ms=maintenance_job_cooldown_ms,
+        )
+        if providers:
+            worker_factory = partial(
+                worker_factory,
                 contact_observation_providers=providers,
                 contact_stream_authorizer=contact_stream_authorizer,
             )
-            if providers
-            else MaintenanceWorker
-        )
         super().__init__(
             engines,
             workspace_id,
