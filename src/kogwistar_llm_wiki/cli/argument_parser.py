@@ -455,6 +455,8 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     proj_p.set_defaults(func=handlers["daemon_projection"])
 
     maint_p = daemon_sub.add_parser("maintenance", help="Maintenance distillation daemon")
+    maint_p.add_argument("--maintenance-call-interval-ms", type=int, default=0)
+    maint_p.add_argument("--maintenance-job-cooldown-ms", type=int, default=0)
     maint_p.add_argument("--workspace", required=True, help="Workspace ID")
     maint_p.add_argument("--interval", type=float, default=10.0, help="Poll interval (seconds)")
     maint_p.add_argument("--background-interval", type=float, default=600.0, help="Background cycle interval (seconds)")

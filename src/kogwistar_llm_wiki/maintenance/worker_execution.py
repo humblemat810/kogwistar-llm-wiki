@@ -1815,6 +1815,7 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
                 cast(list[Mapping[str, object]], projected_evidence),
                 callback_ctx,
             )
+            self._enforce_provider_call_interval(ctx)
             return restore_crosslink_response(result, projection)
         from kg_doc_parser.workflow_ingest import build_chat_model_for_role
 
@@ -1849,6 +1850,9 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
             return restore_crosslink_response(parsed, projection)
         raise TypeError("crosslink proposer returned an invalid structured result")
 
+        # Rate limiting: enforce after provider calls
+        self._enforce_provider_call_interval(ctx)
+
     def _invoke_crosslink_critic(
         self, group: Mapping[str, object], evidence: list[Mapping[str, object]],
         ctx: MaintenanceJobExecutionContext,
@@ -1871,7 +1875,9 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
                 CrosslinkCritic,
                 callback,
             )
-            return callback_fn(callback_payload, ctx)
+            result = callback_fn(callback_payload, ctx)
+            self._enforce_provider_call_interval(ctx)
+            return result
         from kg_doc_parser.workflow_ingest import build_chat_model_for_role
 
         model = build_chat_model_for_role("parser", self.provider_settings)
@@ -1896,8 +1902,10 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
         parsed = result.get("parsed") if isinstance(result, Mapping) and "parsed" in result else result
         dumped = _model_dump_mapping(parsed)
         if dumped is not None:
+            self._enforce_provider_call_interval(ctx)
             return dumped
         if isinstance(parsed, Mapping):
+            self._enforce_provider_call_interval(ctx)
             return parsed
         raise TypeError("crosslink critic returned an invalid structured result")
 
@@ -2000,6 +2008,21 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
             characters=_as_int(packed.get("characters"), 0),
         )
         return packed
+    def _enforce_provider_call_interval(self, ctx: MaintenanceJobExecutionContext) -> None:
+        """Sleep if needed to maintain minimum gap between provider calls."""
+        if not hasattr(self, "maintenance_call_interval_ms"):
+            return
+        interval_ms = int(getattr(self, "maintenance_call_interval_ms", 0))
+        if interval_ms <= 0:
+            self._last_provider_call_monotonic = time.monotonic()
+            return
+        now = time.monotonic()
+        elapsed = now - self._last_provider_call_monotonic
+        required_gap = interval_ms / 1000.0
+        if elapsed < required_gap:
+            time.sleep(required_gap - elapsed)
+        self._last_provider_call_monotonic = time.monotonic()
+
 
     def _reserve_crosslink_provider_call(
         self, ctx: MaintenanceJobExecutionContext, reason: str
