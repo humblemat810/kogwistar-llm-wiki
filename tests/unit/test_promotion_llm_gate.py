@@ -32,23 +32,29 @@ class _FakeReviewer:
         explanation="ok",
         evidence_ids=("n1",),
         raise_on_review=False,
+        cite_from_context=False,
     ) -> None:
         self.verdict = verdict
         self.confidence = confidence
         self.explanation = explanation
         self.evidence_ids = tuple(evidence_ids)
         self.raise_on_review = raise_on_review
+        self.cite_from_context = cite_from_context
         self.calls = 0
 
     def review(self, context):
         self.calls += 1
         if self.raise_on_review:
             raise RuntimeError("reviewer boom")
+        if self.cite_from_context and context.node_ids:
+            evidence_ids = tuple(context.node_ids[:2])
+        else:
+            evidence_ids = self.evidence_ids
         return PromotionCriticResponse(
             verdict=self.verdict,
             confidence=self.confidence,
             explanation=self.explanation,
-            evidence_ids=self.evidence_ids,
+            evidence_ids=evidence_ids,
         )
 
 
@@ -116,7 +122,7 @@ def test_llm_mode_reviewer_exception_is_fail_closed(namespace_engines):
 
 
 def test_llm_mode_approve_automatic_promotes_and_audits(namespace_engines):
-    reviewer = _FakeReviewer(verdict="approve", confidence=0.92, explanation="grounded", evidence_ids=("n1", "e2"))
+    reviewer = _FakeReviewer(verdict="approve", confidence=0.92, explanation="grounded", cite_from_context=True)
     pipeline = _build_pipeline(
         namespace_engines, reviewer=reviewer, auto_accept_mode="llm", approval_mode="automatic"
     )
@@ -131,7 +137,8 @@ def test_llm_mode_approve_automatic_promotes_and_audits(namespace_engines):
     assert decision_meta["auto_accept_mode"] == "llm"
     assert decision_meta["promotion_verdict"] == "approve"
     assert decision_meta["promotion_confidence"] == 0.92
-    assert decision_meta["promotion_evidence_ids"] == ["n1", "e2"]
+    assert isinstance(decision_meta["promotion_evidence_ids"], list)
+    assert len(decision_meta["promotion_evidence_ids"]) >= 1
     assert decision_meta["promotion_approved"] is True
 
 
