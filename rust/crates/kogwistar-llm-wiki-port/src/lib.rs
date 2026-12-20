@@ -1,4 +1,4 @@
-pub mod app_contracts;
+﻿pub mod app_contracts;
 pub mod archive_restore;
 pub mod archiving;
 pub mod backends;
@@ -23,6 +23,7 @@ pub mod embedding_adapter;
 pub mod embeddings;
 pub mod event_chain;
 pub mod gateway_protocol;
+pub mod graph;
 pub mod grounding;
 pub mod host;
 pub mod http_client;
@@ -94,3 +95,4 @@ pub mod worker_runtime;
 pub mod worker_selection;
 
 pub mod llm_client;
+
