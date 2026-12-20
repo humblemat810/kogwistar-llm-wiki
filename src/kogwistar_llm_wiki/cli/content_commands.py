@@ -82,6 +82,8 @@ def read_demo_requests_from_source(
             parser_mode=args.parser_mode,
             parser_lane=args.parser_lane,
             promotion_mode=args.promotion_mode,
+            auto_accept_mode=getattr(args, "auto_accept_mode", "threshold"),
+            approval_mode=getattr(args, "approval_mode", "automatic"),
             llm_provider=args.llm_provider,
             llm_model=args.llm_model,
         )

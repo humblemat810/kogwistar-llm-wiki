@@ -121,6 +121,8 @@ class MaintenanceWorker(
         maintenance_llm_calls_per_slice: int = 0,
         maintenance_seconds_per_slice: int = 0,
         worker_id: str | None = None,
+        maintenance_call_interval_ms: int = 0,
+        maintenance_job_cooldown_ms: int = 0,
         trace_sink: MaintenanceTraceSink | None = None,
         usage_sink: MaintenanceUsageSink | None = None,
         document_parser: MaintenanceDocumentParser | None = None,
@@ -153,6 +155,10 @@ class MaintenanceWorker(
         self.maintenance_steps_per_slice = max(0, int(maintenance_steps_per_slice))
         self.maintenance_llm_calls_per_slice = max(0, int(maintenance_llm_calls_per_slice))
         self.maintenance_seconds_per_slice = max(0, int(maintenance_seconds_per_slice))
+        self.maintenance_call_interval_ms = max(0, int(maintenance_call_interval_ms))
+        self.maintenance_job_cooldown_ms = max(0, int(maintenance_job_cooldown_ms))
+        self._last_provider_call_monotonic = 0.0
+        self._last_job_completed_monotonic = 0.0
         self.worker_id = str(worker_id or f"maintenance-worker-{uuid.uuid4().hex[:12]}")
         self.lease_seconds = 150
         self.lease_renew_interval_seconds = 30
@@ -232,6 +238,15 @@ class MaintenanceWorker(
             fair_scheduling=self.fair_scheduling,
         )
         self.engines.conversation.jobs.require_available(claim=True)
+        # Rate limiting: apply cooldown between jobs in a claim batch
+        if getattr(self, "maintenance_job_cooldown_ms", 0) > 0:
+            now_ms = time.time() * 1000
+            if hasattr(self, '_last_job_completed_monotonic'):
+                elapsed = now_ms - self._last_job_completed_monotonic
+                required_gap = self.maintenance_job_cooldown_ms
+                if elapsed < required_gap:
+                    time.sleep((required_gap - elapsed) / 1000.0)
+            self._last_job_completed_monotonic = now_ms
         claim_limit = 1 if self.fair_scheduling else 50
         while True:
             jobs = self.engines.conversation.jobs.claim(

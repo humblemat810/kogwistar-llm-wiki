@@ -91,6 +91,18 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
         help="Whether to auto-promote the extracted knowledge",
     )
     demo_p.add_argument(
+        "--auto-accept-mode",
+        choices=["threshold", "llm"],
+        default="threshold",
+        help="How to decide promotion: threshold-based (default) or LLM critic review",
+    )
+    demo_p.add_argument(
+        "--approval-mode",
+        choices=["automatic", "human"],
+        default="automatic",
+        help="Whether approved items auto-promote or require human review",
+    )
+    demo_p.add_argument(
         "--debug-run-dir",
         default=os.environ.get("KOGWISTAR_DEBUG_RUN_DIR"),
         help="Write debug traces, logs, and sqlite statistics to this directory",
@@ -140,6 +152,18 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
         choices=["pending", "sync"],
         default="sync",
         help="Whether to auto-promote the extracted knowledge",
+    )
+    ingest_p.add_argument(
+        "--auto-accept-mode",
+        choices=["threshold", "llm"],
+        default="threshold",
+        help="How to decide promotion: threshold-based (default) or LLM critic review",
+    )
+    ingest_p.add_argument(
+        "--approval-mode",
+        choices=["automatic", "human"],
+        default="automatic",
+        help="Whether approved items auto-promote or require human review",
     )
     ingest_p.add_argument(
         "--debug-run-dir",
@@ -431,6 +455,8 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     proj_p.set_defaults(func=handlers["daemon_projection"])
 
     maint_p = daemon_sub.add_parser("maintenance", help="Maintenance distillation daemon")
+    maint_p.add_argument("--maintenance-call-interval-ms", type=int, default=0)
+    maint_p.add_argument("--maintenance-job-cooldown-ms", type=int, default=0)
     maint_p.add_argument("--workspace", required=True, help="Workspace ID")
     maint_p.add_argument("--interval", type=float, default=10.0, help="Poll interval (seconds)")
     maint_p.add_argument("--background-interval", type=float, default=600.0, help="Background cycle interval (seconds)")
@@ -451,3 +477,5 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     control_p.add_argument("--runtime-only", action="store_true", help="Do not persist the requested state")
     control_p.set_defaults(func=handlers["maintenance_control"])
     return parser
+
+

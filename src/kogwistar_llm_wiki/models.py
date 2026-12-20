@@ -61,6 +61,8 @@ class IngestPipelineRequest(ModeSlicingMixin, BaseModel):
     parser_lane: DtoType[str] = "page_index"
     promotion_mode: DtoType[str] = "pending"
     auto_accept_threshold: DtoType[float] = 0.95
+    auto_accept_mode: DtoType[str] = "threshold"
+    approval_mode: DtoType[str] = "automatic"
     llm_provider: DtoType[str | None] = None
     llm_model: DtoType[str | None] = None
     provenance_policy: DtoType[Literal["required", "optional", "disabled"]] = "optional"
@@ -115,3 +117,4 @@ class NamespaceEngines:
 @dataclass(slots=True)
 class ProjectionSnapshot:
     entities: list[ProjectionEntity]
+

@@ -127,6 +127,8 @@ class AgentSourceMixin(AgentGatewayHost):
             parser_lane=str(arguments.get("parser_lane") or "page_index"),
             promotion_mode=str(arguments.get("promotion_mode") or "pending"),
             auto_accept_threshold=_float_argument(arguments.get("auto_accept_threshold"), 0.95),
+            auto_accept_mode=str(arguments.get("auto_accept_mode") or "threshold"),
+            approval_mode=str(arguments.get("approval_mode") or "automatic"),
             llm_provider=str(arguments.get("llm_provider"))
             if arguments.get("llm_provider") is not None
             else None,
