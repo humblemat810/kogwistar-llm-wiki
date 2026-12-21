@@ -5,6 +5,13 @@ LLM-Wiki is the product and orchestration repository. The sibling directories
 checkouts with their own ownership, CI, and release lifecycle. Root changes
 must not silently modify those repositories.
 
+The product runtime is dual-language. Python owns orchestration, policy,
+maintenance, and projections; `rust/crates/` mirrors selected query,
+projection, memory, and WASM surfaces. Graph reads are exposed through
+Python, Gremlin, and GraphQL facades; agent access is served via MCP, A2A,
+and OpenAI-compatible HTTP; the core substrate also runs in-browser via
+WASM + PGlite.
+
 ## Ownership
 
 | Area | Root location | Responsibility |
@@ -43,6 +50,10 @@ flowchart TB
     SINK --> APP
     APP --> DOCS[Product docs and operator tooling]
     APP --> TESTS[Application and integration tests]
+    APP --> RUST[Rust crates: port / memory / observability / wasm]
+    RUST --> WASM[WASM + PGlite browser path]
+    APP --> FACADES[Query facades: Python / Gremlin / GraphQL]
+    APP --> AGENT[Agent surfaces: MCP / A2A / HTTP]
 ```
 
 Workspace namespace ownership lives in `configuration/workspace.py`, while

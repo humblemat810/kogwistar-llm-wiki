@@ -4,6 +4,8 @@ A **continuously-learning knowledge system** built on [Kogwistar](https://github
 
 Feed it documents. It extracts entities, promotes knowledge, distills wisdom, and projects an interlinked Obsidian vault — automatically, in the background.
 
+Runtime is dual-language: the product layer is Python, with selected query, projection, memory, and WASM surfaces mirrored in Rust under `rust/crates/`. Graph reads are served through Python, Gremlin, and GraphQL facades; agent access is available via MCP, A2A, and OpenAI-compatible HTTP; the same core substrate also runs in-browser via WASM + PGlite.
+
 ```
 raw sources → kg-doc-parser → conversation graph → promote → knowledge graph → Obsidian vault
                                                                                → wisdom engine
@@ -19,6 +21,9 @@ flowchart LR
     REVIEW --> KG[Knowledge graph]
     KG --> WISDOM[Wisdom graph]
     KG --> OBS[Obsidian projection]
+    KG -.-> QUERY[Query facades: Python / Gremlin / GraphQL]
+    KG -.-> AGENT[Agent surfaces: MCP / A2A / HTTP]
+    KG -.-> RUST[Rust port: query / projection / memory / WASM]
 ```
 
 ## What it is
