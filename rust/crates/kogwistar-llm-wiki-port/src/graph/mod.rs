@@ -1,4 +1,4 @@
-﻿//! Graph query facade over the Rust port's graph store.
+//! Graph query facade over the Rust port's graph store.
 //! Mirrors Python `kogwistar.graph_query` and `kogwistar.server.auth_middleware` ScopeAdapter surface.
 //! PYTHON_PARITY_V1: rust=rust/crates/kogwistar-llm-wiki-port/src/graph/; python=src/scope_adapter.py, src/graphql_schema.py, src/gremlin_parser.py
 
@@ -36,5 +36,5 @@ pub trait GraphQuery {
     ) -> GraphNeighbors;
 }
 
-pub mod gremlin;
 pub mod graphql;
+pub mod gremlin;

@@ -1,4 +1,4 @@
-﻿//! GraphQL schema adapter over the graph query surface.
+//! GraphQL schema adapter over the graph query surface.
 //! Mirrors Python `src/graphql_schema.py`.
 //! PYTHON_PARITY_V1: rust=rust/crates/kogwistar-llm-wiki-port/src/graph/graphql.rs; python=src/graphql_schema.py
 
@@ -16,7 +16,9 @@ pub struct GraphqlSchemaAdapter<'a, Q: GraphQuery> {
 
 impl<'a, Q: GraphQuery> GraphqlSchemaAdapter<'a, Q> {
     pub fn new(graph_query: &'a Q) -> Self {
-        Self { adapter: graph_query }
+        Self {
+            adapter: graph_query,
+        }
     }
 
     pub fn inner(&self) -> &'a Q {
@@ -31,7 +33,8 @@ impl<'a, Q: GraphQuery> GraphqlSchemaAdapter<'a, Q> {
         role: Option<&str>,
         doc_id: Option<&str>,
     ) -> Vec<String> {
-        self.adapter.endpoint_incidence(edge_id, endpoint_type, role, doc_id)
+        self.adapter
+            .endpoint_incidence(edge_id, endpoint_type, role, doc_id)
     }
 }
 
@@ -52,7 +55,9 @@ mod tests {
         ) -> Vec<String> {
             if edge_id == "test-edge-1" {
                 match (endpoint_type, role) {
-                    (Some("node"), Some("src")) => vec!["src-node-1".to_owned(), "src-node-2".to_owned()],
+                    (Some("node"), Some("src")) => {
+                        vec!["src-node-1".to_owned(), "src-node-2".to_owned()]
+                    }
                     (Some("node"), Some("tgt")) => vec!["tgt-node-1".to_owned()],
                     _ => Vec::new(),
                 }
@@ -83,7 +88,10 @@ mod tests {
         let gq = MockGraph;
         let adapter = GraphqlSchemaAdapter::new(&gq);
         let result = adapter.endpoint_incidence("test-edge-1", Some("node"), Some("src"), None);
-        assert_eq!(result, vec!["src-node-1".to_owned(), "src-node-2".to_owned()]);
+        assert_eq!(
+            result,
+            vec!["src-node-1".to_owned(), "src-node-2".to_owned()]
+        );
     }
 
     #[test]

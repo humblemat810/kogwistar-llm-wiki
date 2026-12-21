@@ -1,4 +1,4 @@
-﻿pub mod app_contracts;
+pub mod app_contracts;
 pub mod archive_restore;
 pub mod archiving;
 pub mod backends;
@@ -95,4 +95,3 @@ pub mod worker_runtime;
 pub mod worker_selection;
 
 pub mod llm_client;
-

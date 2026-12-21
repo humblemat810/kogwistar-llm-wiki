@@ -1,4 +1,4 @@
-﻿//! Gremlin bounded subset parser and executor.
+//! Gremlin bounded subset parser and executor.
 //! Mirrors Python `src/gremlin_parser.py`.
 //! PYTHON_PARITY_V1: rust=rust/crates/kogwistar-llm-wiki-port/src/graph/gremlin.rs; python=src/gremlin_parser.py
 
@@ -118,10 +118,7 @@ pub fn parse_gremlin(query: &str) -> Result<GremlinTraversal, GremlinParseError>
         return Err(GremlinParseError::NoSteps);
     }
 
-    Ok(GremlinTraversal {
-        start_id,
-        steps,
-    })
+    Ok(GremlinTraversal { start_id, steps })
 }
 
 /// Extract the `g.V("id")` start from the remainder after `g.`.
@@ -179,8 +176,12 @@ impl<'a, Q: GraphQuery> GremlinExecutor<'a, Q> {
                                 continue;
                             }
                             for role in &roles {
-                                let endpoints =
-                                    self.gq.endpoint_incidence(&eid, Some("node"), Some(role), None);
+                                let endpoints = self.gq.endpoint_incidence(
+                                    &eid,
+                                    Some("node"),
+                                    Some(role),
+                                    None,
+                                );
                                 if endpoints.contains(nid) {
                                     found.push(eid.clone());
                                     break;
@@ -195,8 +196,12 @@ impl<'a, Q: GraphQuery> GremlinExecutor<'a, Q> {
                     if !current_edges.is_empty() {
                         let mut found: Vec<String> = Vec::new();
                         for eid in &current_edges {
-                            let srcs = self.gq.endpoint_incidence(eid, Some("node"), Some("src"), None);
-                            let tgts = self.gq.endpoint_incidence(eid, Some("node"), Some("tgt"), None);
+                            let srcs =
+                                self.gq
+                                    .endpoint_incidence(eid, Some("node"), Some("src"), None);
+                            let tgts =
+                                self.gq
+                                    .endpoint_incidence(eid, Some("node"), Some("tgt"), None);
                             match step.step.as_str() {
                                 "out" => found.extend(tgts),
                                 "in" => found.extend(srcs),
@@ -213,12 +218,18 @@ impl<'a, Q: GraphQuery> GremlinExecutor<'a, Q> {
                         let mut found: Vec<String> = Vec::new();
                         for nid in &current_nodes {
                             for eid in self.incident_edges(nid) {
-                                let srcs =
-                                    self.gq
-                                        .endpoint_incidence(&eid, Some("node"), Some("src"), None);
-                                let tgts = self
-                                    .gq
-                                    .endpoint_incidence(&eid, Some("node"), Some("tgt"), None);
+                                let srcs = self.gq.endpoint_incidence(
+                                    &eid,
+                                    Some("node"),
+                                    Some("src"),
+                                    None,
+                                );
+                                let tgts = self.gq.endpoint_incidence(
+                                    &eid,
+                                    Some("node"),
+                                    Some("tgt"),
+                                    None,
+                                );
                                 match step.step.as_str() {
                                     "out" => {
                                         if srcs.contains(nid) {
@@ -318,7 +329,9 @@ mod tests {
             _doc_id: Option<&str>,
         ) -> Vec<String> {
             let edge = self.edges.iter().find(|e| e.0 == edge_id);
-            let Some(edge) = edge else { return Vec::new(); };
+            let Some(edge) = edge else {
+                return Vec::new();
+            };
             let want_node = endpoint_type.is_none_or(|et| et == "node");
             let want_edge = endpoint_type.is_none_or(|et| et == "edge");
             let want_src = role.is_none_or(|r| r == "src");
@@ -351,11 +364,7 @@ mod tests {
             _doc_id: Option<&str>,
             _allow_jump_edge: bool,
         ) -> crate::graph::GraphNeighbors {
-            let edges = self
-                .adjacency
-                .get(node_id)
-                .cloned()
-                .unwrap_or_default();
+            let edges = self.adjacency.get(node_id).cloned().unwrap_or_default();
             let mut nodes: Vec<String> = Vec::new();
             for (eid, srcs, tgts) in &self.edges {
                 if eid == node_id {
@@ -531,7 +540,10 @@ mod tests {
 
         // Core: endpoint_incidence for test-edge-1 src nodes
         let core_src = gq.endpoint_incidence("test-edge-1", Some("node"), Some("src"), None);
-        assert_eq!(core_src, vec!["src-node-1".to_owned(), "src-node-2".to_owned()]);
+        assert_eq!(
+            core_src,
+            vec!["src-node-1".to_owned(), "src-node-2".to_owned()]
+        );
 
         // Core: endpoint_incidence for test-edge-1 tgt nodes
         let core_tgt = gq.endpoint_incidence("test-edge-1", Some("node"), Some("tgt"), None);
@@ -552,6 +564,9 @@ mod tests {
         // Gremlin in from tgt-node-1 -> source nodes
         let mut gremlin_in = exec.execute(r#"g.V("tgt-node-1").in()"#).unwrap();
         gremlin_in.sort();
-        assert_eq!(gremlin_in, vec!["src-node-1".to_owned(), "src-node-2".to_owned()]);
+        assert_eq!(
+            gremlin_in,
+            vec!["src-node-1".to_owned(), "src-node-2".to_owned()]
+        );
     }
 }
