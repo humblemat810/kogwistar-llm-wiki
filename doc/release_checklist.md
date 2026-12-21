@@ -58,11 +58,11 @@ Before tagging any release, the version bump must align with the release tag nam
 
 ```bash
 # Safe release flow
-vim pyproject.toml  # set version = "0.7.5"
-python scripts/verify_release_version.py --tag v0.7.5
-git add pyproject.toml doc/release_0.7.5.md
-git commit -m "chore: version 0.7.5"
-git tag v0.7.5
+vim pyproject.toml  # set version = "0.7.6"
+python scripts/verify_release_version.py --tag v0.7.6
+git add pyproject.toml doc/release_0.7.6.md src/kogwistar_llm_wiki/__init__.py
+git commit -m "chore: version 0.7.6"
+git tag v0.7.6
 git push origin --tags
 ```
 
