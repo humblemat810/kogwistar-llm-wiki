@@ -3,7 +3,6 @@ from __future__ import annotations
 from typing import Optional
 
 from kogwistar.graph_query import GraphQuery
-from kogwistar.server.auth_middleware import get_current_acl_principal_id, get_current_graph_space, get_current_namespaces, get_current_workspace_id
 from scope_adapter import ScopeAdapter
 
 

@@ -1,5 +1,4 @@
 from unittest.mock import MagicMock
-from unittest.mock import MagicMock, patch
 
 from scope_adapter import ScopeAdapter
 

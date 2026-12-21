@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from typing import Optional
 
 import pytest
 
@@ -10,7 +9,7 @@ from kogwistar.engine_core.models import Edge, Grounding, Node, Span
 from kogwistar.engine_core.engine import GraphQuery
 
 from graphql_schema import GraphQLSchemaAdapter
-from gremlin_parser import GremlinExecutor, GremlinParseError, parse_gremlin
+from gremlin_parser import GremlinExecutor, GremlinParseError
 
 
 def _span(doc_id: str) -> Span:
