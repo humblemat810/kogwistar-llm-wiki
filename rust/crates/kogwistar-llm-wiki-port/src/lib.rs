@@ -23,6 +23,7 @@ pub mod embedding_adapter;
 pub mod embeddings;
 pub mod event_chain;
 pub mod gateway_protocol;
+pub mod graph;
 pub mod grounding;
 pub mod host;
 pub mod http_client;

@@ -1,0 +1,37 @@
+﻿"# See https://pre-commit.com for more information
+# See https://pre-commit.com/hooks.html for more hooks
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: check-added-large-files
+      - id: check-ast
+      - id: check-case-conflict
+      - id: check-docstring-first
+      - id: check-json
+      - id: check-merge-conflict
+      - id: check-symlinks
+      - id: check-toml
+      - id: check-yaml
+      - id: debug-statements
+      - id: end-of-file-fixer
+      - id: fix-byte-order-marker
+      - id: fix-encoding-pragma
+      - id: mixed-line-ending
+      - id: trailing-whitespace
+
+  - repo: local
+    hooks:
+      - id: verify-release-version
+        name: Verify release tag matches pyproject.toml version
+        entry: python scripts/verify_release_version.py
+        language: system
+        types: [toml]
+        files: ^pyproject\.toml$
+        stages: [commit]
+        description: |
+          When pyproject.toml version changes, ensure any pending git tag
+          matches the new version. Run manually before tagging:
+            python scripts/verify_release_version.py --tag vX.Y.Z
+        stages: [commit]
+"
