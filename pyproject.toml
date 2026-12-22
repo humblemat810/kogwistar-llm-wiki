@@ -25,7 +25,7 @@ classifiers = [
 # bootstrap installs them editable before the root package.
 dependencies = [
     "kogwistar>=0.8.9",
-    "graph-knowledge-doc-parser>=0.2.29,<0.3",
+    "graph-knowledge-doc-parser>=0.2.30,<0.3",
     "kogwistar-obsidian-sink>=0.2.7,<0.3",
     "strawberry-graphql>=0.237,<1",
     "graphql-core>=3.2,<4",

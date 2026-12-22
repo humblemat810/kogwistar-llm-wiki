@@ -148,7 +148,10 @@ def daemon_maintenance(
     try:
         if extension_ids:
             api = WorkbenchApi(
-                IngestPipeline(engines),
+                IngestPipeline(
+                    engines,
+                    ingest_call_interval_ms=getattr(args, "ingest_call_interval_ms", 0),
+                ),
                 resource_authorizer=load_resource_authorizer(),
             )
             load_workbench_extensions(api, extension_ids)
@@ -261,7 +264,10 @@ def serve_combined(
     from ..workbench.workbench_http import create_workbench_server
 
     engines = build_engines(args.workspace, args.data_dir, args.backend, args.dsn)
-    pipeline = IngestPipeline(engines)
+    pipeline = IngestPipeline(
+        engines,
+        ingest_call_interval_ms=getattr(args, "ingest_call_interval_ms", 0),
+    )
     api = WorkbenchApi(
         pipeline,
         resource_authorizer=load_resource_authorizer(),
@@ -401,7 +407,11 @@ def workbench(
             trace_line=trace_line,
         )
     api = WorkbenchApi(
-        IngestPipeline(engines, **persistence_kwargs(args)),
+        IngestPipeline(
+            engines,
+            ingest_call_interval_ms=getattr(args, "ingest_call_interval_ms", 0),
+            **persistence_kwargs(args),
+        ),
         resource_authorizer=load_resource_authorizer(),
         cockpit_responder=responder,
         codex_worker_count=args.codex_workers,
@@ -449,7 +459,11 @@ def mcp(
     try:
         gateway = AgentGateway(
             WorkbenchApi(
-                IngestPipeline(engines, **persistence_kwargs(args)),
+                IngestPipeline(
+                    engines,
+                    ingest_call_interval_ms=getattr(args, "ingest_call_interval_ms", 0),
+                    **persistence_kwargs(args),
+                ),
                 resource_authorizer=load_resource_authorizer(),
             )
         )

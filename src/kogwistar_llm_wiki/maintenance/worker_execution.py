@@ -2008,7 +2008,9 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
             characters=_as_int(packed.get("characters"), 0),
         )
         return packed
-    def _enforce_provider_call_interval(self, ctx: MaintenanceJobExecutionContext) -> None:
+    def _enforce_provider_call_interval(
+        self, ctx: MaintenanceJobExecutionContext | None = None
+    ) -> None:
         """Sleep if needed to maintain minimum gap between provider calls."""
         if not hasattr(self, "maintenance_call_interval_ms"):
             return
