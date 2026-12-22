@@ -188,6 +188,7 @@ def run_ingest(
         pipeline = IngestPipeline(
             engines,
             debug_run_dir=args.debug_run_dir,
+            ingest_call_interval_ms=getattr(args, "ingest_call_interval_ms", 0),
             **persistence_kwargs(args),
         )
         artifacts = pipeline.run(request)

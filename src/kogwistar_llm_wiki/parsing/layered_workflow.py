@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, TypedDict, cast
@@ -176,6 +176,22 @@ def _build_provider_layer_callbacks(
     )
 
 
+def gate_provider_call_events(
+    layer_event: LayerEventSink,
+    provider_call_gate: Callable[[], None] | None,
+) -> LayerEventSink:
+    """Wrap the layer event sink so each provider-call record paces the next call."""
+    if provider_call_gate is None:
+        return layer_event
+
+    def _gated_event(stage: str, **extra: object) -> None:
+        if stage == "workflow_provider_call":
+            provider_call_gate()
+        layer_event(stage, **extra)
+
+    return _gated_event
+
+
 def run_workflow_layered_parse(
     *,
     source_document_id: str,
@@ -190,6 +206,7 @@ def run_workflow_layered_parse(
     resume_from_checkpoint: bool = False,
     usage_event_path: Path | None = None,
     conversation_persistence_mode: Literal["single_stage", "two_stage"] = "single_stage",
+    provider_call_gate: Callable[[], None] | None = None,
     build_callbacks: LayerCallbackBuilder | None = None,
     basic_sense_eval: BasicSenseEvaluator | None = None,
 ) -> LayeredParseResult:
@@ -219,6 +236,8 @@ def run_workflow_layered_parse(
         layer_log.append(entry)
         if trace is not None:
             trace(f"{stage} {json.dumps(extra, sort_keys=True)}")
+
+    parser_event_sink = gate_provider_call_events(_layer_event, provider_call_gate)
 
     budget_ledger = budget_ledger or StateBackedBudgetLedger(
         {
@@ -263,7 +282,7 @@ def run_workflow_layered_parse(
     )
     deps = _build_provider_layer_callbacks(
         provider_settings,
-        layer_event=_layer_event,
+        layer_event=parser_event_sink,
         budget_ledger=budget_ledger,
         run_id=str(run_id or f"parser:{source_document_id}"),
         source_document_id=source_document_id,

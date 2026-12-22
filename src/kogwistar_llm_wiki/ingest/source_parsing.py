@@ -110,6 +110,12 @@ class SourceParsingMixin:
             # ``ingest_pipeline.run_workflow_layered_parse`` remains patchable.
             from .. import ingest_pipeline
 
+            provider_call_gate = getattr(self, "provider_call_gate", None)
+            if provider_call_gate is None:
+                pacer = getattr(self, "_ingest_provider_call_pacer", None)
+                if pacer is not None:
+                    provider_call_gate = pacer.enforce
+
             result = ingest_pipeline.run_workflow_layered_parse(
                 source_document_id=source_document_id,
                 title=request.title,
@@ -117,6 +123,7 @@ class SourceParsingMixin:
                 provider_settings=provider_settings,
                 engine_dir=engine_dir,
                 trace=self._trace_text if self.debug_trace_path is not None else None,
+                provider_call_gate=provider_call_gate,
                 conversation_persistence_mode=cast(
                     Literal["single_stage", "two_stage"],
                     self.conversation_persistence_mode,

@@ -170,6 +170,12 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
         default=os.environ.get("KOGWISTAR_DEBUG_RUN_DIR"),
         help="Write debug traces, logs, and sqlite statistics to this directory",
     )
+    ingest_p.add_argument(
+        "--ingest-call-interval-ms",
+        type=int,
+        default=int(os.environ.get("LLM_WIKI_INGEST_CALL_INTERVAL_MS", "0") or 0),
+        help="Minimum gap between ingest provider calls (ms); 0 disables pacing",
+    )
     ingest_p.set_defaults(func=handlers["ingest"])
 
     report_p = sub.add_parser(
@@ -232,6 +238,12 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
         help="Codex transport (default: KOGWISTAR_CODEX_TRANSPORT or exec)",
     )
     workbench_p.add_argument("--codex-timeout", type=int, default=300, help="Per-turn timeout in seconds")
+    workbench_p.add_argument(
+        "--ingest-call-interval-ms",
+        type=int,
+        default=int(os.environ.get("LLM_WIKI_INGEST_CALL_INTERVAL_MS", "0") or 0),
+        help="Minimum gap between ingest provider calls (ms); 0 disables pacing",
+    )
     workbench_p.set_defaults(func=handlers["workbench"])
 
     mcp_p = sub.add_parser(
@@ -244,6 +256,12 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     mcp_p.add_argument("--path", default="/mcp", help="HTTP MCP path")
     mcp_p.add_argument("--transport", choices=["stdio", "http", "streamable-http"], default="stdio")
     mcp_p.add_argument("--split-derived-knowledge", action="store_true")
+    mcp_p.add_argument(
+        "--ingest-call-interval-ms",
+        type=int,
+        default=int(os.environ.get("LLM_WIKI_INGEST_CALL_INTERVAL_MS", "0") or 0),
+        help="Minimum gap between ingest provider calls (ms); 0 disables pacing",
+    )
     mcp_p.set_defaults(func=handlers["mcp"])
 
     serve_p = sub.add_parser(
@@ -259,6 +277,12 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     serve_p.add_argument("--background-interval", type=float, default=600.0)
     serve_p.add_argument("--maintenance-call-interval-ms", type=int, default=0)
     serve_p.add_argument("--maintenance-job-cooldown-ms", type=int, default=0)
+    serve_p.add_argument(
+        "--ingest-call-interval-ms",
+        type=int,
+        default=int(os.environ.get("LLM_WIKI_INGEST_CALL_INTERVAL_MS", "0") or 0),
+        help="Minimum gap between ingest provider calls (ms); 0 disables pacing",
+    )
     serve_p.set_defaults(func=handlers["serve"])
 
     embedding_p = sub.add_parser(

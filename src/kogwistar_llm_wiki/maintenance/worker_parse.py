@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import threading
 import time
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Protocol, cast
 
@@ -205,6 +205,12 @@ def select_affected_parse_view_artifact_ids(
 
 class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
     """Methods for bounded, revision-pinned parse expansion and reparsing."""
+
+    def _provider_call_gate(self) -> Callable[[], None] | None:
+        """Share the worker-level provider-call throttle with layered parses."""
+        if int(getattr(self, "maintenance_call_interval_ms", 0) or 0) <= 0:
+            return None
+        return self._enforce_provider_call_interval
 
     def _handle_document_parse_strategy(self, ctx: MaintenanceJobExecutionContext) -> None:
         """Run the application parser as one bounded maintenance phase."""
@@ -1029,6 +1035,7 @@ class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
         pipeline = IngestPipeline(
             self.engines,
             parser_provider_settings=self.provider_settings,
+            provider_call_gate=self._provider_call_gate(),
         )
         with parser_llm_cache_transaction() as parser_cache_transaction:
             parse_started = time.monotonic()
@@ -1391,6 +1398,7 @@ class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
         pipeline = IngestPipeline(
             self.engines,
             parser_provider_settings=parser_provider_settings,
+            provider_call_gate=self._provider_call_gate(),
         )
         accepted_candidate = self.engines.conversation.jobs.accepted_candidate(ctx.job)
         accepted_extraction = None

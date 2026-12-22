@@ -6,7 +6,7 @@ creation, and the app-level projection/query helpers into one place.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Literal, cast
 
@@ -49,6 +49,7 @@ from .embeddings.multimodal_projection import (
     build_configured_multimodal_encoder,
 )
 from .ingest.artifacts import IngestArtifactSupportMixin
+from .providers.call_pacing import IntervalProviderCallPacer
 from .ingest.base_kg_projection import BaseKgProjectionMixin
 from .ingest.engine_builders import (
     _build_postgres_engine as _build_postgres_engine_impl,
@@ -343,6 +344,8 @@ class IngestPipeline(
         live_trace: bool | None = None,
         conversation_persistence_mode: Literal["single_stage", "two_stage"] = "single_stage",
         parser_provider_settings: WorkflowProviderSettings | None = None,
+        ingest_call_interval_ms: int = 0,
+        provider_call_gate: Callable[[], None] | None = None,
         multimodal_projection_store: MultimodalProjectionStore | None = None,
         multimodal_encoder: MultimodalEncoder | None = None,
     ) -> None:
@@ -365,6 +368,13 @@ class IngestPipeline(
         self.telemetry = LlmWikiTelemetry.from_environment()
         self.conversation_persistence_mode = conversation_persistence_mode
         self.parser_provider_settings = parser_provider_settings
+        self.ingest_call_interval_ms = max(0, int(ingest_call_interval_ms))
+        self.provider_call_gate = provider_call_gate
+        self._ingest_provider_call_pacer = (
+            IntervalProviderCallPacer(self.ingest_call_interval_ms)
+            if provider_call_gate is None and self.ingest_call_interval_ms > 0
+            else None
+        )
         self.multimodal_projection_store = multimodal_projection_store
         self.multimodal_encoder = multimodal_encoder
         if self.multimodal_encoder is None and multimodal_projection_store is not None:
