@@ -10,12 +10,12 @@ def test_root_package_uses_parser_published_distribution_name() -> None:
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
 
     dependencies = project["project"]["dependencies"]
-    assert "kogwistar>=0.8.6" in dependencies
+    assert "kogwistar>=0.8.9" in dependencies
     assert any(
         requirement.startswith("graph-knowledge-doc-parser")
         for requirement in dependencies
     )
-    assert "graph-knowledge-doc-parser>=0.2.28,<0.3" in dependencies
+    assert "graph-knowledge-doc-parser>=0.2.29,<0.3" in dependencies
     assert "kogwistar-obsidian-sink>=0.2.7,<0.3" in dependencies
     assert "kg-doc-parser" not in project["project"]["dependencies"]
     assert project["tool"]["uv"]["sources"]["graph-knowledge-doc-parser"] == {
@@ -27,22 +27,22 @@ def test_root_package_uses_parser_published_distribution_name() -> None:
 def test_release_metadata_matches_current_wiki_version() -> None:
     root = Path(__file__).resolve().parents[2]
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    release_notes = (root / "doc" / "release_0.7.6.md").read_text(encoding="utf-8")
+    release_notes = (root / "doc" / "release_0.7.7.md").read_text(encoding="utf-8")
     package_init = (root / "src" / "kogwistar_llm_wiki" / "__init__.py").read_text(
         encoding="utf-8"
     )
 
-    assert project["project"]["version"] == "0.7.6"
-    assert '__version__ = "0.7.6"' in package_init
-    assert "# LLM-Wiki 0.7.6" in release_notes
-    assert "Release tag: `v0.7.6`" in release_notes
-    assert "Version: `0.7.6`" in release_notes
+    assert project["project"]["version"] == "0.7.7"
+    assert '__version__ = "0.7.7"' in package_init
+    assert "# LLM-Wiki 0.7.7" in release_notes
+    assert "Release tag: `v0.7.7`" in release_notes
+    assert "Version: `0.7.7`" in release_notes
 
 
 def test_all_parser_checkout_workflows_use_the_published_parser_revision() -> None:
     root = Path(__file__).resolve().parents[2]
-    expected_revision = "8bd4ce3b5d45e37bc1027b78ad6dd1696389634f"
-    old_revision = "cd068ee031737fd93000491692eaaf9913dc6509"
+    expected_revision = "763a8c3b9b87e55f4af669a8f51cd343384d51c5"
+    old_revision = "8bd4ce3b5d45e37bc1027b78ad6dd1696389634f"
     parser_workflows = []
 
     for workflow_path in sorted((root / ".github" / "workflows").glob("*.yml")):
