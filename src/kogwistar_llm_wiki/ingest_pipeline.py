@@ -398,6 +398,27 @@ class IngestPipeline(
         )
 
 
+    def set_ingest_call_interval_ms(self, interval_ms: int) -> int:
+        """Change ingest provider-call pacing on a live pipeline.
+
+        Long-lived processes (MCP/serve/workbench) construct the pipeline
+        once; this lets an operator raise, lower, or disable pacing without
+        a restart. The next parsed provider call observes the new interval.
+        An explicitly injected ``provider_call_gate`` keeps precedence: the
+        requested value is recorded but no pacing pacer is installed.
+        """
+
+        value = max(0, int(interval_ms))
+        self.ingest_call_interval_ms = value
+        if self.provider_call_gate is not None:
+            return value
+        pacer = getattr(self, "_ingest_provider_call_pacer", None)
+        if pacer is None:
+            self._ingest_provider_call_pacer = IntervalProviderCallPacer(value)
+        else:
+            pacer.interval_ms = value
+        return value
+
     def namespaces_for(self, workspace_id: str) -> WorkspaceNamespaces:
         return WorkspaceNamespaces(workspace_id)
 
