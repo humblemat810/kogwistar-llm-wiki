@@ -493,6 +493,8 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     control_p.add_argument("--background-enabled", choices=["true", "false"], default=None)
     control_p.add_argument("--maintenance-call-interval-ms", type=int, default=None, help="Minimum gap between provider calls (ms)")
     control_p.add_argument("--maintenance-job-cooldown-ms", type=int, default=None, help="Delay between jobs in a claim batch (ms)")
+    control_p.add_argument("--poll-interval-seconds", type=float, default=None, help="Override the daemon poll interval without restart (seconds)")
+    control_p.add_argument("--background-interval-seconds", type=float, default=None, help="Override the background cycle interval without restart (seconds)")
     control_p.add_argument("--enabled", choices=["true", "false"], default=None, help="Enable or pause profile-driven maintenance")
     control_p.add_argument("--profile", choices=["high", "balanced", "budgeted", "lite"], default=None)
     control_p.add_argument("--profile-ladder-json", default=None, help="Ordered JSON profile/provider quota ladder")

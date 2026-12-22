@@ -87,6 +87,16 @@ def _bool_value(value: object, *, default: bool) -> bool:
     raise ValueError(f"invalid boolean value: {value!r}")
 
 
+def _positive_float_value(value: object, *, name: str) -> float:
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a positive number of seconds") from exc
+    if not parsed > 0:
+        raise ValueError(f"{name} must be a positive number of seconds")
+    return parsed
+
+
 def _multi_worker_socket_path(root: Path) -> Path:
     """Choose an instance-specific socket only for scaled deployments."""
 
@@ -106,6 +116,10 @@ class MaintenanceControlState:
     background_enabled: bool = False
     maintenance_call_interval_ms: int = 0
     maintenance_job_cooldown_ms: int = 0
+    # Live-adjustable daemon cadence overrides. ``None`` keeps the value
+    # supplied to the daemon constructor.
+    poll_interval_seconds: float | None = None
+    background_interval_seconds: float | None = None
     # The dataclass default preserves the historical in-process constructor;
     # file/env loading applies the fail-closed deployment default.
     enabled: bool = True
@@ -152,6 +166,22 @@ class MaintenanceControlState:
                     raw.get("maintenance_job_cooldown_ms"),
                     default=_configured_int(JOB_COOLDOWN_ENV, 0),
                 ),
+            ),
+            poll_interval_seconds=(
+                _positive_float_value(
+                    raw["poll_interval_seconds"],
+                    name="poll_interval_seconds",
+                )
+                if raw.get("poll_interval_seconds") is not None
+                else None
+            ),
+            background_interval_seconds=(
+                _positive_float_value(
+                    raw["background_interval_seconds"],
+                    name="background_interval_seconds",
+                )
+                if raw.get("background_interval_seconds") is not None
+                else None
             ),
             enabled=_bool_value(raw.get("enabled"), default=configured_maintenance_enabled()),
             profile=profile,
@@ -225,6 +255,8 @@ class MaintenanceControl:
         background_enabled: object = None,
         maintenance_call_interval_ms: object = None,
         maintenance_job_cooldown_ms: object = None,
+        poll_interval_seconds: object = None,
+        background_interval_seconds: object = None,
         enabled: object = None,
         profile: object = None,
         profile_ladder: object = None,
@@ -254,6 +286,14 @@ class MaintenanceControl:
                 values["maintenance_job_cooldown_ms"] = max(
                     0,
                     _int_value(maintenance_job_cooldown_ms, default=current.maintenance_job_cooldown_ms),
+                )
+            if poll_interval_seconds is not None:
+                values["poll_interval_seconds"] = _positive_float_value(
+                    poll_interval_seconds, name="poll_interval_seconds"
+                )
+            if background_interval_seconds is not None:
+                values["background_interval_seconds"] = _positive_float_value(
+                    background_interval_seconds, name="background_interval_seconds"
                 )
             if enabled is not None:
                 values["enabled"] = _bool_value(enabled, default=current.enabled)
@@ -321,21 +361,7 @@ class MaintenanceControl:
                     with connection:
                         try:
                             request = json.loads(connection.recv(8192).decode("utf-8"))
-                            if request.get("status"):
-                                response = {"ok": True, **asdict(self.get())}
-                            else:
-                                result = self.update(
-                                    request_enabled=request.get("request_enabled"),
-                                    background_enabled=request.get("background_enabled"),
-                                    enabled=request.get("enabled"),
-                                    profile=request.get("profile"),
-                                    profile_ladder=request.get("profile_ladder"),
-                                    budget=request.get("budget"),
-                                    spend=request.get("spend"),
-                                    actor=str(request.get("actor") or "docker-exec"),
-                                    persist=bool(request.get("persist", True)),
-                                )
-                                response = {"ok": True, **asdict(result)}
+                            response = self._handle_request(request)
                         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:
                             response = {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
                         try:
@@ -355,6 +381,28 @@ class MaintenanceControl:
         thread = threading.Thread(target=run, name="maintenance-control", daemon=True)
         thread.start()
         return thread
+
+    def _handle_request(self, request: Mapping[str, object]) -> dict[str, object]:
+        """Apply one decoded control request and return its response payload."""
+
+        if request.get("status"):
+            return {"ok": True, **asdict(self.get())}
+        result = self.update(
+            request_enabled=request.get("request_enabled"),
+            background_enabled=request.get("background_enabled"),
+            maintenance_call_interval_ms=request.get("maintenance_call_interval_ms"),
+            maintenance_job_cooldown_ms=request.get("maintenance_job_cooldown_ms"),
+            poll_interval_seconds=request.get("poll_interval_seconds"),
+            background_interval_seconds=request.get("background_interval_seconds"),
+            enabled=request.get("enabled"),
+            profile=request.get("profile"),
+            profile_ladder=request.get("profile_ladder"),
+            budget=request.get("budget"),
+            spend=request.get("spend"),
+            actor=str(request.get("actor") or "docker-exec"),
+            persist=bool(request.get("persist", True)),
+        )
+        return {"ok": True, **asdict(result)}
 
 
 def send_control_command(data_dir: str | os.PathLike[str], **command: object) -> dict[str, object]:
@@ -387,6 +435,8 @@ def send_control_command(data_dir: str | os.PathLike[str], **command: object) ->
             background_enabled=payload.get("background_enabled"),
             maintenance_call_interval_ms=payload.get("maintenance_call_interval_ms"),
             maintenance_job_cooldown_ms=payload.get("maintenance_job_cooldown_ms"),
+            poll_interval_seconds=payload.get("poll_interval_seconds"),
+            background_interval_seconds=payload.get("background_interval_seconds"),
             enabled=payload.get("enabled"),
             profile=payload.get("profile"),
             profile_ladder=payload.get("profile_ladder"),

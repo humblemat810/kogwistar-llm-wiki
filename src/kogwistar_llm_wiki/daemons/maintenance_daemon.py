@@ -153,6 +153,16 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
             int(self.control_state.maintenance_job_cooldown_ms),
         )
 
+    def _apply_interval_overrides(self) -> None:
+        """Apply live cadence overrides from control state, if present."""
+
+        poll = self.control_state.poll_interval_seconds
+        if poll is not None:
+            self.poll_interval = max(0.5, float(poll))
+        background = self.control_state.background_interval_seconds
+        if background is not None:
+            self.background_interval = max(1.0, float(background))
+
     def _stop_for_context_limit(self) -> None:
         """Persistently stop all maintenance modes when the model cannot fit a request."""
 
@@ -221,6 +231,7 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
                 if self.control:
                     self.control_state = self.control.get()
                 state_changed = self.control_state != previous_state
+                self._apply_interval_overrides()
                 had_work = self._queue_has_work()
                 _heartbeat_service_health(
                     self.engines,

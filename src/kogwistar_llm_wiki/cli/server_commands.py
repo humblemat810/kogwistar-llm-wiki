@@ -235,6 +235,8 @@ def maintenance_control(args: argparse.Namespace) -> None:
         args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or ".",
         maintenance_call_interval_ms=getattr(args, "maintenance_call_interval_ms", None),
         maintenance_job_cooldown_ms=getattr(args, "maintenance_job_cooldown_ms", None),
+        poll_interval_seconds=getattr(args, "poll_interval_seconds", None),
+        background_interval_seconds=getattr(args, "background_interval_seconds", None),
         request_enabled=args.request_enabled,
         background_enabled=args.background_enabled,
         enabled=args.enabled,
