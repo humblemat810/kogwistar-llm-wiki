@@ -18,7 +18,7 @@ jobs:
       # Keep the post-CI image reproducible even though these packages are
       # maintained as sibling repositories rather than Git submodules.
       KOGWISTAR_REVISION: 19128c64d11c615e54438d4d12039e4f0b6d7e4c
-      KG_DOC_PARSER_REVISION: 763a8c3b9b87e55f4af669a8f51cd343384d51c5
+      KG_DOC_PARSER_REVISION: 918f959080170788a1e3bbabae5a7f0348188a7e
       OBSIDIAN_SINK_REVISION: ec532fa332cb67955d59558d475a5fee35bab477
     steps:
       - name: Check out tested application commit
