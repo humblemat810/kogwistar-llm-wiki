@@ -11,6 +11,8 @@ pub const REQUEST_MAX_ROUNDS_ENV: &str = "LLM_WIKI_MAINTENANCE_DEFAULT_REQUEST_M
 pub const REQUEST_ENABLED_ENV: &str = "LLM_WIKI_MAINTENANCE_REQUEST_ENABLED";
 pub const BACKGROUND_ENABLED_ENV: &str = "LLM_WIKI_MAINTENANCE_BACKGROUND_ENABLED";
 pub const MULTI_WORKER_ENV: &str = "KOGWISTAR_MAINTENANCE_MULTI_WORKER";
+pub const CALL_INTERVAL_ENV: &str = "LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS";
+pub const JOB_COOLDOWN_ENV: &str = "LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS";
 
 pub type Budget = BTreeMap<String, BTreeMap<String, f64>>;
 
@@ -49,6 +51,31 @@ fn int_value(value: Option<&Value>, default: i64) -> i64 {
     }
 }
 
+fn configured_int(name: &str, default: i64) -> i64 {
+    let raw = env_value(name);
+    if raw.is_empty() {
+        return default;
+    }
+    raw.parse().unwrap_or(default)
+}
+
+fn positive_float_value(value: Option<&Value>, name: &str) -> Result<Option<f64>, String> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(value) => {
+            let parsed = match value {
+                Value::Number(number) => number.as_f64(),
+                Value::String(value) => value.trim().parse().ok(),
+                _ => None,
+            };
+            match parsed {
+                Some(number) if number.is_finite() && number > 0.0 => Ok(Some(number)),
+                _ => Err(format!("{name} must be a positive number of seconds")),
+            }
+        }
+    }
+}
+
 fn mapping_value<'a>(source: Option<&'a Value>, key: &str) -> Option<&'a Value> {
     source
         .and_then(Value::as_object)
@@ -75,6 +102,10 @@ pub fn configured_default_request_max_rounds() -> Result<i64, String> {
 pub struct MaintenanceControlState {
     pub request_enabled: bool,
     pub background_enabled: bool,
+    pub maintenance_call_interval_ms: i64,
+    pub maintenance_job_cooldown_ms: i64,
+    pub poll_interval_seconds: Option<f64>,
+    pub background_interval_seconds: Option<f64>,
     pub enabled: bool,
     pub profile: String,
     pub profile_ladder: Vec<Value>,
@@ -93,6 +124,10 @@ impl MaintenanceControlState {
         Self {
             request_enabled: true,
             background_enabled: false,
+            maintenance_call_interval_ms: 0,
+            maintenance_job_cooldown_ms: 0,
+            poll_interval_seconds: None,
+            background_interval_seconds: None,
             enabled: true,
             profile: "balanced".to_owned(),
             profile_ladder: Vec::new(),
@@ -157,6 +192,24 @@ impl MaintenanceControlState {
             object.and_then(|values| values.get("background_enabled")),
             configured_bool(BACKGROUND_ENABLED_ENV, false),
         )?;
+        let maintenance_call_interval_ms = int_value(
+            object.and_then(|values| values.get("maintenance_call_interval_ms")),
+            configured_int(CALL_INTERVAL_ENV, 0),
+        )
+        .max(0);
+        let maintenance_job_cooldown_ms = int_value(
+            object.and_then(|values| values.get("maintenance_job_cooldown_ms")),
+            configured_int(JOB_COOLDOWN_ENV, 0),
+        )
+        .max(0);
+        let poll_interval_seconds = positive_float_value(
+            object.and_then(|values| values.get("poll_interval_seconds")),
+            "poll_interval_seconds",
+        )?;
+        let background_interval_seconds = positive_float_value(
+            object.and_then(|values| values.get("background_interval_seconds")),
+            "background_interval_seconds",
+        )?;
         let enabled = bool_value(
             object.and_then(|values| values.get("enabled")),
             configured_bool("LLM_WIKI_MAINTENANCE_ENABLED", false),
@@ -166,6 +219,10 @@ impl MaintenanceControlState {
         Ok(Self {
             request_enabled,
             background_enabled,
+            maintenance_call_interval_ms,
+            maintenance_job_cooldown_ms,
+            poll_interval_seconds,
+            background_interval_seconds,
             enabled,
             profile,
             profile_ladder: ladder_levels
@@ -213,6 +270,28 @@ impl MaintenanceControlState {
                     }
                     "background_enabled" => {
                         self.background_enabled = value.as_bool().unwrap_or(self.background_enabled)
+                    }
+                    "maintenance_call_interval_ms" => {
+                        self.maintenance_call_interval_ms =
+                            int_value(Some(value), self.maintenance_call_interval_ms).max(0)
+                    }
+                    "maintenance_job_cooldown_ms" => {
+                        self.maintenance_job_cooldown_ms =
+                            int_value(Some(value), self.maintenance_job_cooldown_ms).max(0)
+                    }
+                    "poll_interval_seconds" => {
+                        if let Ok(parsed) =
+                            positive_float_value(Some(value), "poll_interval_seconds")
+                        {
+                            self.poll_interval_seconds = parsed;
+                        }
+                    }
+                    "background_interval_seconds" => {
+                        if let Ok(parsed) =
+                            positive_float_value(Some(value), "background_interval_seconds")
+                        {
+                            self.background_interval_seconds = parsed;
+                        }
                     }
                     "enabled" => self.enabled = value.as_bool().unwrap_or(self.enabled),
                     "profile" => self.profile = value.as_str().unwrap_or(&self.profile).to_owned(),

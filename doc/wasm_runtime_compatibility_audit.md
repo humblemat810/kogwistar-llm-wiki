@@ -262,6 +262,8 @@ implementation in the core. The audit supplies one over the shared
 | `llm-wiki` `runtime_support.rs` host identity | `hostname::get()` |
 | `llm-wiki` SQLite metadata store | `fs2` advisory file locks |
 | Chroma HTTP store in the current trait shape | the `+ Send` store traits reject the browser `reqwest` futures |
+| ~~llm-wiki call pacing + maintenance pacing state~~ | **now shared** (M14 note below) |
+
 
 ---
 
@@ -396,3 +398,12 @@ gate. The core and the product repositories do not carry a browser build.
 The audit crate is a standalone workspace. It depends on the vendored core
 crates by path, so it never joins the core workspace manifest and never
 changes a production crate's public API.
+
+> **M14 pacing parity note** (2026-12-23): the maintenance daemon pacing knobs
+> (`maintenance_call_interval_ms`, `maintenance_job_cooldown_ms`, poll/background
+> interval seconds) and the provider call pacer now have Rust implementations in
+> `call_pacing.rs` / `maintenance_control.rs`. The blocking `enforce()` path stays
+> native-only (`#[cfg(not(target_arch = "wasm32"))]`); browser hosts reuse the same
+> domain logic by injecting their own clock via `IntervalGate::enforce_at(now_ms)`,
+> matching the Python `IntervalProviderCallPacer` debt-carry semantics. Only the OS
+> process supervision layer of the daemon remains native-only.

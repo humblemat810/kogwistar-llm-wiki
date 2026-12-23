@@ -2,6 +2,7 @@ use kogwistar_llm_wiki_port::maintenance_control::{
     configured_default_request_max_rounds, corrupt_control_state, MaintenanceControlState,
 };
 use serde_json::json;
+use serial_test::serial;
 
 #[test]
 fn default_request_max_rounds_reads_and_validates_environment() {
@@ -72,4 +73,75 @@ fn changed_state_uses_python_fields_and_clock() {
     assert_eq!(next.status_reason, "blocked_context_window");
     assert_eq!(next.updated_by, "maintenance-context-guard");
     assert_eq!(next.updated_at_ms, 1234);
+}
+
+#[test]
+#[serial]
+fn control_state_maps_python_pacing_wire_fields() {
+    std::env::remove_var("LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS");
+    std::env::remove_var("LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS");
+    let state = MaintenanceControlState::from_mapping(Some(&json!({
+        "maintenance_call_interval_ms": 250,
+        "maintenance_job_cooldown_ms": 100,
+        "poll_interval_seconds": 2.5,
+        "background_interval_seconds": 30
+    })))
+    .unwrap();
+    assert_eq!(state.maintenance_call_interval_ms, 250);
+    assert_eq!(state.maintenance_job_cooldown_ms, 100);
+    assert_eq!(state.poll_interval_seconds, Some(2.5));
+    assert_eq!(state.background_interval_seconds, Some(30.0));
+}
+
+#[test]
+#[serial]
+fn pacing_intervals_fail_closed_on_non_positive_values() {
+    std::env::remove_var("LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS");
+    std::env::remove_var("LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS");
+    let error = MaintenanceControlState::from_mapping(Some(&json!({
+        "poll_interval_seconds": 0
+    })))
+    .unwrap_err();
+    assert!(error.contains("poll_interval_seconds must be a positive number of seconds"));
+    let state = MaintenanceControlState::from_mapping(Some(&json!({
+        "maintenance_call_interval_ms": -5,
+        "maintenance_job_cooldown_ms": -1
+    })))
+    .unwrap();
+    assert_eq!(state.maintenance_call_interval_ms, 0);
+    assert_eq!(state.maintenance_job_cooldown_ms, 0);
+}
+
+#[test]
+#[serial]
+fn pacing_defaults_read_environment() {
+    std::env::set_var("LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS", "300");
+    std::env::set_var("LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS", "75");
+    let state = MaintenanceControlState::from_mapping(None).unwrap();
+    assert_eq!(state.maintenance_call_interval_ms, 300);
+    assert_eq!(state.maintenance_job_cooldown_ms, 75);
+    std::env::remove_var("LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS");
+    std::env::remove_var("LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS");
+    let state = MaintenanceControlState::from_mapping(None).unwrap();
+    assert_eq!(state.maintenance_call_interval_ms, 0);
+    assert_eq!(state.maintenance_job_cooldown_ms, 0);
+}
+
+#[test]
+fn changed_state_updates_pacing_fields() {
+    let state = MaintenanceControlState::default_state();
+    let next = state.changed_with_clock(
+        json!({
+            "maintenance_call_interval_ms": 500,
+            "maintenance_job_cooldown_ms": 250,
+            "poll_interval_seconds": 1.5,
+            "background_interval_seconds": 60
+        }),
+        99,
+    );
+    assert_eq!(next.maintenance_call_interval_ms, 500);
+    assert_eq!(next.maintenance_job_cooldown_ms, 250);
+    assert_eq!(next.poll_interval_seconds, Some(1.5));
+    assert_eq!(next.background_interval_seconds, Some(60.0));
+    assert_eq!(next.updated_at_ms, 99);
 }
