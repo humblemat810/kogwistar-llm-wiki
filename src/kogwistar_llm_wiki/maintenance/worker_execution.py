@@ -1811,11 +1811,13 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
                 CrosslinkProposer,
                 callback,
             )
-            result = callback_fn(
-                cast(list[Mapping[str, object]], projected_evidence),
-                callback_ctx,
-            )
-            self._enforce_provider_call_interval(ctx)
+            try:
+                result = callback_fn(
+                    cast(list[Mapping[str, object]], projected_evidence),
+                    callback_ctx,
+                )
+            finally:
+                self._enforce_provider_call_interval(ctx)
             return restore_crosslink_response(result, projection)
         from kg_doc_parser.workflow_ingest import build_chat_model_for_role
 
@@ -1838,10 +1840,14 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
             "neighbor_context": projected_context,
             "aliasing": projection.metadata(),
         }
-        result = structured.invoke([
-            ("system", "You produce bounded graph-link candidates, not authoritative facts."),
-            ("human", json.dumps(prompt, ensure_ascii=False, sort_keys=True)),
-        ], config={"callbacks": [usage_callback]})
+        try:
+            result = structured.invoke([
+                ("system", "You produce bounded graph-link candidates, not authoritative facts."),
+                ("human", json.dumps(prompt, ensure_ascii=False, sort_keys=True)),
+            ], config={"callbacks": [usage_callback]})
+        finally:
+            # Rate limiting: enforce after the provider call, including failures.
+            self._enforce_provider_call_interval(ctx)
         parsed = result.get("parsed") if isinstance(result, Mapping) and "parsed" in result else result
         dumped = _model_dump_mapping(parsed)
         if dumped is not None:
@@ -1849,9 +1855,6 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
         if isinstance(parsed, Mapping):
             return restore_crosslink_response(parsed, projection)
         raise TypeError("crosslink proposer returned an invalid structured result")
-
-        # Rate limiting: enforce after provider calls
-        self._enforce_provider_call_interval(ctx)
 
     def _invoke_crosslink_critic(
         self, group: Mapping[str, object], evidence: list[Mapping[str, object]],
@@ -1875,8 +1878,10 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
                 CrosslinkCritic,
                 callback,
             )
-            result = callback_fn(callback_payload, ctx)
-            self._enforce_provider_call_interval(ctx)
+            try:
+                result = callback_fn(callback_payload, ctx)
+            finally:
+                self._enforce_provider_call_interval(ctx)
             return result
         from kg_doc_parser.workflow_ingest import build_chat_model_for_role
 
@@ -1890,22 +1895,24 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
         projection, projected_evidence, projected_context = project_crosslink_payload(
             [item.model_dump(mode="json") for item in critic_evidence], neighbor_context
         )
-        result = structured.invoke([
-            ("system", "Independently review this cross-link group. Return only a verdict, concise explanation, and cited evidence IDs. Reject unsupported, redundant, or ambiguous links."),
-            ("human", json.dumps({
-                "group": projection.project_mapping(group),
-                "evidence": projected_evidence,
-                "neighbor_context": projected_context,
-                "aliasing": projection.metadata(),
-            }, ensure_ascii=False, sort_keys=True)),
-        ], config={"callbacks": [usage_callback]})
+        try:
+            result = structured.invoke([
+                ("system", "Independently review this cross-link group. Return only a verdict, concise explanation, and cited evidence IDs. Reject unsupported, redundant, or ambiguous links."),
+                ("human", json.dumps({
+                    "group": projection.project_mapping(group),
+                    "evidence": projected_evidence,
+                    "neighbor_context": projected_context,
+                    "aliasing": projection.metadata(),
+                }, ensure_ascii=False, sort_keys=True)),
+            ], config={"callbacks": [usage_callback]})
+        finally:
+            # Rate limiting: enforce after the provider call, including failures.
+            self._enforce_provider_call_interval(ctx)
         parsed = result.get("parsed") if isinstance(result, Mapping) and "parsed" in result else result
         dumped = _model_dump_mapping(parsed)
         if dumped is not None:
-            self._enforce_provider_call_interval(ctx)
             return dumped
         if isinstance(parsed, Mapping):
-            self._enforce_provider_call_interval(ctx)
             return parsed
         raise TypeError("crosslink critic returned an invalid structured result")
 

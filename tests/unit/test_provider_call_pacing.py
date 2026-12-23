@@ -15,7 +15,15 @@ from types import SimpleNamespace
 import pytest
 
 from kogwistar_llm_wiki import IngestPipeline, IngestPipelineRequest
+from kogwistar_llm_wiki import worker as wiki_worker_module
 from kogwistar_llm_wiki.cli.argument_parser import build_argument_parser
+from kogwistar_llm_wiki.maintenance import worker_execution as worker_execution_module
+from kogwistar_llm_wiki.maintenance.crosslink_proposals import CrosslinkEvidence
+from kogwistar_llm_wiki.maintenance.maintenance_control import MaintenanceControlState
+from kogwistar_llm_wiki.maintenance.maintenance_strategies import MaintenanceJobExecutionContext
+from kogwistar_llm_wiki.maintenance.worker_execution import (
+    MaintenanceExecutionWorkerMixin,
+)
 from kogwistar_llm_wiki.maintenance.worker_parse import (
     DurableParseMaintenanceWorkerMixin,
 )
@@ -30,6 +38,9 @@ class _FakeTime:
         self.slept: list[float] = []
 
     def monotonic(self) -> float:
+        return self.now
+
+    def time(self) -> float:
         return self.now
 
     def sleep(self, seconds: float) -> None:
@@ -226,3 +237,214 @@ def test_cli_ingest_call_interval_flag_reads_environment_default(
         ["--data-dir", str(tmp_path), "ingest", "--workspace", "ws", "--source", "doc.md"]
     )
     assert args.ingest_call_interval_ms == 456
+
+
+def _build_crosslink_pacing_worker(
+    monkeypatch: pytest.MonkeyPatch,
+    fake: _FakeTime,
+    *,
+    invoke_result: object = None,
+    invoke_error: BaseException | None = None,
+) -> tuple[MaintenanceExecutionWorkerMixin, MaintenanceJobExecutionContext, CrosslinkEvidence]:
+    """Build a worker whose default crosslink provider path paces with ``fake``."""
+
+    class Structured:
+        def invoke(self, _messages, *, config):
+            fake.now += 2.0  # Simulated provider call duration.
+            if invoke_error is not None:
+                raise invoke_error
+            return invoke_result
+
+    class ChatModel:
+        def with_structured_output(self, _schema):
+            return Structured()
+
+    monkeypatch.setattr(
+        "kg_doc_parser.workflow_ingest.build_chat_model_for_role",
+        lambda *_args: ChatModel(),
+    )
+    monkeypatch.setattr(worker_execution_module, "time", fake)
+
+    class Worker(MaintenanceExecutionWorkerMixin):
+        pass
+
+    worker = object.__new__(Worker)
+    worker.provider_settings = SimpleNamespace(
+        parser=SimpleNamespace(provider="fake", model="fake-model")
+    )
+    worker.crosslink_proposer = None
+    worker.crosslink_critic = None
+    worker.maintenance_call_interval_ms = 20000
+    worker._last_provider_call_monotonic = fake.now
+    worker._reserve_crosslink_provider_call = lambda _ctx, _reason: None
+    worker._crosslink_prompt_context = lambda _evidence, _ctx: {
+        "nodes": [],
+        "edges": [],
+        "omitted_nodes": 0,
+        "omitted_edges": 0,
+        "estimated_tokens": 0,
+        "characters": 0,
+        "budget": {"max_nodes": 0, "max_edges": 0},
+    }
+    ctx = MaintenanceJobExecutionContext(
+        workspace_id="ws-pacing",
+        job=None,
+        job_id="job-pacing",
+        payload={"workspace_id": "ws-pacing"},
+        request_node=None,
+        request_node_id="req-pacing",
+        lane_message_id="",
+        maintenance_kind="document_propose_crosslinks",
+    )
+    evidence = CrosslinkEvidence(
+        evidence_id="evidence-pacing",
+        node_id="node-pacing",
+        source_document_id="logical-pacing",
+        source_revision_id="revision-pacing",
+        revision_document_id="revision-document-pacing",
+        source_digest="a" * 64,
+        start_char=0,
+        end_char=5,
+        excerpt="usage",
+    )
+    return worker, ctx, evidence
+
+
+def test_crosslink_proposer_default_path_enforces_call_interval_after_call(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeTime()
+    worker, ctx, evidence = _build_crosslink_pacing_worker(
+        monkeypatch, fake, invoke_result={"parsed": {"groups": []}}
+    )
+
+    result = worker._invoke_crosslink_proposer([evidence], ctx)
+
+    assert result == {"groups": []}
+    assert fake.slept == [pytest.approx(18.0)]
+    assert worker._last_provider_call_monotonic == pytest.approx(1020.0)
+
+
+def test_crosslink_proposer_default_path_enforces_interval_when_invoke_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeTime()
+    worker, ctx, evidence = _build_crosslink_pacing_worker(
+        monkeypatch, fake, invoke_error=RuntimeError("provider unavailable")
+    )
+
+    with pytest.raises(RuntimeError, match="provider unavailable"):
+        worker._invoke_crosslink_proposer([evidence], ctx)
+
+    assert fake.slept == [pytest.approx(18.0)]
+
+
+def test_crosslink_critic_default_path_enforces_interval_on_invalid_result(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeTime()
+    worker, ctx, evidence = _build_crosslink_pacing_worker(
+        monkeypatch, fake, invoke_result="garbage"
+    )
+
+    with pytest.raises(TypeError, match="crosslink critic returned an invalid structured result"):
+        worker._invoke_crosslink_critic(
+            {"group_id": "group-pacing"},
+            [evidence.model_dump(mode="json")],
+            ctx,
+        )
+
+    assert fake.slept == [pytest.approx(18.0)]
+
+
+class _FakeJobs:
+    def __init__(self, batches: list[list[object]]) -> None:
+        self.batches = list(batches)
+
+    def require_available(self, claim: bool = False) -> None:
+        return None
+
+    def claim(self, *, limit: int, lease_seconds: int, namespace: object) -> list[object]:
+        if self.batches:
+            return self.batches.pop(0)
+        return []
+
+    def requeue_at_tail(self, job: object, delay_seconds: int = 1) -> None:
+        return None
+
+
+def _build_cooldown_worker(
+    monkeypatch: pytest.MonkeyPatch,
+    fake: _FakeTime,
+    *,
+    cooldown_ms: int,
+) -> tuple[object, list[object]]:
+    jobs = _FakeJobs(
+        [
+            [
+                SimpleNamespace(job_id="job-1", payload={}, claim_token="token-1"),
+                SimpleNamespace(job_id="job-2", payload={}, claim_token="token-2"),
+            ]
+        ]
+    )
+    worker = object.__new__(wiki_worker_module.MaintenanceWorker)
+    worker.engines = SimpleNamespace(conversation=SimpleNamespace(jobs=jobs))
+    worker._emit_trace = lambda *_args, **_kwargs: None
+    worker.fair_scheduling = False
+    worker.maintenance_job_cooldown_ms = cooldown_ms
+    worker._last_job_completed_monotonic = 0.0
+    worker.lease_seconds = 150
+    worker.background_enabled = True
+    worker.request_enabled = True
+    handled: list[object] = []
+    worker._handle_job = lambda workspace_id, job: handled.append(job)
+    monkeypatch.setattr(wiki_worker_module, "time", fake)
+    return worker, handled
+
+
+def test_maintenance_job_cooldown_applies_between_jobs_in_claim_batch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeTime()
+    worker, handled = _build_cooldown_worker(monkeypatch, fake, cooldown_ms=5000)
+
+    worker.process_pending_jobs("ws-cooldown")
+
+    assert [job.job_id for job in handled] == ["job-1", "job-2"]
+    assert fake.slept == [pytest.approx(5.0)]
+    assert worker._last_job_completed_monotonic == pytest.approx(1005.0 * 1000)
+
+
+def test_maintenance_job_cooldown_disabled_never_sleeps(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = _FakeTime()
+    worker, handled = _build_cooldown_worker(monkeypatch, fake, cooldown_ms=0)
+
+    worker.process_pending_jobs("ws-cooldown")
+
+    assert [job.job_id for job in handled] == ["job-1", "job-2"]
+    assert fake.slept == []
+
+
+def test_daemon_cli_maintenance_flags_read_env_defaults(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS", "20000")
+    monkeypatch.setenv("LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS", "7000")
+    parser = build_argument_parser(defaultdict(lambda: lambda args: None))
+    args = parser.parse_args(
+        ["--data-dir", str(tmp_path), "daemon", "maintenance", "--workspace", "ws-env"]
+    )
+    assert args.maintenance_call_interval_ms == 20000
+    assert args.maintenance_job_cooldown_ms == 7000
+
+
+def test_control_state_explicit_zero_overrides_env_default(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A persisted control value wins over the deployment env default."""
+
+    monkeypatch.setenv("LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS", "250")
+    state = MaintenanceControlState.from_mapping({"maintenance_call_interval_ms": 0})
+    assert state.maintenance_call_interval_ms == 0

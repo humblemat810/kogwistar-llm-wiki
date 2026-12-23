@@ -238,15 +238,6 @@ class MaintenanceWorker(
             fair_scheduling=self.fair_scheduling,
         )
         self.engines.conversation.jobs.require_available(claim=True)
-        # Rate limiting: apply cooldown between jobs in a claim batch
-        if getattr(self, "maintenance_job_cooldown_ms", 0) > 0:
-            now_ms = time.time() * 1000
-            if hasattr(self, '_last_job_completed_monotonic'):
-                elapsed = now_ms - self._last_job_completed_monotonic
-                required_gap = self.maintenance_job_cooldown_ms
-                if elapsed < required_gap:
-                    time.sleep((required_gap - elapsed) / 1000.0)
-            self._last_job_completed_monotonic = now_ms
         claim_limit = 1 if self.fair_scheduling else 50
         while True:
             jobs = self.engines.conversation.jobs.claim(
@@ -272,6 +263,7 @@ class MaintenanceWorker(
                 job_ids=[str(job.job_id) for job in jobs],
             )
             for job in jobs:
+                self._enforce_job_cooldown()
                 job_payload = getattr(job, "payload", {})
                 mode = (
                     str(job_payload.get("mode") or "request")
@@ -297,6 +289,7 @@ class MaintenanceWorker(
                         )
                         continue
                     self._handle_job(workspace_id, job)
+                    self._last_job_completed_monotonic = time.monotonic() * 1000
                 except Exception as exc:
                     logger.exception(
                         "Maintenance worker failed to process claimed job for workspace %s",
@@ -350,6 +343,18 @@ class MaintenanceWorker(
                         reason="fair_slice_complete",
                     )
                     return
+
+    def _enforce_job_cooldown(self) -> None:
+        """Sleep so consecutive maintenance jobs keep the configured cooldown apart."""
+        cooldown_ms = int(getattr(self, "maintenance_job_cooldown_ms", 0))
+        if cooldown_ms <= 0:
+            return
+        last_completed = getattr(self, "_last_job_completed_monotonic", 0.0)
+        if not last_completed:
+            return
+        elapsed_ms = time.monotonic() * 1000 - last_completed
+        if elapsed_ms < cooldown_ms:
+            time.sleep((cooldown_ms - elapsed_ms) / 1000.0)
 
     def _attach_request_selection(self, ctx: MaintenanceJobExecutionContext) -> None:
         """Preserve the historical worker-level namespace hook for tests/callers."""
