@@ -1,5 +1,6 @@
 """Compatibility facade for long-run parser execution."""
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Literal
 
@@ -36,6 +37,7 @@ def run_workflow_layered_parse(
     resume_from_checkpoint: bool = False,
     usage_event_path: Path | None = None,
     conversation_persistence_mode: Literal["single_stage", "two_stage"] = "single_stage",
+    provider_call_gate: Callable[[], None] | None = None,
 ) -> LayeredParseResult:
     """Run the layered parser while preserving root-level patch seams."""
     return _run_workflow_layered_parse(
@@ -51,6 +53,7 @@ def run_workflow_layered_parse(
         resume_from_checkpoint=resume_from_checkpoint,
         usage_event_path=usage_event_path,
         conversation_persistence_mode=conversation_persistence_mode,
+        provider_call_gate=provider_call_gate,
         build_callbacks=build_layerwise_llm_callbacks,
         basic_sense_eval=_basic_sense_eval_from_graph_payload,
     )
