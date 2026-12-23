@@ -350,8 +350,8 @@ Create a checked-in compatibility report with one row per required dependency:
 
 | Dependency | Required path | PyPy wheel | Source build | Decision |
 | --- | --- | --- | --- | --- |
-| Pydantic/pydantic-core | all profiles | probe | The candidate pair `pydantic==2.12.5` / `pydantic-core==2.41.5` builds and installs, but the binary audit reports missing `PyList_GET_ITEM`, `PyList_GET_SIZE`, `PyList_SET_ITEM`, `PyObject_LengthHint`, `PyPyFrozenSet_Check`, `PyPySet_Check`, `_PyLong_AsByteArray`, `_PyLong_FromByteArray`, `_PyLong_NumBits`, and `_Py_Dealloc`; `RTLD_NOW` confirms the loader failure at `PyList_GET_SIZE`. | blocking; upstream/native PyO3 FFI fix or a separately validated CI-only patch required |
-| Kogwistar PyO3 extension | all graph profiles | probe | The independently built `_rust` extension fails the binary/loader gate with `PyPyExc_AttributeError` missing from the PyPy 3.12 runtime. | blocking |
+| Pydantic/pydantic-core | all profiles | source build | `pydantic==2.14.4` / `pydantic-core==2.50.5` (built with PyO3 0.30.1) source-build and import cleanly on PyPy 3.12; the binary audit reports zero unresolvable `PyPyObject_*`/`PyPyExc_*` references. The earlier `2.12.5` / `2.41.5` candidate pair failed the loader audit at `PyList_GET_SIZE` and is superseded. | resolved in the Kogwistar 0.8.10 CI-only constraint pins; not for production CPython environments |
+| Kogwistar PyO3 extension | all graph profiles | source build | `_rust` builds against PyPy 3.12 with `pyo3` 0.29.3 (0.29.0 could not compile: CPython-only `PyDict_Watch`/`PyDict_ClearWatcher`/`PyDict_Unwatch` and `PyUnstable_InterpreterFrame_*` declarations; artifacts referenced nonexistent `PyPyExc_*` symbols). Zero undefined `PyPyExc_*`/`PyPyObject_*` references; imports in PyPy (41 public names). | resolved in Kogwistar 0.8.10 |
 | Official MCP SDK | MCP profile | probe | probe | required before PyPy promotion |
 | SQLAlchemy | PostgreSQL profile | probe | probe | required |
 | PostgreSQL driver | PostgreSQL profile | probe | probe | required |
@@ -428,10 +428,11 @@ exports of the exact PyPy runtime, runs an `RTLD_NOW` loader preflight, and
 only then attempts direct extension/package imports and provider-free tests.
 The PyO3 source scan remains supplementary diagnostics, not compatibility
 evidence. A failed beta probe remains visible without blocking required CPython
-or Rust jobs. The current evidence proves wheel build/install progress but
-does not yet prove the pydantic-core or Kogwistar Rust ABI gates; keep the
-profile blocked until both independent native reports and the selected
-provider-free tests pass together.
+or Rust jobs. The pydantic-core and Kogwistar Rust ABI gates now pass: the
+best-effort core job (run `51390450698`, Kogwistar 0.8.10) reports both
+independent native reports and the selected provider-free tests passing
+together. The profile remains an experimental, non-gating probe under the
+promotion rules below.
 The best-effort core job uses the immutable PyPy v8.0.0 beta archive
 `pypy3.12-v8.0.0-linux64.tar.gz` and verifies its published SHA-256 before
 extraction. A manual dispatch can override both the archive URL and checksum
@@ -451,10 +452,12 @@ after the selected upstream revisions and storage route are installable.
 The bounded source profile is checked in at
 `requirements/pypy-3.12-beta.txt`. It is installed only after the four local
 packages are present with `--no-deps`; the application probe applies the
-Kogwistar CI-only `constraints-pypy-3.12.txt` file, which temporarily pins
-`rpds-py==2026.5.1` while the newer PyO3 path is incompatible with PyPy 3.12.
-This constraint is not used by production CPython environments and must be
-removed after an upstream-compatible `rpds-py` release is available. The
+Kogwistar CI-only `constraints-pypy-3.12.txt` file, which pins
+`pydantic==2.14.4`, `pydantic-core==2.50.5`, and `rpds-py==2026.9.1` —
+releases whose compiled extensions are built with the fixed PyO3 (0.30.1 /
+0.29.3) and import cleanly on PyPy 3.12. The earlier `rpds-py==2026.5.1`
+workaround is superseded now that an upstream-compatible `rpds-py` release
+exists. This constraint is not used by production CPython environments. The
 current evidence for each boundary is tracked in
 `doc/pypy_3_12_compatibility_matrix.md`.
 
