@@ -477,6 +477,29 @@ def _tool_specs() -> tuple[tuple[str, str, JsonObject], ...]:
                 required=("workspace_id", "interaction_id", "confirmed"),
             ),
         ),
+        (
+            "curation_guideline",
+            "Read or update the workspace advisory curation guideline; the "
+            "guideline biases prompts only and is never used for validation "
+            "or authorization.",
+            _object_schema(
+                {
+                    "workspace_id": string(),
+                    "operation": {
+                        "enum": ["get", "set", "clear"],
+                        "default": "get",
+                        "type": "string",
+                    },
+                    "guideline": nullable_string,
+                    "extraction_guideline": nullable_string,
+                    "curation_guideline": nullable_string,
+                    "salience": nullable_string_list,
+                    "demote": nullable_string_list,
+                    "version": nullable_integer,
+                },
+                required=("workspace_id",),
+            ),
+        ),
     )
 
 
