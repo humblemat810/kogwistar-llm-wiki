@@ -219,9 +219,9 @@ def test_pypy_beta_profile_pins_only_ci_compatibility_workarounds() -> None:
     constraints_path = Path(__file__).parents[2] / "kogwistar" / "constraints-pypy-3.12.txt"
     constraints = constraints_path.read_text(encoding="utf-8")
 
-    assert "rpds-py==2026.5.1" in constraints
-    assert "pydantic==2.12.5" in constraints
-    assert "pydantic-core==2.41.5" in constraints
+    assert "rpds-py==2026.9.1" in constraints
+    assert "pydantic==2.14.4" in constraints
+    assert "pydantic-core==2.50.5" in constraints
     assert "numpy" not in constraints.lower()
     assert "chromadb" not in constraints.lower()
 
