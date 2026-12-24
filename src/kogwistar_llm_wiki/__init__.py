@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import socket
 
-__version__ = "0.7.10"
+__version__ = "0.7.11"
 
 
 def _configure_multi_worker_parser_log() -> None:
