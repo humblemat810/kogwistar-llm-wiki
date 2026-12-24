@@ -11,6 +11,13 @@ context only. Per the ADR's Never-validate rule it never validates, never
 rejects, never relaxes a check, and never crosses a workspace ACL boundary. The
 hard structural authority remains the kogwistar core ontology.
 
+ADR Revision 1 splits the single text into optional scoped attention sections:
+``extraction_guideline`` (parser/extraction seams) and ``curation_guideline``
+(curation seams). A scoped seam renders its own section when present and falls
+back to the shared ``guideline`` otherwise; the shared text is never rendered
+for a scope that has its own section. Artifacts created before Revision 1
+(no scoped sections) keep their exact digest.
+
 Step 1 deliberately changes no prompt behaviour: when no guideline exists for a
 workspace, ``CurationGuidelineStore.read`` returns ``None`` and
 ``render_guidance_block`` returns ``None``, so callers leave prompts
@@ -26,7 +33,7 @@ import re
 import threading
 import time
 from pathlib import Path
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -63,6 +70,10 @@ class CurationGuideline(BaseModel):
 
     Immutable and self-describing: ``guideline_digest`` is a content digest so
     later provenance stamping can trace which bias shaped a curated artifact.
+
+    ``extraction_guideline`` and ``curation_guideline`` are optional scoped
+    attention sections (ADR Revision 1). They bias prompts only and are never
+    used for validation or authorization.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -70,15 +81,28 @@ class CurationGuideline(BaseModel):
     version: int = Field(default=1, ge=1)
     workspace_id: str = Field(min_length=1)
     guideline: str = Field(min_length=1)
+    extraction_guideline: str | None = None
+    curation_guideline: str | None = None
     orientation_hints: OrientationHints | None = None
     guideline_digest: str = Field(min_length=1)
     updated_at_ms: int = Field(ge=0)
 
 
 def _normalized_digest_payload(
-    *, guideline: str, orientation_hints: OrientationHints | None, version: int
+    *,
+    guideline: str,
+    orientation_hints: OrientationHints | None,
+    version: int,
+    extraction_guideline: str | None = None,
+    curation_guideline: str | None = None,
 ) -> dict[str, object]:
     payload: dict[str, object] = {"version": version, "guideline": guideline.strip()}
+    # Scoped sections join the normalized payload only when present, so
+    # unscoped artifacts keep the exact pre-Revision-1 digest.
+    if extraction_guideline is not None:
+        payload["extraction_guideline"] = extraction_guideline.strip()
+    if curation_guideline is not None:
+        payload["curation_guideline"] = curation_guideline.strip()
     if orientation_hints is not None:
         payload["salience"] = [item.strip() for item in orientation_hints.salience if item.strip()]
         payload["demote"] = [item.strip() for item in orientation_hints.demote if item.strip()]
@@ -86,7 +110,12 @@ def _normalized_digest_payload(
 
 
 def compute_guideline_digest(
-    *, guideline: str, orientation_hints: OrientationHints | None, version: int
+    *,
+    guideline: str,
+    orientation_hints: OrientationHints | None,
+    version: int,
+    extraction_guideline: str | None = None,
+    curation_guideline: str | None = None,
 ) -> str:
     """Return a canonical ``sha256:`` digest over normalized guideline content.
 
@@ -96,7 +125,11 @@ def compute_guideline_digest(
     """
 
     payload = _normalized_digest_payload(
-        guideline=guideline, orientation_hints=orientation_hints, version=version
+        guideline=guideline,
+        orientation_hints=orientation_hints,
+        version=version,
+        extraction_guideline=extraction_guideline,
+        curation_guideline=curation_guideline,
     )
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -106,6 +139,8 @@ def build_curation_guideline(
     *,
     workspace_id: str,
     guideline: str,
+    extraction_guideline: str | None = None,
+    curation_guideline: str | None = None,
     orientation_hints: OrientationHints | None = None,
     version: int = 1,
     updated_at_ms: int | None = None,
@@ -116,20 +151,55 @@ def build_curation_guideline(
         version=version,
         workspace_id=workspace_id,
         guideline=guideline,
+        extraction_guideline=extraction_guideline,
+        curation_guideline=curation_guideline,
         orientation_hints=orientation_hints,
         guideline_digest=compute_guideline_digest(
-            guideline=guideline, orientation_hints=orientation_hints, version=version
+            guideline=guideline,
+            orientation_hints=orientation_hints,
+            version=version,
+            extraction_guideline=extraction_guideline,
+            curation_guideline=curation_guideline,
         ),
         updated_at_ms=int(time.time() * 1000) if updated_at_ms is None else int(updated_at_ms),
     )
 
 
-def render_guidance_block(guideline: CurationGuideline | None) -> str | None:
+GuidanceScope = Literal["extraction", "curation"]
+
+
+def _scoped_text(guideline: CurationGuideline, scope: GuidanceScope | None) -> str:
+    """Return the effective guideline text for ``scope``.
+
+    A scoped seam renders its own section when present and non-empty; the
+    shared ``guideline`` is the scope-local fallback. ``None`` (unscoped)
+    always renders the shared text.
+    """
+
+    if scope == "extraction" and guideline.extraction_guideline is not None:
+        scoped = guideline.extraction_guideline.strip()
+        if scoped:
+            return scoped
+    elif scope == "curation" and guideline.curation_guideline is not None:
+        scoped = guideline.curation_guideline.strip()
+        if scoped:
+            return scoped
+    return guideline.guideline.strip()
+
+
+def render_guidance_block(
+    guideline: CurationGuideline | None, scope: GuidanceScope | None = None
+) -> str | None:
     """Render the advisory guidance block appended after a system prompt.
 
     Returns ``None`` when no guideline is present so callers leave prompts
     byte-identical. The block is advisory prompt context only; it is never used
     for validation or authorization.
+
+    ``scope`` selects the attention section (ADR Revision 1): ``"extraction"``
+    and ``"curation"`` render their scoped section when present, falling back to
+    the shared text. Curation seams must never pass ``"extraction"``; parser
+    seams (ADR step 3) render ``"extraction"``.
     """
 
     if guideline is None:
@@ -137,7 +207,7 @@ def render_guidance_block(guideline: CurationGuideline | None) -> str | None:
     lines = [
         "Curation guideline (advisory; biases curation attention only and never "
         "overrides schema, ACL, provenance, transaction, or validation rules):",
-        guideline.guideline.strip(),
+        _scoped_text(guideline, scope),
     ]
     hints = guideline.orientation_hints
     if hints is not None:
@@ -162,7 +232,9 @@ class PromptGuidance(Protocol):
 
 
 def resolve_guidance_block(
-    guidance: PromptGuidance | None, workspace_id: str
+    guidance: PromptGuidance | None,
+    workspace_id: str,
+    scope: GuidanceScope | None = None,
 ) -> str | None:
     """Resolve and render the advisory guidance block for ``workspace_id``.
 
@@ -170,6 +242,9 @@ def resolve_guidance_block(
     hard dependency of a prompt path: a missing resolver, an empty workspace
     id, a resolver exception, or an absent guideline all degrade to ``None``
     (ADR never-validate rule: guidance never becomes a hard dependency).
+
+    ``scope`` follows :func:`render_guidance_block`: curation seams pass
+    ``"curation"`` and never read the extraction section.
     """
 
     if guidance is None or not workspace_id:
@@ -178,7 +253,7 @@ def resolve_guidance_block(
         guideline = guidance.curation_guideline(workspace_id)
     except Exception:
         return None
-    return render_guidance_block(guideline)
+    return render_guidance_block(guideline, scope=scope)
 
 
 class CurationGuidelineStore:

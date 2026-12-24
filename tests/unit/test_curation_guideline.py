@@ -89,6 +89,92 @@ def test_render_guidance_block_includes_orientation_hints_when_present() -> None
     assert "advisory" in block.lower()
 
 
+# --- revision 1: extraction/curation attention scopes ----------------------
+
+
+def test_scoped_sections_absent_fall_back_to_shared_text() -> None:
+    guideline = _build(guideline="Prefer process concepts.")
+    assert render_guidance_block(guideline, scope="extraction") == render_guidance_block(
+        guideline
+    )
+    assert render_guidance_block(guideline, scope="curation") == render_guidance_block(
+        guideline
+    )
+
+
+def test_scoped_sections_override_shared_text_for_their_scope() -> None:
+    guideline = build_curation_guideline(
+        workspace_id="ws-a",
+        guideline="Shared default.",
+        extraction_guideline="Extract API contract terms.",
+        curation_guideline="Prefer provenance-backed links.",
+        updated_at_ms=1_700_000_000_000,
+    )
+    extraction = render_guidance_block(guideline, scope="extraction")
+    curation = render_guidance_block(guideline, scope="curation")
+    shared = render_guidance_block(guideline)
+    assert extraction is not None and curation is not None and shared is not None
+    assert "Extract API contract terms." in extraction
+    assert "Prefer provenance-backed links." not in extraction
+    assert "Prefer provenance-backed links." in curation
+    assert "Extract API contract terms." not in curation
+    assert "Shared default." in shared
+    assert "Extract API contract terms." not in shared
+
+
+def test_unscoped_digest_is_unchanged_by_the_scope_revision() -> None:
+    # Pre-revision artifacts (no scoped sections) must keep the exact digest
+    # the old normalization produced, so existing provenance stamps stay valid.
+    guideline = _build(guideline="Prefer process concepts.")
+    assert guideline.extraction_guideline is None
+    assert guideline.curation_guideline is None
+    assert guideline.guideline_digest == compute_guideline_digest(
+        guideline="Prefer process concepts.", orientation_hints=None, version=1
+    )
+
+
+def test_scoped_digest_covers_scoped_sections() -> None:
+    base = compute_guideline_digest(guideline="g", orientation_hints=None, version=1)
+    assert base != compute_guideline_digest(
+        guideline="g",
+        orientation_hints=None,
+        version=1,
+        extraction_guideline="e",
+    )
+    assert base != compute_guideline_digest(
+        guideline="g",
+        orientation_hints=None,
+        version=1,
+        curation_guideline="c",
+    )
+    spaced = compute_guideline_digest(
+        guideline="g",
+        orientation_hints=None,
+        version=1,
+        extraction_guideline="  e  ",
+    )
+    exact = compute_guideline_digest(
+        guideline="g",
+        orientation_hints=None,
+        version=1,
+        extraction_guideline="e",
+    )
+    # Whitespace-normalised like the shared text.
+    assert spaced == exact
+
+
+def test_scoped_artifact_roundtrips_through_store(tmp_path) -> None:
+    store = CurationGuidelineStore(tmp_path)
+    guideline = build_curation_guideline(
+        workspace_id="ws-a",
+        guideline="Shared.",
+        extraction_guideline="Extract concepts.",
+        updated_at_ms=1_700_000_000_000,
+    )
+    store.write(guideline)
+    assert store.read("ws-a") == guideline
+
+
 # --- store -------------------------------------------------------------
 
 

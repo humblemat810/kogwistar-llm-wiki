@@ -128,7 +128,7 @@ def build_promotion_reviewer(
                 model = build_chat_model(provider_spec)
         system_prompt = PROMOTION_CRITIC_SYSTEM_PROMPT
         guidance_block = resolve_guidance_block(
-            prompt_guidance, context.workspace_id
+            prompt_guidance, context.workspace_id, scope="curation"
         )
         if guidance_block is not None:
             system_prompt = f"{system_prompt}\n{guidance_block}"

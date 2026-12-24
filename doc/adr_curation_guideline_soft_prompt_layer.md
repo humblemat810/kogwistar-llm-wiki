@@ -2,6 +2,8 @@
 
 - Status: Proposed
 - Date: 2026-12-23
+- Revision: 1 (adds extraction/curation attention scopes; see
+  "Revision 1" section)
 - Scope: kogwistar-llm-wiki product layer (llm-wiki + kg-doc-parser prompt seams).
   kogwistar core ontology contracts are referenced as the hard layer and are NOT
   modified by this ADR.
@@ -87,6 +89,8 @@ operational):
   "version": 1,
   "workspace_id": "ws-agent",
   "guideline": "Prefer surfacing process concepts over instance entities. Vendor and product names are salient. Summarize toward reusable practices.",
+  "extraction_guideline": "optional; parser/extraction seams only",
+  "curation_guideline": "optional; curation seams only",
   "orientation_hints": {
     "salience": ["process", "procedure", "constraint"],
     "demote": ["instance identifiers", "boilerplate headers"]
@@ -100,11 +104,52 @@ Rules:
 
 - `guideline` is free text; `orientation_hints` are optional structured
   preferences (advisory vocabulary, never a type system).
+- `extraction_guideline` and `curation_guideline` are optional scoped attention
+  sections (Revision 1); a seam renders its scoped section when present and
+  falls back to the shared `guideline` text otherwise.
 - `guideline_digest` is computed over the normalized content, mirroring the
   ontology package digest convention so provenance stamping is exact.
+  Scoped sections join the normalized payload only when present, so artifacts
+  created before Revision 1 keep their exact digest.
 - Stored per workspace under the workspace ACL domain; reads are authorized
   like other workspace settings. No cross-namespace visibility.
 - Absent guideline ⇒ every prompt is byte-identical to today (no-op default).
+
+## Revision 1: extraction and curation attention scopes
+
+Extraction and curation are different attention models. Extraction bias
+changes the corpus itself: a guideline applied at parse time can mean an
+entity type is never extracted — a provenance-significant effect. Curation
+bias re-ranks or re-judges candidates that already exist. The critic seams
+are grounding gates, so an aggressive-extraction bias fed to a critic pulls
+against its grounding-first contract. A single unscoped text therefore
+cannot honestly serve both phases.
+
+Revision 1 adds two optional scoped attention sections to the same artifact:
+
+- `extraction_guideline` — what to focus on when extracting concepts/entities
+  from sources. Consumed only by parser seams (rollout step 3), which render
+  `extraction_guideline or guideline`.
+- `curation_guideline` — how to prioritise, link, and judge curated
+  candidates. Consumed by the maintenance seams wired in rollout step 2,
+  which render `curation_guideline or guideline`.
+
+Rules:
+
+- One artifact per workspace stays: scopes are persisted sections of the
+  same versioned, digest-stamped artifact — not separate guidelines, not
+  per-request flags.
+- A seam renders its scoped section when present and falls back to the shared
+  `guideline` text otherwise. A scope never reads another scope's section:
+  the curation seams never see `extraction_guideline`, and the parser seams
+  never see `curation_guideline`.
+- Digest compatibility: scoped sections join the normalized digest payload
+  only when present. Unscoped artifacts keep their exact pre-revision digest,
+  so existing provenance stamps stay valid.
+- `orientation_hints` remain workspace-wide vocabulary preferences shared by
+  both scopes; scoped sections are free text only in Revision 1.
+- The never-validate rule is unchanged: a scoped section biases prompts,
+  never validation, rejection, ACL, provenance, or transaction semantics.
 
 ## Injection seams
 
@@ -121,6 +166,9 @@ Parser side (kg-doc-parser):
   :1110), triage (strategy.py:164), page-index assignment
   (page_index_provider.py:245), and refinement/summary
   (page_index_refinement.py:133, :364) append the guidance block when present.
+- The guidance value these seams receive is the extraction-scope block
+  (`extraction_guideline or guideline`) resolved by the llm-wiki layer;
+  kg-doc-parser receives plain data and never performs scope resolution.
 - OCR prompts are out of scope for v1 (guidance does not change extraction of
   raw text).
 
@@ -130,6 +178,8 @@ Maintenance side (llm-wiki):
   observation critic (observation_critic.py:181), and promotion reviewer
   (promotion_review.py:77) read the workspace guideline through a small
   `PromptGuidance` protocol and append it after the system prompt.
+- These curation-side seams render the curation scope
+  (`curation_guideline or guideline`) and never read the extraction section.
 - Injection happens at prompt-build time only. Pacing, retry, and structured
   output validation paths are untouched.
 
@@ -204,6 +254,10 @@ Each step ships with its frozen test batch; steps are independently releasable.
 - Guideline absent ⇒ prompts byte-identical to baseline at every seam.
 - Guideline present ⇒ guidance block appended after the system prompt; system
   prompt text unchanged.
+- Scoped attention ⇒ curation seams render `curation_guideline or guideline`
+  and never leak the extraction section; parser seams (step 3) render
+  `extraction_guideline or guideline`; absent scoped sections fall back to the
+  shared text; unscoped artifacts keep their pre-revision digest exactly.
 - Guideline present with hostile content ⇒ structured outputs still pass the
   unchanged schema/ACL/span validation; no rejection path is triggered.
 - Workspace isolation ⇒ workspace A's guideline never reaches workspace B's

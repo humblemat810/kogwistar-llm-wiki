@@ -1796,10 +1796,14 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
         ADR step 2 (soft prompt-context layer): prompt context only. It never
         validates, never rejects, and resolver failures degrade to an absent
         guideline so prompt building is unaffected.
+
+        ADR Revision 1: this is a curation-scope seam. It renders the
+        ``curation_guideline`` section when present (falling back to the shared
+        text) and never reads the ``extraction_guideline`` section.
         """
 
         return resolve_guidance_block(
-            getattr(self, "prompt_guidance", None), workspace_id
+            getattr(self, "prompt_guidance", None), workspace_id, scope="curation"
         )
 
     def _invoke_crosslink_proposer(

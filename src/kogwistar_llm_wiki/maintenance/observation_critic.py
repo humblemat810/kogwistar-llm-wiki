@@ -197,7 +197,7 @@ def build_observation_critic(
             "the bounded frame does not support a concrete issue."
         )
         guidance_block = resolve_guidance_block(
-            prompt_guidance, frame.subject.workspace_id
+            prompt_guidance, frame.subject.workspace_id, scope="curation"
         )
         if guidance_block is not None:
             system_prompt = f"{system_prompt}\n{guidance_block}"

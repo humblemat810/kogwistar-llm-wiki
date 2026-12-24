@@ -31,6 +31,12 @@ Frozen selectors (denominator 14):
 12. tests/unit/test_curation_guideline_injection.py::test_guideline_resolver_failure_degrades_to_byte_identical_prompt
 13. tests/unit/test_curation_guideline_injection.py::test_worker_forwards_prompt_guidance_to_default_observation_critic
 14. tests/unit/test_curation_guideline_injection.py::test_daemon_runtime_wires_guideline_store_from_data_dir
+
+Revision 1 scope selectors (denominator 17 overall):
+
+15. tests/unit/test_curation_guideline_injection.py::test_curation_seam_prefers_scoped_curation_section
+16. tests/unit/test_curation_guideline_injection.py::test_curation_seam_never_leaks_extraction_section
+17. tests/unit/test_curation_guideline_injection.py::test_extraction_scope_is_resolved_only_through_the_resolver_seam
 """
 
 from __future__ import annotations
@@ -47,6 +53,7 @@ from kogwistar_llm_wiki.curation_guideline import (
     CurationGuidelineStore,
     build_curation_guideline,
     render_guidance_block,
+    resolve_guidance_block,
 )
 from kogwistar_llm_wiki.daemons.maintenance_daemon import MaintenanceDaemonRuntime
 from kogwistar_llm_wiki.maintenance.crosslink_proposals import CrosslinkEvidence
@@ -605,3 +612,77 @@ def test_daemon_runtime_wires_guideline_store_from_data_dir(tmp_path) -> None:
     resolved = guidance.curation_guideline("ws-daemon")
     assert resolved is not None
     assert resolved.guideline == "prefer concept graphs"
+
+
+# --- Revision 1: extraction/curation attention scopes -------------------------
+
+
+def test_curation_seam_prefers_scoped_curation_section(
+    monkeypatch: pytest.MonkeyPatch, tmp_path,
+) -> None:
+    guideline = build_curation_guideline(
+        workspace_id="ws-inject",
+        guideline="Shared default.",
+        extraction_guideline="Extract API contract terms.",
+        curation_guideline="Curation-scoped text.",
+    )
+    store = CurationGuidelineStore(tmp_path)
+    store.write(guideline)
+    structured = _CapturingStructured({"groups": []})
+    worker = _execution_worker(monkeypatch, structured)
+    worker.prompt_guidance = store
+
+    result = worker._invoke_crosslink_proposer([_evidence()], _ctx())
+
+    assert result == {"groups": []}
+    _assert_block_appended(
+        structured.messages,
+        PROPOSER_BASELINE_SYSTEM_PROMPT,
+        render_guidance_block(guideline, scope="curation"),
+    )
+    system_prompt = structured.messages[0][1]
+    assert "Curation-scoped text." in system_prompt
+    assert "Shared default." not in system_prompt
+    assert "Extract API contract terms." not in system_prompt
+
+
+def test_curation_seam_never_leaks_extraction_section(
+    monkeypatch: pytest.MonkeyPatch, tmp_path,
+) -> None:
+    guideline = build_curation_guideline(
+        workspace_id="ws-inject",
+        guideline="Shared default.",
+        extraction_guideline="EXTRACTION-ONLY-TEXT",
+        curation_guideline="Curation-scoped text.",
+    )
+    store = CurationGuidelineStore(tmp_path)
+    store.write(guideline)
+    structured = _CapturingStructured({"groups": []})
+    worker = _execution_worker(monkeypatch, structured)
+    worker.prompt_guidance = store
+
+    worker._invoke_crosslink_proposer([_evidence()], _ctx())
+
+    assert structured.messages is not None
+    assert "EXTRACTION-ONLY-TEXT" not in structured.messages[0][1]
+
+
+def test_extraction_scope_is_resolved_only_through_the_resolver_seam(
+    tmp_path,
+) -> None:
+    guideline = build_curation_guideline(
+        workspace_id="ws-inject",
+        guideline="Shared default.",
+        extraction_guideline="Extract API contract terms.",
+        curation_guideline="Curation-scoped text.",
+    )
+    store = CurationGuidelineStore(tmp_path)
+    store.write(guideline)
+
+    extraction = resolve_guidance_block(store, "ws-inject", scope="extraction")
+    curation = resolve_guidance_block(store, "ws-inject", scope="curation")
+    assert extraction is not None and curation is not None
+    assert "Extract API contract terms." in extraction
+    assert "Extract API contract terms." not in curation
+    assert "Curation-scoped text." in curation
+    assert "Curation-scoped text." not in extraction
