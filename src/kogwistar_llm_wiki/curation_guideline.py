@@ -46,6 +46,7 @@ __all__ = [
     "compute_guideline_digest",
     "render_guidance_block",
     "resolve_guidance_block",
+    "resolve_guidance_stamp",
 ]
 
 _NAME_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
@@ -254,6 +255,37 @@ def resolve_guidance_block(
     except Exception:
         return None
     return render_guidance_block(guideline, scope=scope)
+
+
+def resolve_guidance_stamp(
+    guidance: PromptGuidance | None,
+    workspace_id: str,
+) -> dict[str, str | int] | None:
+    """Resolve the descriptive provenance stamp for a workspace guideline.
+
+    ADR step 4: when a guideline is in effect, maintenance events for the
+    resulting operation record its ``guideline_digest`` and ``version`` so an
+    operator can trace which advisory bias shaped a curated artifact. The
+    stamp is descriptive provenance only: it never participates in
+    authorization, validation, or any decision outcome (never-validate rule).
+
+    Like :func:`resolve_guidance_block`, a missing resolver, an empty
+    workspace id, a resolver exception, or an absent guideline all degrade to
+    ``None`` so stamping never becomes a hard dependency of an operation.
+    """
+
+    if guidance is None or not workspace_id:
+        return None
+    try:
+        guideline = guidance.curation_guideline(workspace_id)
+    except Exception:
+        return None
+    if guideline is None:
+        return None
+    return {
+        "guideline_digest": guideline.guideline_digest,
+        "version": guideline.version,
+    }
 
 
 class CurationGuidelineStore:

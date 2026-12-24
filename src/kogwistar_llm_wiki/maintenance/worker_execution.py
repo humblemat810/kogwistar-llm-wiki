@@ -28,7 +28,7 @@ from pydantic import ValidationError
 
 from ..configuration.identity import runtime_authority_context
 from ..configuration.workspace import WorkspaceNamespaces
-from ..curation_guideline import resolve_guidance_block
+from ..curation_guideline import resolve_guidance_block, resolve_guidance_stamp
 from ..maintenance import (
     MaintenanceJobExecutionContext,
     workflow_id_for_maintenance_kind,
@@ -1004,6 +1004,16 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
             "created_at_ms": int(time.time() * 1000),
             **self._maintenance_run_identity(ctx),
         }
+        # ADR step 4: descriptive provenance only. The stamp records which
+        # advisory guideline was in effect for this workspace so an operator
+        # can trace the bias that shaped the applied group; it never
+        # participates in validation, authorization, or the mutation itself,
+        # and it degrades to no stamp when no guideline resolves.
+        guideline_stamp = resolve_guidance_stamp(
+            getattr(self, "prompt_guidance", None), ctx.workspace_id
+        )
+        if guideline_stamp is not None:
+            metadata["guideline_stamp"] = guideline_stamp
         node = Node(
             id=outcome_id,
             label=f"Cross-link group outcome {group_id or patch.patch_id}",
