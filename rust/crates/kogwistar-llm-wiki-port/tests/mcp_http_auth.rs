@@ -151,7 +151,7 @@ fn missing_and_wrong_bearer_are_rejected_before_tool_dispatch() {
     assert_eq!(valid.status, 200);
     assert_eq!(
         valid.body["result"]["tools"].as_array().map(Vec::len),
-        Some(18)
+        Some(19)
     );
     server_thread.join().expect("server thread");
 }

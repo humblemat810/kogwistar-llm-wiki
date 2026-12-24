@@ -42,7 +42,7 @@ fn propagates_gateway_error() {
 #[test]
 fn exposes_spec_registry() {
     let specs = tool_specs().unwrap();
-    assert_eq!(specs.len(), 18);
+    assert_eq!(specs.len(), 19);
     assert_eq!(specs[0].name, "query");
     assert_eq!(specs[0].input_schema["type"], "object");
 }

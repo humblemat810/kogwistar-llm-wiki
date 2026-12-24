@@ -17,6 +17,11 @@
 //! seam lands it consumes ``render_guidance_block`` exactly as the Python app
 //! layer does, with no divergence in prompt context assembly.
 
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
@@ -31,6 +36,9 @@ pub const GUIDANCE_BLOCK_HEADER: &str = "Curation guideline (advisory; biases cu
 /// lists concepts to de-emphasise. Both are free-form and never used to validate
 /// or filter structured output.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+// Python ``OrientationHints`` sets ``extra="forbid"``; an artifact with an
+// unknown key is invalid and must read as absent, not be served.
+#[serde(deny_unknown_fields)]
 pub struct OrientationHints {
     #[serde(default)]
     pub salience: Vec<String>,
@@ -43,6 +51,10 @@ pub struct OrientationHints {
 /// ``guideline_digest`` is a content digest so later provenance stamping can
 /// trace which bias shaped a curated artifact.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+// Python ``CurationGuideline`` sets ``extra="forbid"`` (see ``model_config``);
+// mirror that strictness so a foreign-shaped artifact degrades to absent on
+// read instead of being partially served.
+#[serde(deny_unknown_fields)]
 pub struct CurationGuideline {
     pub version: u32,
     pub workspace_id: String,
@@ -266,6 +278,140 @@ pub fn resolve_guidance_stamp(
         guideline_digest: guideline.guideline_digest.clone(),
         version: guideline.version,
     })
+}
+
+/// Mirror the Pydantic field constraints on Python ``CurationGuideline``
+/// (``min_length=1`` on the text fields, ``ge=1`` on ``version``, ``ge=0`` on
+/// ``updated_at_ms``): an artifact violating them is invalid and reads as
+/// absent rather than being served.
+fn guideline_is_valid(guideline: &CurationGuideline) -> bool {
+    !guideline.workspace_id.is_empty()
+        && !guideline.guideline.is_empty()
+        && !guideline.guideline_digest.is_empty()
+        && guideline.version >= 1
+        && guideline.updated_at_ms >= 0
+}
+
+/// Per-workspace guideline artifact storage under the data dir (mirrors
+/// Python ``CurationGuidelineStore`` in
+/// ``src/kogwistar_llm_wiki/curation_guideline.py``).
+///
+/// Modeled on the Python store: one JSON file per workspace, corrupt-tolerant
+/// reads (a missing, corrupt, invalid, or workspace-mismatched file reads as
+/// ``None`` rather than raising, so prompt building never breaks), and
+/// atomic writes through a ``.tmp`` sibling plus rename - the same pattern
+/// ``InMemoryCliRuntime::save_to_path`` uses in this crate. Python serializes
+/// with sorted keys and explicit nulls; the Rust store writes compact JSON
+/// that omits null optional keys. Both readers tolerate either shape and the
+/// digests are byte-identical, so an artifact written by either side keeps
+/// its provenance stamp valid (frozen by
+/// ``tests/unit/test_curation_guideline_cross_language.py`` and the Rust
+/// store tests below).
+#[derive(Debug)]
+pub struct CurationGuidelineStore {
+    root: PathBuf,
+    write_lock: Mutex<()>,
+}
+
+impl CurationGuidelineStore {
+    /// Open the store rooted at ``<data_dir>/curation`` (mirrors Python
+    /// ``CurationGuidelineStore.__init__``).
+    pub fn new(data_dir: impl AsRef<Path>) -> Self {
+        Self {
+            root: data_dir.as_ref().join("curation"),
+            write_lock: Mutex::new(()),
+        }
+    }
+
+    /// Mirror Python ``CurationGuidelineStore._path``:
+    /// ``<root>/<safe>--<sha256[:16]>.json`` where filename-unsafe characters
+    /// collapse to ``_`` (capped at 64 chars; an empty name falls back to
+    /// ``ws``) and the digest covers the raw workspace id bytes.
+    pub fn path(&self, workspace_id: &str) -> PathBuf {
+        let safe: String = workspace_id
+            .chars()
+            .map(|ch| {
+                if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '_' | '-') {
+                    ch
+                } else {
+                    '_'
+                }
+            })
+            .take(64)
+            .collect();
+        let safe = if safe.is_empty() { "ws" } else { safe.as_str() };
+        let digest = hex::encode(Sha256::digest(workspace_id.as_bytes()));
+        let digest: String = digest.chars().take(16).collect();
+        self.root.join(format!("{safe}--{digest}.json"))
+    }
+
+    /// Mirror Python ``CurationGuidelineStore.read``: return the guideline
+    /// for ``workspace_id``, or ``None`` if absent. A missing, unreadable,
+    /// corrupt, non-object, invalid, or workspace-mismatched file all degrade
+    /// to ``None``; this never raises.
+    pub fn read(&self, workspace_id: &str) -> Option<CurationGuideline> {
+        let raw = fs::read_to_string(self.path(workspace_id)).ok()?;
+        let value: Value = serde_json::from_str(&raw).ok()?;
+        if !value.is_object() {
+            return None;
+        }
+        let guideline: CurationGuideline = serde_json::from_value(value).ok()?;
+        if !guideline_is_valid(&guideline) {
+            return None;
+        }
+        // Workspace isolation: never serve a guideline bound to another workspace.
+        if guideline.workspace_id != workspace_id {
+            return None;
+        }
+        Some(guideline)
+    }
+
+    /// Mirror Python ``CurationGuidelineStore.curation_guideline`` (the
+    /// ``PromptGuidance`` seam): delegates to ``read``.
+    pub fn curation_guideline(&self, workspace_id: &str) -> Option<CurationGuideline> {
+        self.read(workspace_id)
+    }
+
+    /// Mirror Python ``CurationGuidelineStore.write``: persist ``guideline``
+    /// atomically for its own workspace. A blank ``workspace_id`` is rejected
+    /// (Python raises ``ValueError``); the payload is written to a ``.tmp``
+    /// sibling and renamed into place.
+    pub fn write(&self, guideline: &CurationGuideline) -> io::Result<()> {
+        if guideline.workspace_id.is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "guideline requires a non-empty workspace_id",
+            ));
+        }
+        let _guard = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        fs::create_dir_all(&self.root)?;
+        let path = self.path(&guideline.workspace_id);
+        let payload = serde_json::to_vec(guideline)
+            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+        let mut temp_name = path.as_os_str().to_os_string();
+        temp_name.push(".tmp");
+        let temp = PathBuf::from(temp_name);
+        fs::write(&temp, &payload)?;
+        fs::rename(&temp, &path)?;
+        Ok(())
+    }
+
+    /// Mirror Python ``CurationGuidelineStore.clear``: remove the guideline
+    /// for ``workspace_id``; idempotent (a missing file is not an error).
+    pub fn clear(&self, workspace_id: &str) -> io::Result<()> {
+        let _guard = self
+            .write_lock
+            .lock()
+            .unwrap_or_else(|error| error.into_inner());
+        match fs::remove_file(self.path(workspace_id)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -506,5 +652,144 @@ mod tests {
         let guideline = scoped_guideline();
         assert_eq!(resolve_guidance_stamp(None, "ws-fixture"), None);
         assert_eq!(resolve_guidance_stamp(Some(&guideline), ""), None);
+    }
+
+    // --- CurationGuidelineStore (mirrors Python CurationGuidelineStore) ----
+
+    /// The exact file Python ``CurationGuidelineStore.write`` produces for
+    /// workspace ``ws-a`` (frozen from ``build_curation_guideline`` with
+    /// ``updated_at_ms=1700000000000``; note the explicit nulls Python's
+    /// ``model_dump(mode="json")`` emits).
+    const PYTHON_WRITTEN_FILE: &str = r#"{"curation_guideline": null, "extraction_guideline": null, "guideline": "Prefer process concepts.", "guideline_digest": "sha256:44c2869e6bafe055c2c4dfaa7ed203ab8f6efbb13c634d12be9ea9348ec72802", "orientation_hints": null, "updated_at_ms": 1700000000000, "version": 1, "workspace_id": "ws-a"}"#;
+
+    /// Frozen digest for guideline "Prefer process concepts.", version 1, no
+    /// hints (computed by Python ``compute_guideline_digest``).
+    const DIGEST_STORE_PLAIN: &str =
+        "sha256:44c2869e6bafe055c2c4dfaa7ed203ab8f6efbb13c634d12be9ea9348ec72802";
+
+    /// Frozen digest for the same guideline with ``salience=("process",)``
+    /// (computed by Python ``compute_guideline_digest``).
+    const DIGEST_STORE_HINTS: &str =
+        "sha256:9e91c4c9a81694a2c5aa7e080a2ad44026f733293a39ff9352ff5d99e791a564";
+
+    #[test]
+    fn store_path_matches_python_file_name_convention() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let store = CurationGuidelineStore::new(dir.path());
+        // Mirrors Python _path: <data_dir>/curation/<safe>--<sha256[:16]>.json
+        assert_eq!(
+            store.path("ws-a"),
+            dir.path()
+                .join("curation")
+                .join("ws-a--4e4ff55271492753.json")
+        );
+        // Unsafe characters collapse to underscores, capped at 64 chars.
+        let safe = store
+            .path("ws/a b")
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .to_string();
+        assert!(safe.starts_with("ws_a_b--"), "got {safe}");
+    }
+
+    #[test]
+    fn store_reads_python_written_file_with_frozen_digest() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let store = CurationGuidelineStore::new(dir.path());
+        std::fs::create_dir_all(dir.path().join("curation")).expect("mkdir");
+        std::fs::write(store.path("ws-a"), PYTHON_WRITTEN_FILE).expect("write fixture");
+        let guideline = store.read("ws-a").expect("python file reads back");
+        assert_eq!(guideline.guideline, "Prefer process concepts.");
+        assert_eq!(guideline.version, 1);
+        assert_eq!(guideline.updated_at_ms, 1_700_000_000_000);
+        assert_eq!(guideline.guideline_digest, DIGEST_STORE_PLAIN);
+        assert_eq!(guideline.extraction_guideline, None);
+        assert_eq!(guideline.curation_guideline, None);
+        assert_eq!(guideline.orientation_hints, None);
+    }
+
+    #[test]
+    fn store_roundtrip_matches_python_frozen_digests() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let store = CurationGuidelineStore::new(dir.path());
+        let plain = build_curation_guideline(
+            "ws-a",
+            "Prefer process concepts.",
+            None,
+            None,
+            None,
+            1,
+            1_700_000_000_000,
+        );
+        assert_eq!(plain.guideline_digest, DIGEST_STORE_PLAIN);
+        store.write(&plain).expect("write plain");
+        assert_eq!(store.read("ws-a"), Some(plain));
+        let hinted = build_curation_guideline(
+            "ws-a",
+            "Prefer process concepts.",
+            None,
+            None,
+            Some(OrientationHints {
+                salience: vec!["process".to_owned()],
+                demote: vec![],
+            }),
+            1,
+            1_700_000_000_000,
+        );
+        assert_eq!(hinted.guideline_digest, DIGEST_STORE_HINTS);
+        store.write(&hinted).expect("overwrite");
+        // Overwrite replaces the previous guideline (Python semantics).
+        assert_eq!(store.read("ws-a"), Some(hinted));
+    }
+
+    #[test]
+    fn store_read_returns_none_for_absent_workspace() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let store = CurationGuidelineStore::new(dir.path());
+        assert_eq!(store.read("ws-absent"), None);
+    }
+
+    #[test]
+    fn store_read_rejects_foreign_workspace_file() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let store = CurationGuidelineStore::new(dir.path());
+        std::fs::create_dir_all(dir.path().join("curation")).expect("mkdir");
+        std::fs::write(store.path("ws-a"), PYTHON_WRITTEN_FILE).expect("write fixture");
+        // Workspace isolation: a file bound to ws-a is never served for ws-b.
+        assert_eq!(store.read("ws-b"), None);
+    }
+
+    #[test]
+    fn store_read_corrupt_file_returns_none() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let store = CurationGuidelineStore::new(dir.path());
+        std::fs::create_dir_all(dir.path().join("curation")).expect("mkdir");
+        std::fs::write(store.path("ws-a"), "{not json").expect("write corrupt");
+        assert_eq!(store.read("ws-a"), None);
+    }
+
+    #[test]
+    fn store_clear_is_idempotent_and_write_rejects_blank_workspace() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let store = CurationGuidelineStore::new(dir.path());
+        // Clear before any write is a no-op (Python idempotent clear).
+        store.clear("ws-a").expect("clear absent");
+        let plain = build_curation_guideline(
+            "ws-a",
+            "Prefer process concepts.",
+            None,
+            None,
+            None,
+            1,
+            1_700_000_000_000,
+        );
+        store.write(&plain).expect("write");
+        store.clear("ws-a").expect("clear");
+        assert_eq!(store.read("ws-a"), None);
+        store.clear("ws-a").expect("clear again");
+        let mut blank = plain.clone();
+        blank.workspace_id.clear();
+        assert!(store.write(&blank).is_err());
     }
 }

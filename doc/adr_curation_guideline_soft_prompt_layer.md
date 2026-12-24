@@ -280,11 +280,14 @@ and agents can set it without hand-writing store files:
 - **MCP tool**: `curation_guideline` with `operation: get|set|clear`
   (default `get`). The tool mutates workspace state, so it stays in the
   `write` auth scope rather than `READ_TOOL_NAMES`.
-- **Rust divergence (documented contract change)**: the MCP tool is
-  Python-only until the Rust live prompt seam lands. The interop container
-  test now freezes `rust ⊂ python` with `python - rust ==
-  {curation_guideline}` instead of strict surface equality. Rust contract
-  mirrors stay untouched; no Rust live injection is wired.
+- **Rust parity**: the Rust MCP gateway (`mcp_runtime.rs`) exposes the same
+  `curation_guideline` tool backed by a `CurationGuidelineStore` mirror that
+  reads/writes the identical per-workspace artifact (same filename convention,
+  same byte-identical digests; null-omission on Rust write is tolerated by
+  both readers). The interop container test freezes full surface equality
+  (19 tools on both runtimes). Rust *live prompt injection* remains deferred
+  until a real Rust prompt seam replaces the `structured_runner` echo stub;
+  the store and tool are real, the injection consumer is not yet wired.
 
 The guideline remains advisory: neither surface adds validation, filtering,
 or authorization semantics, and `_DESIRED_KEYS` is unchanged.

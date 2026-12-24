@@ -36,7 +36,7 @@ fn handles_stdio_initialize_list_call_and_notification() {
     )
     .unwrap()
     .unwrap();
-    assert_eq!(list["result"]["tools"].as_array().map(Vec::len), Some(18));
+    assert_eq!(list["result"]["tools"].as_array().map(Vec::len), Some(19));
 
     let call = handle_stdio_message(
         &json!({
