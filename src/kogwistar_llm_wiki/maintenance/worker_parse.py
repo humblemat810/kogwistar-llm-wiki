@@ -1035,6 +1035,7 @@ class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
         pipeline = IngestPipeline(
             self.engines,
             parser_provider_settings=self.provider_settings,
+            prompt_guidance=getattr(self, "prompt_guidance", None),
             provider_call_gate=self._provider_call_gate(),
         )
         with parser_llm_cache_transaction() as parser_cache_transaction:
@@ -1398,6 +1399,7 @@ class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
         pipeline = IngestPipeline(
             self.engines,
             parser_provider_settings=parser_provider_settings,
+            prompt_guidance=getattr(self, "prompt_guidance", None),
             provider_call_gate=self._provider_call_gate(),
         )
         accepted_candidate = self.engines.conversation.jobs.accepted_candidate(ctx.job)

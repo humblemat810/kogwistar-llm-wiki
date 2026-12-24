@@ -28,6 +28,7 @@ from .configuration.workspace import (  # noqa: F401 - compatibility enum seam
     GraphSpace,
     WorkspaceNamespaces,
 )
+from .curation_guideline import PromptGuidance
 from .diagnostics.debug_helpers import (
     LiveTracePrinter,
     ParseStatisticsStore,
@@ -344,6 +345,7 @@ class IngestPipeline(
         live_trace: bool | None = None,
         conversation_persistence_mode: Literal["single_stage", "two_stage"] = "single_stage",
         parser_provider_settings: WorkflowProviderSettings | None = None,
+        prompt_guidance: PromptGuidance | None = None,
         ingest_call_interval_ms: int = 0,
         provider_call_gate: Callable[[], None] | None = None,
         multimodal_projection_store: MultimodalProjectionStore | None = None,
@@ -368,6 +370,10 @@ class IngestPipeline(
         self.telemetry = LlmWikiTelemetry.from_environment()
         self.conversation_persistence_mode = conversation_persistence_mode
         self.parser_provider_settings = parser_provider_settings
+        # ADR step 3: per-workspace advisory curation guideline resolver seam.
+        # Reads happen per parse job, so guideline updates apply without a
+        # restart; None disables guidance resolution entirely.
+        self.prompt_guidance = prompt_guidance
         self.ingest_call_interval_ms = max(0, int(ingest_call_interval_ms))
         self.provider_call_gate = provider_call_gate
         self._ingest_provider_call_pacer = (
