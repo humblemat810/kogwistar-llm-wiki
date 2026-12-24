@@ -7,8 +7,10 @@ import time
 from kg_doc_parser.semantic_document_splitting_layerwise_edits import (
     parser_llm_cache_transaction,
 )
+from kogwistar.policy import PromotionDecision
 from kogwistar.engine_core.models import GraphExtractionWithIDs
 
+from ..curation_guideline import resolve_guidance_stamp
 from ..diagnostics.debug_helpers import (
     append_jsonl,
     build_parse_statistics_record,
@@ -227,6 +229,9 @@ class IngestRunMixin:
                 "promotion_evidence_pack_id": promotion_evidence_pack_id,
             },
         )
+        promotion_decision = self._stamp_promotion_decision_guideline(
+            promotion_decision, workspace_id=request.workspace_id
+        )
         if promotion_decision.should_promote:
             promoted_entity_id = self.promote_to_knowledge(
                 request=request,
@@ -255,6 +260,36 @@ class IngestRunMixin:
             promoted_entity_id=promoted_entity_id,
             operation_mode=operation_mode,
             graph_status="expanding" if operation_mode == "hybrid" else "stable",
+        )
+
+    def _stamp_promotion_decision_guideline(
+        self: IngestPipelineHost,
+        decision: PromotionDecision,
+        *,
+        workspace_id: str,
+    ) -> PromotionDecision:
+        """Attach the advisory guideline digest as descriptive decision provenance.
+
+        ADR step 4: the stamp is recorded only when the LLM promotion critic
+        actually ran (the ``promotion_verdict`` key exists exactly when the
+        reviewer returned) and a guideline resolves for the workspace, so the
+        stamp means "this guideline was in effect at review-prompt build
+        time". The stamp never participates in the decision, validation, or
+        authorization; stamp resolution failures degrade to an unstamped
+        decision, and the original frozen decision is never mutated.
+        """
+
+        metadata = dict(decision.metadata or {})
+        if "promotion_verdict" not in metadata:
+            return decision
+        stamp = resolve_guidance_stamp(
+            getattr(self, "prompt_guidance", None), workspace_id
+        )
+        if stamp is None:
+            return decision
+        metadata["guideline_stamp"] = stamp
+        return PromotionDecision(
+            decision.should_promote, decision.reason, metadata=metadata
         )
 
     def _trace_text(self: IngestPipelineHost, message: str) -> None:

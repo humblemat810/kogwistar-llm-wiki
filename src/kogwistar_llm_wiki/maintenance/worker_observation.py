@@ -12,6 +12,7 @@ from kogwistar.server.auth_middleware import can_access_security_scope
 from pydantic_extension.model_slicing import use_mode
 
 from ..configuration.workspace import WorkspaceNamespaces
+from ..curation_guideline import resolve_guidance_stamp
 from ..parsing.parse_views import ParseTarget, ParseViewResolver, ParseViewStore
 from ..utils import _background_namespace, _temporary_namespace
 from .maintenance_context import append_maintenance_round
@@ -574,6 +575,21 @@ class MaintenanceObservationWorkerMixin(MaintenanceWorkerLike):
 
         ns = WorkspaceNamespaces(ctx.workspace_id)
         audit_key = f"observation:{assessment.assessment_id}"
+        audit_payload: dict[str, object] = {
+            "workspace_id": ctx.workspace_id,
+            "job_id": ctx.job_id,
+            "frame": _redacted_frame_payload(frame),
+            "assessment": assessment.model_dump(mode="json"),
+        }
+        # ADR step 4: descriptive provenance only. The stamp records which
+        # advisory guideline was in effect when the observation critic ran;
+        # it never participates in validation, authorization, or the
+        # assessment, and it degrades to no stamp when none resolves.
+        guideline_stamp = resolve_guidance_stamp(
+            getattr(self, "prompt_guidance", None), ctx.workspace_id
+        )
+        if guideline_stamp is not None:
+            audit_payload["guideline_stamp"] = guideline_stamp
         try:
             with self._observation_namespace(ns.conv_bg):
                 self.engines.conversation.send_lane_message(
@@ -583,12 +599,7 @@ class MaintenanceObservationWorkerMixin(MaintenanceWorkerLike):
                     recipient_id="lane:worker:maintenance-audit",
                     msg_type="maintenance.observation.assessment",
                     purpose="internal",
-                    payload={
-                        "workspace_id": ctx.workspace_id,
-                        "job_id": ctx.job_id,
-                        "frame": _redacted_frame_payload(frame),
-                        "assessment": assessment.model_dump(mode="json"),
-                    },
+                    payload=audit_payload,
                     idempotency_key=audit_key,
                 )
         except NotImplementedError:

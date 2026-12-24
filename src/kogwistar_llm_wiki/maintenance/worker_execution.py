@@ -28,6 +28,7 @@ from pydantic import ValidationError
 
 from ..configuration.identity import runtime_authority_context
 from ..configuration.workspace import WorkspaceNamespaces
+from ..curation_guideline import resolve_guidance_block, resolve_guidance_stamp
 from ..maintenance import (
     MaintenanceJobExecutionContext,
     workflow_id_for_maintenance_kind,
@@ -1003,6 +1004,16 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
             "created_at_ms": int(time.time() * 1000),
             **self._maintenance_run_identity(ctx),
         }
+        # ADR step 4: descriptive provenance only. The stamp records which
+        # advisory guideline was in effect for this workspace so an operator
+        # can trace the bias that shaped the applied group; it never
+        # participates in validation, authorization, or the mutation itself,
+        # and it degrades to no stamp when no guideline resolves.
+        guideline_stamp = resolve_guidance_stamp(
+            getattr(self, "prompt_guidance", None), ctx.workspace_id
+        )
+        if guideline_stamp is not None:
+            metadata["guideline_stamp"] = guideline_stamp
         node = Node(
             id=outcome_id,
             label=f"Cross-link group outcome {group_id or patch.patch_id}",
@@ -1789,6 +1800,22 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
                             return evidence
         return evidence
 
+    def _resolve_curation_guidance_block(self, workspace_id: str) -> str | None:
+        """Resolve the workspace advisory curation guideline block, if any.
+
+        ADR step 2 (soft prompt-context layer): prompt context only. It never
+        validates, never rejects, and resolver failures degrade to an absent
+        guideline so prompt building is unaffected.
+
+        ADR Revision 1: this is a curation-scope seam. It renders the
+        ``curation_guideline`` section when present (falling back to the shared
+        text) and never reads the ``extraction_guideline`` section.
+        """
+
+        return resolve_guidance_block(
+            getattr(self, "prompt_guidance", None), workspace_id, scope="curation"
+        )
+
     def _invoke_crosslink_proposer(
         self, evidence: list[CrosslinkEvidence], ctx: MaintenanceJobExecutionContext
     ) -> Mapping[str, object]:
@@ -1840,9 +1867,13 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
             "neighbor_context": projected_context,
             "aliasing": projection.metadata(),
         }
+        system_prompt = "You produce bounded graph-link candidates, not authoritative facts."
+        guidance_block = self._resolve_curation_guidance_block(ctx.workspace_id)
+        if guidance_block is not None:
+            system_prompt = f"{system_prompt}\n{guidance_block}"
         try:
             result = structured.invoke([
-                ("system", "You produce bounded graph-link candidates, not authoritative facts."),
+                ("system", system_prompt),
                 ("human", json.dumps(prompt, ensure_ascii=False, sort_keys=True)),
             ], config={"callbacks": [usage_callback]})
         finally:
@@ -1895,9 +1926,13 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
         projection, projected_evidence, projected_context = project_crosslink_payload(
             [item.model_dump(mode="json") for item in critic_evidence], neighbor_context
         )
+        system_prompt = "Independently review this cross-link group. Return only a verdict, concise explanation, and cited evidence IDs. Reject unsupported, redundant, or ambiguous links."
+        guidance_block = self._resolve_curation_guidance_block(ctx.workspace_id)
+        if guidance_block is not None:
+            system_prompt = f"{system_prompt}\n{guidance_block}"
         try:
             result = structured.invoke([
-                ("system", "Independently review this cross-link group. Return only a verdict, concise explanation, and cited evidence IDs. Reject unsupported, redundant, or ambiguous links."),
+                ("system", system_prompt),
                 ("human", json.dumps({
                     "group": projection.project_mapping(group),
                     "evidence": projected_evidence,

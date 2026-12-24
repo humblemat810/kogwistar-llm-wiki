@@ -485,4 +485,44 @@ mod tests {
         assert!(prompt.contains("RESPONSE_SCHEMA:"));
         assert!(prompt.contains("bounded maintenance reasoning provider"));
     }
+
+    #[test]
+    fn build_prompt_matches_python_context_assembly() {
+        // Pins the ADR "no divergence between Python and Rust prompt context
+        // assembly" contract for the guidance-free maintenance prompt: the
+        // template text and assembly order are byte-identical to Python
+        // `_build_prompt`, and build_prompt never embeds curation guidance
+        // (guidance is appended by the caller at the seam).
+        //
+        // Known pre-existing encoding difference (documented, model-neutral):
+        // Python `json.dumps(ensure_ascii=False, sort_keys=True)` emits sorted
+        // keys with ", "/": " separators, e.g.
+        // `[{"content": "hello", "role": "user"}]`; serde_json emits struct
+        // field order with compact separators, e.g.
+        // `[{"role":"user","content":"hello"}]`. The JSON carries identical
+        // information, so this test asserts semantic parity of the embedded
+        // payloads plus byte parity of the template. A byte-identical encoder
+        // fix (UTF-8-preserving, spaced, sorted) is proposed as follow-up and is
+        // deliberately not bundled into the guideline ADR step.
+        let req = sample_request();
+        let prompt = build_prompt(&req.messages, &req.response_schema);
+        let template = "You are a bounded maintenance reasoning provider. Return only a JSON object matching the supplied response schema. Use only the supplied messages. Do not call tools, access files, access networks, use MCP, create jobs, or perform mutations. Do not include secrets or credentials.\n\nMESSAGES:\n";
+        assert!(
+            prompt.starts_with(template),
+            "template prefix must be byte-identical to Python"
+        );
+        assert!(prompt.contains("\n\nRESPONSE_SCHEMA:\n"));
+        // Semantic parity: the MESSAGES payload parses back to the same content.
+        let (messages_part, _schema_part) = prompt.split_once("\n\nRESPONSE_SCHEMA:\n").unwrap();
+        let messages_json = messages_part.strip_prefix(template).unwrap();
+        let parsed: Vec<Value> = serde_json::from_str(messages_json).unwrap();
+        assert_eq!(parsed.len(), 1);
+        assert_eq!(parsed[0].get("role").and_then(Value::as_str), Some("user"));
+        assert_eq!(
+            parsed[0].get("content").and_then(Value::as_str),
+            Some("hello")
+        );
+        // Guidance-free: build_prompt must not embed the curation guidance header.
+        assert!(!prompt.contains(crate::curation_guideline::GUIDANCE_BLOCK_HEADER));
+    }
 }

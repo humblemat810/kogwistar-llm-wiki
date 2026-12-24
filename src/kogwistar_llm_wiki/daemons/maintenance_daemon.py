@@ -13,6 +13,7 @@ from kg_doc_parser.workflow_ingest.providers import WorkflowProviderSettings
 from kogwistar.engine_core import RecoveryReport
 
 from ..daemons.maintenance_budget import MaintenanceBudgetMixin
+from ..curation_guideline import CurationGuidelineStore, PromptGuidance
 from ..maintenance.maintenance_control import (
     MaintenanceControl,
     MaintenanceControlState,
@@ -57,6 +58,7 @@ class WorkerFactory(Protocol):
         trace_sink: MaintenanceTraceSink,
         usage_sink: MaintenanceUsageSink,
         context_limit_sink: MaintenanceContextLimitSink,
+        prompt_guidance: PromptGuidance | None,
     ) -> MaintenanceWorker: ...
 
 
@@ -93,6 +95,9 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
         self.poll_interval = poll_interval
         self.background_interval = max(1.0, float(background_interval))
         self.control = MaintenanceControl(data_dir) if data_dir else None
+        # ADR step 2: per-workspace advisory curation guideline store. Reads
+        # are per job, so guideline updates apply without restarting the daemon.
+        self.prompt_guidance = CurationGuidelineStore(data_dir) if data_dir else None
         self.control_state = self.control.get() if self.control else MaintenanceControlState()
         self._background_state_path = (
             Path(data_dir) / "maintenance" / "background_state.json" if data_dir else None
@@ -124,6 +129,7 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
             trace_sink=self.telemetry.instrument_event,
             usage_sink=self._record_profile_usage,
             context_limit_sink=self._stop_for_context_limit,
+            prompt_guidance=self.prompt_guidance,
         )
         self._stop_event = threading.Event()
         self._instance_id = f"maintenance-{uuid.uuid4().hex}"

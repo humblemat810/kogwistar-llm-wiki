@@ -13,6 +13,7 @@ from typing import Literal, cast
 from kg_doc_parser.workflow_ingest.providers import WorkflowProviderSettings
 from kogwistar.runtime.budget import budget_event_from_dict
 
+from ..curation_guideline import resolve_guidance_block
 from ..models import IngestPipelineRequest
 from ..providers.role_config import (
     normalize_provider_name,
@@ -96,6 +97,10 @@ class SourceParsingMixin:
                 or configured.model != model
             ):
                 raise ValueError("injected parser provider settings do not match the parse request")
+        provider_settings = self._apply_guidance_to_settings(
+            provider_settings,
+            self._resolve_extraction_guidance(request.workspace_id),
+        )
         engine_dir = Path(tempfile.mkdtemp(prefix="kogwistar-workflow-layered-"))
         self._trace_event(
             "workflow_layered_parse_start",
@@ -252,9 +257,12 @@ class SourceParsingMixin:
         if "model" in params or supports_kwargs:
             parser_kwargs["model"] = model
         if "provider_settings" in params or supports_kwargs:
-            parser_kwargs["provider_settings"] = resolve_parser_provider_settings(
-                provider=provider,
-                model=model,
+            parser_kwargs["provider_settings"] = self._apply_guidance_to_settings(
+                resolve_parser_provider_settings(
+                    provider=provider,
+                    model=model,
+                ),
+                self._resolve_extraction_guidance(request.workspace_id),
             )
         if trace_log is not None and ("trace_log" in params or supports_kwargs):
             parser_kwargs["trace_log"] = trace_log
@@ -268,6 +276,38 @@ class SourceParsingMixin:
             )
 
         return parser_kwargs
+
+    def _resolve_extraction_guidance(
+        self: IngestPipelineHost, workspace_id: str
+    ) -> str | None:
+        """Resolve the advisory extraction-scope guideline block for a workspace.
+
+        ADR step 3 never-validate rule: a missing resolver, an unreadable
+        guideline, or a resolver exception all degrade to ``None`` so prompt
+        building never becomes a hard dependency of guideline resolution.
+        The extraction scope is rendered here; kg-doc-parser only receives the
+        finished plain-data block.
+        """
+
+        return resolve_guidance_block(
+            getattr(self, "prompt_guidance", None), workspace_id, scope="extraction"
+        )
+
+    @staticmethod
+    def _apply_guidance_to_settings(
+        settings: WorkflowProviderSettings,
+        guidance: str | None,
+    ) -> WorkflowProviderSettings:
+        """Attach guidance only when the installed parser build supports it.
+
+        Backward compatibility: older kg-doc-parser builds have no
+        ``guidance`` field, and settings for them must stay untouched rather
+        than fail or silently carry an unusable value.
+        """
+
+        if guidance is None or "guidance" not in WorkflowProviderSettings.model_fields:
+            return settings
+        return settings.model_copy(update={"guidance": guidance})
 
     @staticmethod
     def _provider_from_mode(mode: str) -> str | None:

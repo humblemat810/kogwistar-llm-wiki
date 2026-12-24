@@ -27,6 +27,8 @@ from kogwistar.llm_tasks.providers import (
 )
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from ..curation_guideline import PromptGuidance, resolve_guidance_block
+
 
 class PromotionCriticResponse(BaseModel):
     """Structured verdict returned by the promotion critic."""
@@ -91,12 +93,19 @@ PROMOTION_CRITIC_SYSTEM_PROMPT = (
 
 def build_promotion_reviewer(
     provider_settings: WorkflowProviderSettings,
+    *,
+    prompt_guidance: PromptGuidance | None = None,
 ) -> Callable[[PromotionReviewContext], PromotionCriticResponse]:
     """Build a lazy structured promotion critic using the parser provider.
 
     Model construction is lazy so credentials or optional SDKs are not required
     merely to construct the pipeline. The callback is deliberately read-only:
     it receives only the bounded review pack and returns a bounded verdict.
+
+    ``prompt_guidance`` is the optional ADR step 2 advisory curation-guideline
+    resolver. When present, its rendered block is appended after the system
+    prompt for the context's workspace; it never validates, never rejects, and
+    resolver failures degrade to an absent guideline.
     """
 
     model: SupportsStructuredOutput | None = None
@@ -117,12 +126,18 @@ def build_promotion_reviewer(
                         copy_with(update={"max_retries": 0}),
                     )
                 model = build_chat_model(provider_spec)
+        system_prompt = PROMOTION_CRITIC_SYSTEM_PROMPT
+        guidance_block = resolve_guidance_block(
+            prompt_guidance, context.workspace_id, scope="curation"
+        )
+        if guidance_block is not None:
+            system_prompt = f"{system_prompt}\n{guidance_block}"
         structured = cast(
             StructuredOutputRunnable[PromotionCriticResponse],
             model.with_structured_output(PromotionCriticResponse),
         )
         messages = [
-            ("system", PROMOTION_CRITIC_SYSTEM_PROMPT),
+            ("system", system_prompt),
             (
                 "human",
                 json.dumps(context.model_dump(mode="json"), sort_keys=True, ensure_ascii=True),

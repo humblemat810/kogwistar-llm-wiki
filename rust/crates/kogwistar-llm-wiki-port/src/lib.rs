@@ -16,6 +16,7 @@ pub mod container_entrypoint;
 pub mod crosslink_context;
 pub mod crosslink_proposals;
 pub mod crosslink_reviews;
+pub mod curation_guideline;
 pub mod daemon_loop;
 pub mod daemons;
 pub mod diagnostics;
