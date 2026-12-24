@@ -480,6 +480,27 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     compose_check_p.add_argument("--file", required=True, help="Compose YAML path")
     compose_check_p.set_defaults(func=handlers["compose_check"])
 
+    curation_p = sub.add_parser(
+        "curation-guideline",
+        help="Set, show, or clear the workspace advisory curation guideline",
+    )
+    curation_sub = curation_p.add_subparsers(dest="curation_guideline_command", required=True)
+    curation_set_p = curation_sub.add_parser("set", help="Write the advisory guideline for a workspace")
+    curation_set_p.add_argument("--workspace", required=True, help="Workspace ID")
+    curation_set_p.add_argument("--guideline", required=True, help="Shared guideline text")
+    curation_set_p.add_argument("--extraction-guideline", dest="extraction_guideline", default=None, help="Extraction-scope attention section")
+    curation_set_p.add_argument("--curation-guideline", dest="curation_guideline", default=None, help="Curation-scope attention section")
+    curation_set_p.add_argument("--salience", action="append", default=[], help="Concept to surface more (repeatable; advisory only)")
+    curation_set_p.add_argument("--demote", action="append", default=[], help="Concept to de-emphasise (repeatable; advisory only)")
+    curation_set_p.add_argument("--version", type=int, default=1, help="Guideline version (digest input)")
+    curation_set_p.set_defaults(func=handlers["curation_guideline"])
+    curation_show_p = curation_sub.add_parser("show", help="Print the stored guideline and digest")
+    curation_show_p.add_argument("--workspace", required=True, help="Workspace ID")
+    curation_show_p.set_defaults(func=handlers["curation_guideline"])
+    curation_clear_p = curation_sub.add_parser("clear", help="Remove the stored guideline (idempotent)")
+    curation_clear_p.add_argument("--workspace", required=True, help="Workspace ID")
+    curation_clear_p.set_defaults(func=handlers["curation_guideline"])
+
     # daemon sub-command
     daemon_p = sub.add_parser("daemon", help="Run a background daemon")
     daemon_sub = daemon_p.add_subparsers(dest="daemon_type", required=True)

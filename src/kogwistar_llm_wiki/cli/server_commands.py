@@ -259,6 +259,7 @@ def serve_combined(
     from ..agent.gateway import AgentGateway
     from ..agent.mcp_server import build_agent_mcp
     from ..app_contracts.workbench_extensions import load_workbench_extensions
+    from ..curation_guideline import CurationGuidelineStore
     from ..configuration.resource_authorizer import load_resource_authorizer
     from ..daemon import MaintenanceDaemon
     from ..ingest_pipeline import IngestPipeline
@@ -300,7 +301,12 @@ def serve_combined(
         contact_observation_providers=api.contact_scan_observation_providers(),
         contact_stream_authorizer=api.authorize_contact_stream,
     )
-    gateway = AgentGateway(api)
+    gateway = AgentGateway(
+        api,
+        curation_guideline_store=CurationGuidelineStore(
+            args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or "."
+        ),
+    )
     mcp = build_agent_mcp(gateway)
     threads = [
         threading.Thread(target=server.serve_forever, name="llm-wiki-rest", daemon=True),
@@ -446,6 +452,7 @@ def mcp(
     """Serve the full MCP protocol through the official MCP SDK."""
     from ..agent.gateway import AgentGateway
     from ..agent.mcp_server import build_agent_mcp
+    from ..curation_guideline import CurationGuidelineStore
     from ..configuration.resource_authorizer import load_resource_authorizer
     from ..ingest_pipeline import IngestPipeline
     from ..workbench.workbench_api import WorkbenchApi
@@ -467,7 +474,10 @@ def mcp(
                     **persistence_kwargs(args),
                 ),
                 resource_authorizer=load_resource_authorizer(),
-            )
+            ),
+            curation_guideline_store=CurationGuidelineStore(
+                args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or "."
+            ),
         )
         mcp_server = build_agent_mcp(gateway)
         logger.info(

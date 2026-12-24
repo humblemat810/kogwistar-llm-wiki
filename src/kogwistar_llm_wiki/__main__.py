@@ -28,6 +28,11 @@ codex-memory --workspace <id> --project-root <path>
     Codex MCP configuration instructions. Place global options such as
     --data-dir and --backend before this command.
 
+curation-guideline {set,show,clear} --workspace <id>
+    Set, show, or clear the workspace advisory curation guideline. The
+    guideline biases extraction/curation prompts only; it is never used for
+    validation or authorization. Requires --data-dir or KOGWISTAR_DATA_DIR.
+
 ``demo`` is intentionally single-process and ephemeral so it does not depend on
 any process-shared local backend.
 
@@ -75,6 +80,9 @@ from .cli.content_commands import (
 )
 from .cli.content_commands import (
     run_ingest as _run_ingest_command,
+)
+from .cli.curation_commands import (
+    curation_guideline as _curation_guideline_command,
 )
 from .cli.content_commands import (
     run_report as _run_report_command,
@@ -241,6 +249,10 @@ def _cmd_maintenance_control(args: argparse.Namespace) -> None:
     return _maintenance_control_command(args)
 
 
+def _cmd_curation_guideline(args: argparse.Namespace) -> None:
+    return _curation_guideline_command(args)
+
+
 def _cmd_serve(args: argparse.Namespace) -> None:
     return _serve_combined_command(
         args,
@@ -379,6 +391,7 @@ def _command_handlers() -> dict[str, CommandHandler]:
         "daemon_projection": _cmd_daemon_projection,
         "daemon_maintenance": _cmd_daemon_maintenance,
         "maintenance_control": _cmd_maintenance_control,
+        "curation_guideline": _cmd_curation_guideline,
     }
 
 def main(argv: list[str] | None = None) -> int:

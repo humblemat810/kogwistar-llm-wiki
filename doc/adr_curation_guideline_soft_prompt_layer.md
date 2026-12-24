@@ -268,6 +268,27 @@ Each step ships with its frozen test batch; steps are independently releasable.
   workflow byte-identical; Rust `build_prompt` parity test asserts the same
   context assembly contract.
 
+## User-facing write path (post-step-5 addition)
+
+After step 5, the guideline gained a user-facing write surface so operators
+and agents can set it without hand-writing store files:
+
+- **CLI**: `llm-wiki curation-guideline {set,show,clear} --workspace <id>`
+  (requires `--data-dir` or `KOGWISTAR_DATA_DIR`); writes go through
+  `CurationGuidelineStore`/`build_curation_guideline`, so digests, atomic
+  writes, and workspace isolation are unchanged.
+- **MCP tool**: `curation_guideline` with `operation: get|set|clear`
+  (default `get`). The tool mutates workspace state, so it stays in the
+  `write` auth scope rather than `READ_TOOL_NAMES`.
+- **Rust divergence (documented contract change)**: the MCP tool is
+  Python-only until the Rust live prompt seam lands. The interop container
+  test now freezes `rust ⊂ python` with `python - rust ==
+  {curation_guideline}` instead of strict surface equality. Rust contract
+  mirrors stay untouched; no Rust live injection is wired.
+
+The guideline remains advisory: neither surface adds validation, filtering,
+or authorization semantics, and `_DESIRED_KEYS` is unchanged.
+
 ## Alternatives considered
 
 - **Extend ontology packages with bias metadata.** Rejected: ontology packages

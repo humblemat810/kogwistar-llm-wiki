@@ -11,6 +11,7 @@ from urllib import (
 
 from kogwistar.json_types import JsonValue
 
+from ..curation_guideline import CurationGuidelineStore
 from ..models import IngestPipelineRequest
 from ..otel import LlmWikiTelemetry
 from ..parsing.parse_generation_store import ParseGenerationStore
@@ -56,6 +57,7 @@ from .gateway_source import (
     validate_supplied_provenance as _validate_supplied_provenance,  # noqa: F401 - legacy source-tools seam
 )
 from .host import ToolArguments
+from .curation_tools import AgentCurationToolsMixin
 from .maintenance_tools import AgentMaintenanceToolsMixin
 from .protocol import bounded_lens_arguments as _bounded_lens_arguments
 from .protocol import (
@@ -83,12 +85,20 @@ class AgentGateway(
     AgentMaintenanceToolsMixin,
     AgentProtocolMixin,
     AgentSourceMixin,
+    AgentCurationToolsMixin,
 ):
     """Normalizes agent protocols without bypassing WorkbenchApi safeguards."""
 
-    def __init__(self, api: WorkbenchApi, *, telemetry: LlmWikiTelemetry | None = None) -> None:
+    def __init__(
+        self,
+        api: WorkbenchApi,
+        *,
+        telemetry: LlmWikiTelemetry | None = None,
+        curation_guideline_store: CurationGuidelineStore | None = None,
+    ) -> None:
         self.api = api
         self.telemetry = telemetry or LlmWikiTelemetry.from_environment()
+        self.curation_guideline_store = curation_guideline_store
 
     def ingest(self, arguments: ToolArguments) -> JsonObject:
         return self._ingest(arguments, reingest=False)
