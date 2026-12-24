@@ -5,10 +5,14 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::cli_runtime::{CliRuntimeError, InMemoryCliRuntime};
 use crate::configuration::auth::configured_workspace_acl;
 use crate::configuration::identity::LlmWikiIdentity;
+use crate::curation_guideline::{
+    build_curation_guideline, CurationGuideline, CurationGuidelineStore, OrientationHints,
+};
 use crate::llm_client::LlmClient;
 use crate::mcp_server::{McpCallContext, McpGateway, McpServerError};
 use crate::models::{IngestPipelineRequest, JsonObject, ProvenancePolicy};
@@ -40,6 +44,7 @@ const WRITE_TOOLS: &[&str] = &[
     "memory_capture",
     "multimodal_capture",
     "multimodal_index",
+    "curation_guideline",
 ];
 
 pub fn tool_scope(name: &str) -> &'static str {
@@ -130,6 +135,91 @@ fn opt_bool(arguments: &Value, name: &str) -> bool {
         .get(name)
         .and_then(Value::as_bool)
         .unwrap_or(false)
+}
+
+/// Mirror Python ``_hint_words`` in
+/// ``src/kogwistar_llm_wiki/agent/curation_tools.py``: null/absent degrades to
+/// an empty list; anything that is not a list of strings is rejected with the
+/// Python error wording.
+fn hint_words(value: Option<&Value>, field: &str) -> Result<Vec<String>, McpServerError> {
+    let invalid = || {
+        McpServerError::Gateway(format!(
+            "curation_guideline {field} must be a list of strings"
+        ))
+    };
+    match value {
+        None | Some(Value::Null) => Ok(Vec::new()),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|item| item.as_str().map(str::to_owned).ok_or_else(invalid))
+            .collect(),
+        Some(_) => Err(invalid()),
+    }
+}
+
+/// Render the Python ``model_dump(mode="json")`` payload shape for a
+/// guideline (mirrors ``_guideline_payload`` in
+/// ``src/kogwistar_llm_wiki/agent/curation_tools.py``): every field key is
+/// present, nulls included. Serde's own serialization omits null optional
+/// keys, so the MCP response value is assembled explicitly to keep the
+/// Python-visible payload shape identical.
+fn guideline_payload(guideline: &CurationGuideline) -> Value {
+    let mut payload = Map::new();
+    payload.insert("version".to_owned(), json!(guideline.version));
+    payload.insert(
+        "workspace_id".to_owned(),
+        Value::String(guideline.workspace_id.clone()),
+    );
+    payload.insert(
+        "guideline".to_owned(),
+        Value::String(guideline.guideline.clone()),
+    );
+    payload.insert(
+        "extraction_guideline".to_owned(),
+        guideline
+            .extraction_guideline
+            .as_deref()
+            .map_or(Value::Null, |text| Value::String(text.to_owned())),
+    );
+    payload.insert(
+        "curation_guideline".to_owned(),
+        guideline
+            .curation_guideline
+            .as_deref()
+            .map_or(Value::Null, |text| Value::String(text.to_owned())),
+    );
+    payload.insert(
+        "orientation_hints".to_owned(),
+        match guideline.orientation_hints.as_ref() {
+            Some(hints) => json!({
+                "salience": hints
+                    .salience
+                    .iter()
+                    .map(|item| Value::String(item.clone()))
+                    .collect::<Vec<Value>>(),
+                "demote": hints
+                    .demote
+                    .iter()
+                    .map(|item| Value::String(item.clone()))
+                    .collect::<Vec<Value>>(),
+            }),
+            None => Value::Null,
+        },
+    );
+    payload.insert(
+        "guideline_digest".to_owned(),
+        Value::String(guideline.guideline_digest.clone()),
+    );
+    payload.insert("updated_at_ms".to_owned(), json!(guideline.updated_at_ms));
+    Value::Object(payload)
+}
+
+/// Current wall-clock time in milliseconds (mirrors Python
+/// ``build_curation_guideline``'s ``int(time.time() * 1000)`` default).
+fn now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| duration.as_millis() as i64)
 }
 
 fn opt_usize(arguments: &Value, name: &str) -> Option<usize> {
@@ -269,6 +359,11 @@ pub struct InMemoryMcpGateway {
     auth_required: bool,
     identity: Mutex<Option<crate::configuration::identity::LlmWikiIdentity>>,
     store_path: Option<PathBuf>,
+    /// Workspace curation guideline store (mirrors the Python gateway's
+    /// ``curation_guideline_store`` attribute consumed by
+    /// ``AgentCurationToolsMixin.curation_guideline``); ``None`` makes the
+    /// ``curation_guideline`` tool fail closed.
+    curation_store: Option<Arc<CurationGuidelineStore>>,
     llm_client: Option<Arc<dyn LlmClient>>,
 }
 
@@ -284,6 +379,7 @@ impl InMemoryMcpGateway {
             auth_required: false,
             identity: Mutex::new(None),
             store_path: None,
+            curation_store: None,
             llm_client: None,
         }
     }
@@ -305,6 +401,15 @@ impl InMemoryMcpGateway {
 
     pub fn with_auth(mut self, required: bool) -> Self {
         self.auth_required = required;
+        self
+    }
+
+    /// Attach the workspace curation guideline store (mirrors the Python
+    /// gateway wiring of ``AgentCurationToolsMixin.curation_guideline_store``).
+    /// Without a store the ``curation_guideline`` tool fails closed, exactly
+    /// as the Python tool does.
+    pub fn with_curation_store(mut self, store: CurationGuidelineStore) -> Self {
+        self.curation_store = Some(Arc::new(store));
         self
     }
 
@@ -373,6 +478,7 @@ impl InMemoryMcpGateway {
             auth_required: false,
             identity: Mutex::new(None),
             store_path: None,
+            curation_store: None,
             llm_client: Some(llm_client),
         }
     }
@@ -391,6 +497,7 @@ impl InMemoryMcpGateway {
             auth_required: false,
             identity: Mutex::new(None),
             store_path: None,
+            curation_store: None,
             llm_client: Some(llm_client),
         }
     }
@@ -987,6 +1094,126 @@ impl InMemoryMcpGateway {
                     "confirmed": confirmed,
                     "status": interaction.get("status").cloned().unwrap_or(Value::Null),
                 }))
+            }
+            // Mirrors Python AgentCurationToolsMixin.curation_guideline
+            // (src/kogwistar_llm_wiki/agent/curation_tools.py): get/set/clear
+            // over the workspace guideline store. The guideline stays advisory;
+            // it is never used for validation or authorization.
+            "curation_guideline" => {
+                let store = self.curation_store.as_ref().ok_or_else(|| {
+                    McpServerError::Gateway(
+                        "curation_guideline requires a configured curation guideline store"
+                            .to_owned(),
+                    )
+                })?;
+                let requested_workspace = req_str(arguments, "workspace_id")?;
+                let workspace_id = requested_workspace.trim();
+                if workspace_id.is_empty() {
+                    return Err(McpServerError::Gateway(
+                        "curation_guideline requires workspace_id".to_owned(),
+                    ));
+                }
+                let operation = opt_str(arguments, "operation")
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| "get".to_owned());
+                let current = store.read(workspace_id);
+                match operation.as_str() {
+                    "get" => Ok(json!({
+                        "operation": "get",
+                        "workspace_id": workspace_id,
+                        "present": current.is_some(),
+                        "guideline": current.as_ref().map_or(Value::Null, guideline_payload),
+                    })),
+                    "clear" => {
+                        let present_before = current.is_some();
+                        store.clear(workspace_id).map_err(|error| {
+                            McpServerError::Gateway(format!(
+                                "curation_guideline clear failed: {error}"
+                            ))
+                        })?;
+                        Ok(json!({
+                            "operation": "clear",
+                            "workspace_id": workspace_id,
+                            "present_before": present_before,
+                            "guideline": Value::Null,
+                        }))
+                    }
+                    "set" => {
+                        let guideline = match arguments.get("guideline") {
+                            Some(Value::String(text)) => text.as_str(),
+                            Some(Value::Null) | None => "",
+                            Some(_) => {
+                                return Err(McpServerError::Gateway(
+                                    "curation_guideline guideline must be a string".to_owned(),
+                                ))
+                            }
+                        };
+                        if guideline.trim().is_empty() {
+                            return Err(McpServerError::Gateway(
+                                "curation_guideline set requires a non-blank guideline".to_owned(),
+                            ));
+                        }
+                        let extraction = opt_str(arguments, "extraction_guideline");
+                        let curation = opt_str(arguments, "curation_guideline");
+                        let salience = hint_words(arguments.get("salience"), "salience")?;
+                        let demote = hint_words(arguments.get("demote"), "demote")?;
+                        let hints = if salience.is_empty() && demote.is_empty() {
+                            None
+                        } else {
+                            Some(OrientationHints { salience, demote })
+                        };
+                        let version = match arguments.get("version") {
+                            Some(Value::Null) | None => 1,
+                            Some(Value::Number(number)) => {
+                                let value = number
+                                    .as_u64()
+                                    .or_else(|| number.as_f64().map(|value| value as u64))
+                                    .ok_or_else(|| {
+                                        McpServerError::Gateway(
+                                            "curation_guideline version must be an integer"
+                                                .to_owned(),
+                                        )
+                                    })?;
+                                if value < 1 || value > u32::MAX as u64 {
+                                    return Err(McpServerError::Gateway(
+                                        "curation_guideline version must be between 1 and 4294967295"
+                                            .to_owned(),
+                                    ));
+                                }
+                                value as u32
+                            }
+                            Some(_) => {
+                                return Err(McpServerError::Gateway(
+                                    "curation_guideline version must be an integer".to_owned(),
+                                ))
+                            }
+                        };
+                        let present_before = current.is_some();
+                        let built = build_curation_guideline(
+                            workspace_id,
+                            guideline,
+                            extraction.as_deref(),
+                            curation.as_deref(),
+                            hints,
+                            version,
+                            now_ms(),
+                        );
+                        store.write(&built).map_err(|error| {
+                            McpServerError::Gateway(format!(
+                                "curation_guideline write failed: {error}"
+                            ))
+                        })?;
+                        Ok(json!({
+                            "operation": "set",
+                            "workspace_id": workspace_id,
+                            "present_before": present_before,
+                            "guideline": guideline_payload(&built),
+                        }))
+                    }
+                    other => Err(McpServerError::Gateway(format!(
+                        "unknown curation_guideline operation: {other}"
+                    ))),
+                }
             }
             _ => Err(McpServerError::Gateway(format!("unsupported tool: {name}"))),
         };

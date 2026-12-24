@@ -83,9 +83,7 @@ class TestInteropMcpContainer:
                 assert response["payload"]["result"]["protocolVersion"] == protocol_version
                 assert response["headers"].get("mcp-session-id")
 
-    def test_rust_tool_surface_is_a_python_subset_except_curation_guideline(
-        self, interop_containers
-    ):
+    def test_both_runtimes_expose_the_same_tool_surface(self, interop_containers):
         tool_names: dict[str, list[str]] = {}
         for label in ("python", "rust"):
             client = McpHttpClient(interop_containers[label])
@@ -93,14 +91,9 @@ class TestInteropMcpContainer:
             response = client.list_tools()
             tools = response["payload"]["result"]["tools"]
             tool_names[label] = sorted(tool["name"] for tool in tools)
-        # The curation-guideline write path is Python-only until the Rust
-        # live prompt seam lands; the Rust surface stays a strict subset.
-        assert len(tool_names["rust"]) == 18
         assert len(tool_names["python"]) == 19
-        assert set(tool_names["python"]) - set(tool_names["rust"]) == {
-            "curation_guideline"
-        }
-        assert set(tool_names["rust"]) <= set(tool_names["python"])
+        assert len(tool_names["rust"]) == 19
+        assert tool_names["python"] == tool_names["rust"]
 
     def test_seam_payload_and_trace_contract_match(self, interop_containers):
         payloads: dict[str, dict[str, Any]] = {}

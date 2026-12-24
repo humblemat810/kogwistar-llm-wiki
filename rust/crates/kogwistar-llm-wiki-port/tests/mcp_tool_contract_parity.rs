@@ -9,9 +9,9 @@ use kogwistar_llm_wiki_port::mcp_server::{dispatch, tool_specs};
 /// schema with a matching name, non-empty description, and an object
 /// inputSchema with additionalProperties: false.
 #[test]
-fn all_18_tools_have_schema_description_and_object_input_schema() {
+fn all_19_tools_have_schema_description_and_object_input_schema() {
     let specs = tool_specs().expect("tool specs parse");
-    assert_eq!(specs.len(), 18, "must match Python 18-tool surface");
+    assert_eq!(specs.len(), 19, "must match Python 19-tool surface");
     for spec in &specs {
         assert!(!spec.name.is_empty(), "tool name must not be empty");
         assert!(
@@ -54,7 +54,14 @@ fn every_declared_tool_has_scope_classification() {
 /// Each supported tool dispatches without a Python runtime.
 #[test]
 fn every_supported_tool_dispatches_without_python() {
-    let gateway = InMemoryMcpGateway::new(InMemoryCliRuntime::default());
+    // The curation_guideline tool requires a guideline store, so this
+    // dispatch sweep runs against a temp-dir-backed store.
+    let curation_dir = tempfile::TempDir::new().expect("tempdir");
+    let gateway = InMemoryMcpGateway::new(InMemoryCliRuntime::default()).with_curation_store(
+        kogwistar_llm_wiki_port::curation_guideline::CurationGuidelineStore::new(
+            curation_dir.path(),
+        ),
+    );
     gateway.register_multimodal_source_map(json!({
         "workspace_id": "ws", "source_namespace": "ws", "source_id": "source-1", "source_revision_id": "source-1@rev-1",
         "raw_text": "a rabbit in a lecture", "source_digest": format!("{:x}", Sha256::digest(b"a rabbit in a lecture"))
@@ -66,6 +73,9 @@ fn every_supported_tool_dispatches_without_python() {
         let mut arguments = minimal_arguments(&spec.name);
         if spec.name == "confirm" {
             arguments["interaction_id"] = json!(interaction_id.as_deref().unwrap_or("missing"));
+        }
+        if spec.name == "curation_guideline" {
+            arguments["operation"] = json!("get");
         }
         let result = dispatch(&spec.name, &arguments, &gateway);
         let value = match result {
@@ -198,6 +208,7 @@ fn minimal_arguments(tool: &str) -> Value {
         "multimodal_status" => json!({"workspace_id": "ws"}),
         "propose" => json!({"workspace_id": "ws", "request": {}, "proposal": {}}),
         "confirm" => json!({"workspace_id": "ws", "interaction_id": "i1", "confirmed": true}),
+        "curation_guideline" => json!({"workspace_id": "ws"}),
         _ => json!({}),
     }
 }

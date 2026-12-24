@@ -362,9 +362,16 @@ fn unknown_tool_is_rejected() {
 }
 
 #[test]
-fn all_18_mcp_tools_are_dispatched_through_runtime() {
+fn all_19_mcp_tools_are_dispatched_through_runtime() {
     let runtime = InMemoryCliRuntime::default();
-    let gateway = InMemoryMcpGateway::new(runtime);
+    // The curation_guideline tool requires a guideline store, so this
+    // dispatch sweep runs against a temp-dir-backed store.
+    let curation_dir = tempfile::TempDir::new().expect("tempdir");
+    let gateway = InMemoryMcpGateway::new(runtime).with_curation_store(
+        kogwistar_llm_wiki_port::curation_guideline::CurationGuidelineStore::new(
+            curation_dir.path(),
+        ),
+    );
     gateway.register_multimodal_source_map(json!({
         "workspace_id": "ws", "source_namespace": "ws", "source_id": "source-1", "source_revision_id": "source-1@rev-1",
         "raw_text": "a rabbit in a lecture", "source_digest": format!("{:x}", Sha256::digest(b"a rabbit in a lecture"))
@@ -372,8 +379,8 @@ fn all_18_mcp_tools_are_dispatched_through_runtime() {
     let specs = kogwistar_llm_wiki_port::mcp_server::tool_specs().unwrap();
     assert_eq!(
         specs.len(),
-        18,
-        "MCP tool specs must define exactly 18 tools"
+        19,
+        "MCP tool specs must define exactly 19 tools"
     );
     let names: Vec<_> = specs.iter().map(|s| s.name.as_str()).collect();
     let mut interaction_id = None;
@@ -396,6 +403,7 @@ fn all_18_mcp_tools_are_dispatched_through_runtime() {
         "multimodal_status",
         "propose",
         "confirm",
+        "curation_guideline",
     ] {
         assert!(names.contains(&name), "tool {name} missing from MCP specs");
         let args = if name == "memory_capture" {
