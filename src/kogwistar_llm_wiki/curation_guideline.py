@@ -38,6 +38,7 @@ __all__ = [
     "build_curation_guideline",
     "compute_guideline_digest",
     "render_guidance_block",
+    "resolve_guidance_block",
 ]
 
 _NAME_UNSAFE = re.compile(r"[^A-Za-z0-9._-]")
@@ -158,6 +159,26 @@ class PromptGuidance(Protocol):
     """
 
     def curation_guideline(self, workspace_id: str) -> CurationGuideline | None: ...
+
+
+def resolve_guidance_block(
+    guidance: PromptGuidance | None, workspace_id: str
+) -> str | None:
+    """Resolve and render the advisory guidance block for ``workspace_id``.
+
+    Prompt-build sites use this helper so guideline resolution never becomes a
+    hard dependency of a prompt path: a missing resolver, an empty workspace
+    id, a resolver exception, or an absent guideline all degrade to ``None``
+    (ADR never-validate rule: guidance never becomes a hard dependency).
+    """
+
+    if guidance is None or not workspace_id:
+        return None
+    try:
+        guideline = guidance.curation_guideline(workspace_id)
+    except Exception:
+        return None
+    return render_guidance_block(guideline)
 
 
 class CurationGuidelineStore:

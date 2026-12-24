@@ -12,6 +12,7 @@ from kogwistar.runtime.resolvers import MappingStepResolver
 from kogwistar.runtime.runtime import WorkflowRuntime
 
 from .configuration.workspace import WorkspaceNamespaces
+from .curation_guideline import PromptGuidance
 from .disambiguation.contact_book import (
     ContactScanObservationProvider,
     compose_contact_scan_observation_providers,
@@ -135,6 +136,7 @@ class MaintenanceWorker(
         contact_observation_providers: Mapping[str, ContactScanObservationProvider]
         | None = None,
         contact_stream_authorizer: AuthorizeContactStream | None = None,
+        prompt_guidance: PromptGuidance | None = None,
     ) -> None:
         """
         Initialize the MaintenanceWorker.
@@ -176,7 +178,7 @@ class MaintenanceWorker(
         self.layered_parser = layered_parser or self._expand_durable_parse_frontier
         self._uses_default_observation_critic = observation_critic is None
         self.observation_critic = observation_critic or build_observation_critic(
-            self.provider_settings
+            self.provider_settings, prompt_guidance=prompt_guidance
         )
         self.context_limit_sink = context_limit_sink
         self.crosslink_proposer = crosslink_proposer
@@ -193,6 +195,10 @@ class MaintenanceWorker(
         else:
             self.contact_observation_provider = contact_observation_provider
         self.contact_stream_authorizer = contact_stream_authorizer
+        # ADR step 2 advisory curation guideline resolver (soft prompt layer).
+        # None keeps every prompt byte-identical; the daemon passes a
+        # per-workspace CurationGuidelineStore when a data dir is configured.
+        self.prompt_guidance = prompt_guidance
         self.telemetry = LlmWikiTelemetry.from_environment()
         self.strategy_registry = build_default_maintenance_strategy_registry()
         self.resolver = MappingStepResolver()
@@ -215,7 +221,9 @@ class MaintenanceWorker(
 
         self.provider_settings = provider_settings
         if self._uses_default_observation_critic:
-            self.observation_critic = build_observation_critic(provider_settings)
+            self.observation_critic = build_observation_critic(
+                provider_settings, prompt_guidance=getattr(self, "prompt_guidance", None)
+            )
 
     def close(self) -> None:
         """Close runtime observers before the owning engine bundle is closed."""

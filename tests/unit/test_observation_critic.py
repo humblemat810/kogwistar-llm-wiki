@@ -191,14 +191,15 @@ def test_critic_disables_adapter_retries_independent_of_provider(monkeypatch) ->
 def test_provider_change_rebuilds_default_critic_but_preserves_injected_critic(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    built_for: list[object] = []
+    built_for: list[tuple[object, dict[str, object]]] = []
 
-    def replacement_critic(*_args: object) -> dict[str, object]:
+    def replacement_critic(*_args: object, **_kwargs: object) -> dict[str, object]:
         return {"status": "succeeded", "findings": []}
 
     monkeypatch.setattr(
         "kogwistar_llm_wiki.worker.build_observation_critic",
-        lambda settings: built_for.append(settings) or replacement_critic,
+        lambda settings, **kwargs: built_for.append((settings, kwargs))
+        or replacement_critic,
     )
     provider_settings = SimpleNamespace(parser=object())
 
@@ -206,7 +207,7 @@ def test_provider_change_rebuilds_default_critic_but_preserves_injected_critic(
     MaintenanceWorker.set_provider_settings(default_worker, provider_settings)
     assert default_worker.provider_settings is provider_settings
     assert default_worker.observation_critic is replacement_critic
-    assert built_for == [provider_settings]
+    assert built_for == [(provider_settings, {"prompt_guidance": None})]
 
     def custom_critic(*_args: object) -> dict[str, object]:
         return {"status": "succeeded", "findings": []}
