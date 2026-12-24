@@ -1,8 +1,14 @@
+//! Maintenance strategy routing contract.
+//!
+//! Mirrors Python ``src/kogwistar_llm_wiki/maintenance/maintenance_strategies.py``
+//! (``MaintenanceStrategyRegistry`` order and kind sets). Behavior stays
+//! Python-owned; see ``doc/adr_self_compaction_maintenance.md``.
+
 use serde::Serialize;
 
 use crate::maintenance_policy::{
-    normalize_maintenance_kind, EXECUTION_WISDOM_KINDS, GRAPH_PATCH_APPLY_KINDS,
-    GRAPH_PATCH_PROPOSAL_KINDS,
+    normalize_maintenance_kind, COMPACTION_MAINTENANCE_KINDS, EXECUTION_WISDOM_KINDS,
+    GRAPH_PATCH_APPLY_KINDS, GRAPH_PATCH_PROPOSAL_KINDS,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -13,6 +19,8 @@ pub enum MaintenanceStrategyKind {
     MaintenanceObservation,
     ContactDisambiguationScan,
     CrosslinkLifecycle,
+    /// Mirrors Python ``CompactionMaintenanceStrategy`` ("knowledge_compaction").
+    KnowledgeCompaction,
     DocumentParse,
     DocumentExpandParseChildren,
     GraphPatchProposal,
@@ -28,6 +36,7 @@ impl MaintenanceStrategyKind {
             Self::MaintenanceObservation => "maintenance_observation",
             Self::ContactDisambiguationScan => "contact_disambiguation_scan",
             Self::CrosslinkLifecycle => "crosslink_lifecycle",
+            Self::KnowledgeCompaction => "knowledge_compaction",
             Self::DocumentParse => "document_parse",
             Self::DocumentExpandParseChildren => "document_expand_parse_children",
             Self::GraphPatchProposal => "graph_patch_proposal",
@@ -60,6 +69,11 @@ pub fn maintenance_strategy_kind(maintenance_kind: Option<&str>) -> MaintenanceS
     .contains(&normalized.as_str())
     {
         return MaintenanceStrategyKind::CrosslinkLifecycle;
+    }
+    // Mirrors Python registry order: compaction resolves before document
+    // parse and the runtime-workflow fallback.
+    if COMPACTION_MAINTENANCE_KINDS.contains(&normalized.as_str()) {
+        return MaintenanceStrategyKind::KnowledgeCompaction;
     }
     if normalized == "document_parse_graph" {
         return MaintenanceStrategyKind::DocumentParse;

@@ -20,6 +20,7 @@ from .maintenance_guards import MaintenanceGuardDecision
 from .maintenance_policy import (
     GRAPH_PATCH_APPLY_KINDS,
     GRAPH_PATCH_PROPOSAL_KINDS,
+    COMPACTION_MAINTENANCE_KINDS,
     is_execution_wisdom_kind,
     normalize_maintenance_kind,
 )
@@ -87,6 +88,28 @@ class CrosslinkProposer(Protocol):
 
 class CrosslinkCritic(Protocol):
     """Critique proposed cross-links before any patch is applied."""
+
+    def __call__(
+        self,
+        proposal: Mapping[str, object],
+        ctx: MaintenanceJobExecutionContext,
+        /,
+    ) -> Mapping[str, object]: ...
+
+
+class CompactionProposer(Protocol):
+    """Draft one condensed summary proposal for a detected duplicate cluster."""
+
+    def __call__(
+        self,
+        evidence: Mapping[str, object],
+        ctx: MaintenanceJobExecutionContext,
+        /,
+    ) -> Mapping[str, object]: ...
+
+
+class CompactionCritic(Protocol):
+    """Approve or reject a compaction proposal before any graph mutation."""
 
     def __call__(
         self,
@@ -178,6 +201,8 @@ class MaintenanceWorkerLike(Protocol):
     def _handle_review_maintenance_subject(self, ctx: MaintenanceJobExecutionContext) -> None: ...
 
     def _handle_crosslink_maintenance_strategy(self, ctx: MaintenanceJobExecutionContext) -> None: ...
+
+    def _handle_compaction_maintenance_strategy(self, ctx: MaintenanceJobExecutionContext) -> None: ...
 
     def _handle_document_parse_strategy(self, ctx: MaintenanceJobExecutionContext) -> None: ...
 
@@ -311,6 +336,16 @@ class CrosslinkMaintenanceStrategy:
         worker._handle_crosslink_maintenance_strategy(ctx)
 
 
+class CompactionMaintenanceStrategy:
+    name = "knowledge_compaction"
+
+    def can_handle(self, maintenance_kind: str) -> bool:
+        return normalize_maintenance_kind(maintenance_kind) in COMPACTION_MAINTENANCE_KINDS
+
+    def handle(self, worker: MaintenanceWorkerLike, ctx: MaintenanceJobExecutionContext) -> None:
+        worker._handle_compaction_maintenance_strategy(ctx)
+
+
 class RuntimeWorkflowMaintenanceStrategy:
     name = "runtime_workflow"
 
@@ -352,6 +387,7 @@ def build_default_maintenance_strategy_registry() -> MaintenanceStrategyRegistry
             MaintenanceObservationStrategy(),
             ContactDisambiguationScanStrategy(),
             CrosslinkMaintenanceStrategy(),
+            CompactionMaintenanceStrategy(),
             DocumentParseMaintenanceStrategy(),
             DocumentExpandParseChildrenMaintenanceStrategy(),
             GraphPatchProposalMaintenanceStrategy(),
