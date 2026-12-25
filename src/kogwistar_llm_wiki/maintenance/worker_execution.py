@@ -33,6 +33,12 @@ from ..maintenance import (
     MaintenanceJobExecutionContext,
     workflow_id_for_maintenance_kind,
 )
+from ..maintenance.compaction import (
+    CompactionCritique,
+    CompactionProposal,
+    run_compaction_cycle,
+)
+from ..maintenance.maintenance_control import COMPACTION_SUPERSEDE_MODES
 from ..maintenance.crosslink_context import (
     CrosslinkContextBudget,
     pack_crosslink_context,
@@ -1213,6 +1219,195 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
                     workspace_id=ctx.workspace_id,
                     maintenance_kind=ctx.maintenance_kind,
                 )
+
+    def _handle_compaction_maintenance_strategy(self, ctx: MaintenanceJobExecutionContext) -> None:
+        """Apply critic-gated compaction clusters; application is append-only.
+
+        Each detected cluster rides in the job payload. The proposer drafts a
+        summary, the critic gates it, and ``run_compaction_cycle`` writes one
+        summary node plus ``compacted_into`` lineage while superseding or
+        tombstoning sources. A rejected critic never mutates the graph.
+        """
+
+        try:
+            raw_clusters = ctx.payload.get("compaction_clusters")
+            clusters = (
+                [dict(item) for item in raw_clusters if isinstance(item, Mapping)]
+                if isinstance(raw_clusters, list)
+                else []
+            )
+            if not clusters:
+                raise ValueError("compaction job requires compaction_clusters evidence")
+            supersede_mode = str(ctx.payload.get("supersede_mode") or "supersede").strip()
+            if supersede_mode not in COMPACTION_SUPERSEDE_MODES:
+                raise ValueError(
+                    f"unknown compaction supersede_mode {supersede_mode!r}"
+                )
+            guidance_stamp = resolve_guidance_stamp(
+                getattr(self, "prompt_guidance", None), ctx.workspace_id
+            )
+            namespace = WorkspaceNamespaces(ctx.workspace_id).curated_kg_space
+            applied = 0
+            rejected = 0
+            with _temporary_namespace(self.engines.kg, namespace):
+                for cluster in clusters:
+                    evidence: dict[str, object] = {
+                        "cluster": cluster,
+                        "workspace_id": ctx.workspace_id,
+                    }
+                    proposal = self._invoke_compaction_proposer(evidence, ctx)
+                    if isinstance(proposal, Mapping):
+                        proposal = CompactionProposal.model_validate(dict(proposal))
+                    outcome = run_compaction_cycle(
+                        engine=self.engines.kg,
+                        namespace=namespace,
+                        workspace_id=ctx.workspace_id,
+                        proposal=proposal,
+                        critic=lambda item: self._invoke_compaction_critic(
+                            item.model_dump(mode="json"), ctx
+                        ),
+                        supersede_mode=supersede_mode,
+                        guidance_stamp=guidance_stamp,
+                        on_provider_call=lambda reason: (
+                            self._reserve_crosslink_provider_call(ctx, reason)
+                        ),
+                        enforce_interval=lambda: self._enforce_provider_call_interval(ctx),
+                    )
+                    if outcome.status == "applied":
+                        applied += 1
+                    else:
+                        rejected += 1
+                    self._emit_trace(
+                        "maintenance_compaction_cycle",
+                        workspace_id=ctx.workspace_id,
+                        job_id=ctx.job_id,
+                        status=outcome.status,
+                        summary_node_id=outcome.summary_node_id,
+                        superseded_count=len(outcome.superseded_ids),
+                        lineage_edge_count=len(outcome.lineage_edge_ids),
+                        reason=outcome.reason,
+                    )
+            self._emit_trace(
+                "maintenance_compaction_completed",
+                workspace_id=ctx.workspace_id,
+                job_id=ctx.job_id,
+                cluster_count=len(clusters),
+                applied_count=applied,
+                rejected_count=rejected,
+            )
+            if ctx.job_id:
+                self._acknowledge_job(ctx)
+        except Exception as exc:
+            if self._claim_lost.is_set():
+                self._emit_stale_claim_discarded(ctx, reason="claim_lost_during_compaction")
+                return
+            self._emit_trace(
+                "maintenance_compaction_failed",
+                workspace_id=ctx.workspace_id,
+                job_id=ctx.job_id,
+                error_type=type(exc).__name__,
+                error=str(exc),
+            )
+            if ctx.job_id:
+                self._retry_or_fail_maintenance_job(
+                    ctx.job,
+                    exc,
+                    workspace_id=ctx.workspace_id,
+                    maintenance_kind=ctx.maintenance_kind,
+                )
+
+    def _invoke_compaction_proposer(
+        self, evidence: Mapping[str, object], ctx: MaintenanceJobExecutionContext
+    ) -> object:
+        """Invoke the injected proposer callback or the structured LLM path."""
+
+        callback = getattr(self, "compaction_proposer", None)
+        if callable(callback):
+            try:
+                return callback(evidence, ctx)
+            finally:
+                self._enforce_provider_call_interval(ctx)
+        from kg_doc_parser.workflow_ingest import build_chat_model_for_role
+
+        usage_callback = self._reserve_crosslink_provider_call(ctx, "compaction_proposal")
+        model = build_chat_model_for_role("parser", self.provider_settings)
+        structured = cast(
+            StructuredOutputRunnable[CompactionProposal],
+            model.with_structured_output(CompactionProposal),
+        )
+        system_prompt = (
+            "You propose one condensed summary node for a detected near-duplicate "
+            "knowledge cluster. Summarize only what the supplied source nodes "
+            "support; never invent facts, and preserve every source identifier."
+        )
+        guidance_block = self._resolve_curation_guidance_block(ctx.workspace_id)
+        if guidance_block is not None:
+            system_prompt = f"{system_prompt}\n{guidance_block}"
+        try:
+            result = structured.invoke([
+                ("system", system_prompt),
+                ("human", json.dumps(
+                    {"cluster": evidence.get("cluster")},
+                    ensure_ascii=False,
+                    sort_keys=True,
+                )),
+            ], config={"callbacks": [usage_callback]})
+        finally:
+            # Rate limiting: enforce after the provider call, including failures.
+            self._enforce_provider_call_interval(ctx)
+        return self._parsed_compaction_result(result, "compaction proposer")
+
+    def _invoke_compaction_critic(
+        self, proposal: Mapping[str, object], ctx: MaintenanceJobExecutionContext
+    ) -> object:
+        """Invoke the injected critic callback or the structured LLM path.
+
+        Pacing and the provider-call ledger for the critic are owned by
+        ``run_compaction_cycle``'s ``on_provider_call``/``enforce_interval``
+        hooks, so this helper only performs the invocation.
+        """
+
+        callback = getattr(self, "compaction_critic", None)
+        if callable(callback):
+            return callback(proposal, ctx)
+        from kg_doc_parser.workflow_ingest import build_chat_model_for_role
+
+        model = build_chat_model_for_role("parser", self.provider_settings)
+        structured = cast(
+            StructuredOutputRunnable[CompactionCritique],
+            model.with_structured_output(CompactionCritique),
+        )
+        system_prompt = (
+            "Independently review this compaction proposal. Approve only when "
+            "the summary is faithful to the cited source nodes and the merge "
+            "loses no provenance-critical detail. Otherwise reject with a reason."
+        )
+        guidance_block = self._resolve_curation_guidance_block(ctx.workspace_id)
+        if guidance_block is not None:
+            system_prompt = f"{system_prompt}\n{guidance_block}"
+        result = structured.invoke([
+            ("system", system_prompt),
+            ("human", json.dumps(
+                {"proposal": dict(proposal)},
+                ensure_ascii=False,
+                sort_keys=True,
+            )),
+        ])
+        return self._parsed_compaction_result(result, "compaction critic")
+
+    @staticmethod
+    def _parsed_compaction_result(result: object, actor: str) -> object:
+        parsed = (
+            result.get("parsed")
+            if isinstance(result, Mapping) and "parsed" in result
+            else result
+        )
+        dumped = _model_dump_mapping(parsed)
+        if dumped is not None:
+            return dumped
+        if isinstance(parsed, Mapping):
+            return parsed
+        raise TypeError(f"{actor} returned an invalid structured result")
 
     def _build_crosslink_candidate_patch(self, ctx: MaintenanceJobExecutionContext) -> MaintenancePatch:
         candidate = ctx.payload.get("crosslink_candidate")

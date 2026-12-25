@@ -24,6 +24,7 @@ JOB_KIND_INTENTS: dict[str, MaintenanceIntent] = {
     "document_revalidate_crosslinks": MaintenanceIntent.DERIVE_CROSSLINK_CANDIDATE,
     "document_retract_crosslinks": MaintenanceIntent.RETRACT_CROSSLINK,
     "document_detect_conflicts": MaintenanceIntent.REQUEST_REVIEW,
+    "knowledge_compaction": MaintenanceIntent.DERIVE_SUMMARY,
     "entity_merge_candidate": MaintenanceIntent.REQUEST_REVIEW,
     "entity_disambiguation_scan": MaintenanceIntent.REQUEST_REVIEW,
     "entity_disambiguation_reconcile": MaintenanceIntent.REQUEST_REVIEW,

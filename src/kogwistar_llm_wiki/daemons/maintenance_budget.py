@@ -406,7 +406,7 @@ class MaintenanceBudgetMixin:
             (node for node in nodes if node.safe_get_id()),
             key=lambda node: str(node.metadata.get("updated_at_ms", "")),
             reverse=True,
-        )[:6]
+        )[: state.background_recent_interest_count]
         explored, strategy = select_embedding_exploration(
             nodes,
             dimension=next(
@@ -418,7 +418,7 @@ class MaintenanceBudgetMixin:
                 1,
             ),
             cycle_seed=cycle_seed,
-            max_candidates=6,
+            max_candidates=state.background_exploration_count,
             excluded_ids={str(node.safe_get_id()) for node in recent}
             | set(getattr(self, "_recent_background_ids", set())),
         )

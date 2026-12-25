@@ -10,6 +10,7 @@ from kogwistar.runtime.models import WorkflowDesignArtifact, WorkflowEdge, Workf
 
 from .maintenance_policy import (
     CROSSLINK_GROUP_WORKFLOW_ID,
+    COMPACTION_WORKFLOW_ID,
     DERIVED_KNOWLEDGE_WORKFLOW_ID,
     EXECUTION_WISDOM_WORKFLOW_ID,
     GRAPH_PATCH_APPLY_WORKFLOW_ID,
@@ -385,6 +386,89 @@ def build_crosslink_group_design(
         workflow_id=workflow_id,
         workflow_version="v1",
         start_node_id=ids["select"],
+        nodes=nodes,
+        edges=edges,
+    )
+
+
+def build_compaction_design(
+    workflow_id: str = COMPACTION_WORKFLOW_ID,
+) -> WorkflowDesignArtifact:
+    """Graph-native lifecycle map for knowledge-level self-compaction.
+
+    The design models the compaction cluster as a hyperedge group node: one
+    group node stands for the set of source nodes condensed into a single
+    summary node. Core ``WorkflowEdge`` is binary, so the n-to-1 grouping is
+    expressed with ``hyperedge_group`` metadata plus ``compacted_into``
+    transitions instead of a new core primitive.
+    """
+    stages = (
+        ("detect", "Detect Compaction Candidates", "Scan recent activity and context pressure for compaction triggers."),
+        ("select", "Select Bounded Clusters", "Pick at most the configured number of similar-node clusters."),
+        ("evidence", "Assemble Source Evidence", "Resolve active source nodes and their bounded neighborhoods."),
+        ("propose", "Propose Compaction", "Draft one condensed summary node for each approved cluster."),
+        ("critic", "Critic Review", "Review the proposal independently; never mutate on rejection."),
+        ("apply", "Apply Compaction", "Write the summary node and supersede or tombstone the sources."),
+        ("outcome", "Record Outcome", "Record applied, rejected, or skipped outcome with provenance stamps."),
+        ("group", "Compaction Cluster Group", "Hyperedge group standing for the compacted source-node set."),
+        ("summary", "Compacted Summary", "The condensed summary node produced for the cluster."),
+        ("continue", "Continue Exploration", "Continue bounded maintenance independently of compaction."),
+    )
+    nodes: list[WorkflowNode] = []
+    for index, (key, label, summary) in enumerate(stages):
+        metadata: dict[str, object] = {
+            "entity_type": "workflow_node",
+            "workflow_id": workflow_id,
+            "wf_op": f"compaction_{key}",
+            "default_context_window": 4000,
+        }
+        if index == 0:
+            metadata["wf_start"] = True
+        if key == "group":
+            metadata["hyperedge_group"] = True
+            metadata["hyperedge_label"] = "compaction_cluster"
+        if key == "continue":
+            metadata["wf_terminal"] = True
+        nodes.append(_workflow_node(
+            id=str(stable_id("wf_node", workflow_id, key)),
+            label=label,
+            type="entity",
+            summary=summary,
+            mentions=_dummy_grounding(),
+            metadata=metadata,
+        ))
+    ids = {key: str(stable_id("wf_node", workflow_id, key)) for key, _, _ in stages}
+    transitions = (
+        ("detect", "select", "trigger_found"),
+        ("select", "evidence", "clusters_selected"),
+        ("evidence", "propose", "evidence_ready"),
+        ("evidence", "continue", "no_active_source"),
+        ("propose", "critic", "proposal_draft_ready"),
+        ("propose", "continue", "no_candidate"),
+        ("critic", "apply", "critic_approved"),
+        ("critic", "continue", "critic_rejected"),
+        ("apply", "outcome", "summary_persisted"),
+        ("apply", "continue", "apply_failed"),
+        ("outcome", "continue", "cluster_finished"),
+        ("evidence", "group", "groups_sources"),
+        ("group", "summary", "compacted_into"),
+        ("apply", "summary", "writes_summary"),
+    )
+    edges = [
+        _workflow_edge(
+            workflow_id,
+            edge_key=f"{source}_{target}_{label}",
+            source_id=ids[source],
+            target_id=ids[target],
+            label=label,
+            summary=f"Compaction lifecycle: {label.replace('_', ' ')}.",
+        )
+        for source, target, label in transitions
+    ]
+    return WorkflowDesignArtifact(
+        workflow_id=workflow_id,
+        workflow_version="v1",
+        start_node_id=ids["detect"],
         nodes=nodes,
         edges=edges,
     )

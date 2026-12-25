@@ -1,3 +1,8 @@
+//! Job-kind intent lowering.
+//!
+//! Mirrors Python ``src/kogwistar_llm_wiki/maintenance/maintenance_job_lowering.py``
+//! (``JOB_KIND_INTENTS`` / ``maintenance_intent_for_job_kind``).
+
 use crate::ids::stable_id;
 use crate::maintenance_patches::{
     MaintenanceOperationKind, MaintenancePatch, MaintenancePatchOperation, MaintenanceScope,
@@ -14,6 +19,8 @@ pub fn maintenance_intent_for_job_kind(maintenance_kind: Option<&str>) -> Mainte
         "document_reparse_region" => MaintenanceIntent::SplitNode,
         "document_correct_parse_children" => MaintenanceIntent::CorrectFact,
         "document_summarize_units" => MaintenanceIntent::DeriveSummary,
+        // Mirrors Python ``JOB_KIND_INTENTS["knowledge_compaction"]``.
+        "knowledge_compaction" => MaintenanceIntent::DeriveSummary,
         "document_extract_entities" => MaintenanceIntent::DeriveEntity,
         "document_propose_crosslinks" => MaintenanceIntent::DeriveCrosslinkCandidate,
         "document_validate_crosslinks" => MaintenanceIntent::AddCrosslink,

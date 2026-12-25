@@ -4,16 +4,21 @@ from __future__ import annotations
 
 import logging
 import os
+import time
 import threading
 import uuid
 from pathlib import Path
+from collections.abc import Mapping
 from typing import Protocol
 
 from kg_doc_parser.workflow_ingest.providers import WorkflowProviderSettings
 from kogwistar.engine_core import RecoveryReport
+from kogwistar.id_provider import stable_id
 
+from ..configuration.workspace import WorkspaceNamespaces
 from ..daemons.maintenance_budget import MaintenanceBudgetMixin
 from ..curation_guideline import CurationGuidelineStore, PromptGuidance
+from ..maintenance.compaction import detect_compaction_clusters
 from ..maintenance.maintenance_control import (
     MaintenanceControl,
     MaintenanceControlState,
@@ -26,6 +31,7 @@ from ..maintenance.maintenance_strategies import (
 from ..models import NamespaceEngines
 from ..otel import LlmWikiTelemetry
 from ..providers.role_config import provider_config_summary
+from ..utils import _temporary_namespace
 from ..worker import MaintenanceWorker
 from .runtime_support import (
     _core_startup_recovery,
@@ -221,6 +227,90 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
             include_projection=False,
         )
 
+    def _maybe_enqueue_compaction_cycle(
+        self, state: MaintenanceControlState
+    ) -> str | None:
+        """Detect near-duplicate clusters and enqueue one bounded compaction job.
+
+        Returns the enqueued job id, or ``None`` when compaction is disabled,
+        a compaction job is already queued or running, or no cluster meets the
+        similarity threshold. Detection is read-only; application happens in
+        the worker behind the critic gate.
+        """
+
+        if not state.compaction_enabled:
+            return None
+        ns = WorkspaceNamespaces(self.workspace_id)
+        jobs = self.engines.conversation.jobs
+        queued = [
+            *jobs.list(namespace=ns.maintenance_jobs, status="PENDING", limit=50),
+            *jobs.list(namespace=ns.maintenance_jobs, status="DOING", limit=50),
+        ]
+        if any(
+            isinstance(getattr(job, "payload", None), Mapping)
+            and str((job.payload or {}).get("maintenance_kind") or "")
+            == "knowledge_compaction"
+            for job in queued
+        ):
+            return None
+        try:
+            with _temporary_namespace(self.engines.kg, ns.curated_kg_space):
+                nodes = list(self.engines.kg.read.get_nodes(limit=500))
+        except Exception as exc:
+            logger.warning("Compaction detection degraded: %s", exc)
+            return None
+        clusters = detect_compaction_clusters(
+            nodes,
+            similarity_threshold=state.compaction_similarity_threshold,
+            max_clusters=state.compaction_max_clusters_per_cycle,
+        )
+        if not clusters:
+            return None
+        now_ms = int(time.time() * 1000)
+        fingerprint = stable_id(
+            "compaction_clusters",
+            self.workspace_id,
+            *(node_id for cluster in clusters for node_id in cluster.node_ids),
+        )
+        job_id = str(
+            stable_id(
+            "compaction_job", self.workspace_id, str(now_ms), str(fingerprint)
+            )
+        )
+        payload: dict[str, object] = {
+            "workspace_id": self.workspace_id,
+            "maintenance_kind": "knowledge_compaction",
+            "mode": "background",
+            "maintenance_origin": "background",
+            "supersede_mode": state.compaction_supersede_mode,
+            "compaction_clusters": [
+                {
+                    "node_ids": list(cluster.node_ids),
+                    "score": cluster.score,
+                    "reason": cluster.reason,
+                }
+                for cluster in clusters
+            ],
+            "budgets": {"max_llm_calls": 2 * len(clusters)},
+        }
+        jobs.enqueue(
+            job_id=job_id,
+            namespace=ns.maintenance_jobs,
+            entity_kind="maintenance_job",
+            entity_id=job_id,
+            job_kind="maintenance_job:knowledge_compaction",
+            payload=payload,
+            max_retries=1,
+        )
+        self._worker._emit_trace(
+            "maintenance_compaction_cycle_scheduled",
+            workspace_id=self.workspace_id,
+            job_id=job_id,
+            cluster_count=len(clusters),
+            supersede_mode=state.compaction_supersede_mode,
+        )
+        return job_id
+
     def run(self) -> None:
         """Block and poll until ``stop()`` is called."""
         logger.info(
@@ -247,6 +337,8 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
                 )
                 if self.control_state.request_enabled or self.control_state.background_enabled:
                     self._schedule_background_cycle(self.control_state)
+                if self.control_state.compaction_enabled:
+                    self._maybe_enqueue_compaction_cycle(self.control_state)
                 self._apply_control_to_worker()
                 if self.control_state.request_enabled or self.control_state.background_enabled:
                     selected_profile = self._select_profile_level(self.control_state)

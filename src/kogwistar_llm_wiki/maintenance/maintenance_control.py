@@ -33,6 +33,15 @@ BACKGROUND_ENABLED_ENV = "LLM_WIKI_MAINTENANCE_BACKGROUND_ENABLED"
 MULTI_WORKER_ENV = "KOGWISTAR_MAINTENANCE_MULTI_WORKER"
 CALL_INTERVAL_ENV = "LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS"
 JOB_COOLDOWN_ENV = "LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS"
+COMPACTION_ENABLED_ENV = "LLM_WIKI_MAINTENANCE_COMPACTION_ENABLED"
+COMPACTION_CONTEXT_THRESHOLD_PCT_ENV = "LLM_WIKI_MAINTENANCE_COMPACTION_CONTEXT_THRESHOLD_PCT"
+COMPACTION_SIMILARITY_THRESHOLD_ENV = "LLM_WIKI_MAINTENANCE_COMPACTION_SIMILARITY_THRESHOLD"
+COMPACTION_MAX_CLUSTERS_PER_CYCLE_ENV = "LLM_WIKI_MAINTENANCE_COMPACTION_MAX_CLUSTERS_PER_CYCLE"
+COMPACTION_SUPERSEDE_MODE_ENV = "LLM_WIKI_MAINTENANCE_COMPACTION_SUPERSEDE_MODE"
+BACKGROUND_RECENT_INTEREST_COUNT_ENV = "LLM_WIKI_MAINTENANCE_BACKGROUND_RECENT_INTEREST_COUNT"
+BACKGROUND_EXPLORATION_COUNT_ENV = "LLM_WIKI_MAINTENANCE_BACKGROUND_EXPLORATION_COUNT"
+
+COMPACTION_SUPERSEDE_MODES = ("supersede", "tombstone")
 
 
 def configured_default_request_max_rounds() -> int:
@@ -59,6 +68,49 @@ def _configured_int(name: str, default: int) -> int:
     if raw is None or not raw.strip():
         return default
     return _int_value(raw, default=default)
+
+
+def _configured_float(name: str, default: float) -> float:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    try:
+        return float(raw.strip())
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a number") from exc
+
+
+def _configured_str(name: str, default: str) -> str:
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    return raw.strip()
+
+
+def _bounded_int(value: object, *, name: str, minimum: int, maximum: int) -> int:
+    parsed = _int_value(value)
+    if not minimum <= parsed <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return parsed
+
+
+def _bounded_float(value: object, *, name: str, minimum: float, maximum: float) -> float:
+    try:
+        parsed = float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a number") from exc
+    if isinstance(value, bool) or not minimum <= parsed <= maximum:
+        raise ValueError(f"{name} must be between {minimum} and {maximum}")
+    return parsed
+
+
+def _supersede_mode(value: object, *, default: str) -> str:
+    normalized = str(value if value is not None else default).strip().lower()
+    if normalized not in COMPACTION_SUPERSEDE_MODES:
+        raise ValueError(
+            f"compaction_supersede_mode must be one of {COMPACTION_SUPERSEDE_MODES}"
+        )
+    return normalized
 
 
 def _mapping_value(source: Mapping[str, object], key: str) -> Mapping[str, object] | None:
@@ -116,6 +168,17 @@ class MaintenanceControlState:
     background_enabled: bool = False
     maintenance_call_interval_ms: int = 0
     maintenance_job_cooldown_ms: int = 0
+    # Self-compaction knobs (ADR: doc/adr_self_compaction_maintenance.md).
+    # Off by default; every knob is hot-reloadable through control.json.
+    compaction_enabled: bool = False
+    compaction_context_threshold_pct: int = 85
+    compaction_similarity_threshold: float = 0.82
+    compaction_max_clusters_per_cycle: int = 3
+    compaction_supersede_mode: str = "supersede"
+    # Background candidate mix: recent-interest vs seeded exploration counts.
+    # The 6/6 defaults preserve the historical fixed split.
+    background_recent_interest_count: int = 6
+    background_exploration_count: int = 6
     # Live-adjustable daemon cadence overrides. ``None`` keeps the value
     # supplied to the daemon constructor.
     poll_interval_seconds: float | None = None
@@ -166,6 +229,59 @@ class MaintenanceControlState:
                     raw.get("maintenance_job_cooldown_ms"),
                     default=_configured_int(JOB_COOLDOWN_ENV, 0),
                 ),
+            ),
+            compaction_enabled=_bool_value(
+                raw.get("compaction_enabled"),
+                default=_configured_bool(COMPACTION_ENABLED_ENV, False),
+            ),
+            compaction_context_threshold_pct=_bounded_int(
+                raw.get(
+                    "compaction_context_threshold_pct",
+                    _configured_int(COMPACTION_CONTEXT_THRESHOLD_PCT_ENV, 85),
+                ),
+                name="compaction_context_threshold_pct",
+                minimum=1,
+                maximum=100,
+            ),
+            compaction_similarity_threshold=_bounded_float(
+                raw.get(
+                    "compaction_similarity_threshold",
+                    _configured_float(COMPACTION_SIMILARITY_THRESHOLD_ENV, 0.82),
+                ),
+                name="compaction_similarity_threshold",
+                minimum=0.0,
+                maximum=1.0,
+            ),
+            compaction_max_clusters_per_cycle=_bounded_int(
+                raw.get(
+                    "compaction_max_clusters_per_cycle",
+                    _configured_int(COMPACTION_MAX_CLUSTERS_PER_CYCLE_ENV, 3),
+                ),
+                name="compaction_max_clusters_per_cycle",
+                minimum=1,
+                maximum=20,
+            ),
+            compaction_supersede_mode=_supersede_mode(
+                raw.get("compaction_supersede_mode"),
+                default=_configured_str(COMPACTION_SUPERSEDE_MODE_ENV, "supersede"),
+            ),
+            background_recent_interest_count=_bounded_int(
+                raw.get(
+                    "background_recent_interest_count",
+                    _configured_int(BACKGROUND_RECENT_INTEREST_COUNT_ENV, 6),
+                ),
+                name="background_recent_interest_count",
+                minimum=1,
+                maximum=50,
+            ),
+            background_exploration_count=_bounded_int(
+                raw.get(
+                    "background_exploration_count",
+                    _configured_int(BACKGROUND_EXPLORATION_COUNT_ENV, 6),
+                ),
+                name="background_exploration_count",
+                minimum=1,
+                maximum=50,
             ),
             poll_interval_seconds=(
                 _positive_float_value(
@@ -255,6 +371,13 @@ class MaintenanceControl:
         background_enabled: object = None,
         maintenance_call_interval_ms: object = None,
         maintenance_job_cooldown_ms: object = None,
+        compaction_enabled: object = None,
+        compaction_context_threshold_pct: object = None,
+        compaction_similarity_threshold: object = None,
+        compaction_max_clusters_per_cycle: object = None,
+        compaction_supersede_mode: object = None,
+        background_recent_interest_count: object = None,
+        background_exploration_count: object = None,
         poll_interval_seconds: object = None,
         background_interval_seconds: object = None,
         enabled: object = None,
@@ -286,6 +409,49 @@ class MaintenanceControl:
                 values["maintenance_job_cooldown_ms"] = max(
                     0,
                     _int_value(maintenance_job_cooldown_ms, default=current.maintenance_job_cooldown_ms),
+                )
+            if compaction_enabled is not None:
+                values["compaction_enabled"] = _bool_value(
+                    compaction_enabled, default=current.compaction_enabled
+                )
+            if compaction_context_threshold_pct is not None:
+                values["compaction_context_threshold_pct"] = _bounded_int(
+                    compaction_context_threshold_pct,
+                    name="compaction_context_threshold_pct",
+                    minimum=1,
+                    maximum=100,
+                )
+            if compaction_similarity_threshold is not None:
+                values["compaction_similarity_threshold"] = _bounded_float(
+                    compaction_similarity_threshold,
+                    name="compaction_similarity_threshold",
+                    minimum=0.0,
+                    maximum=1.0,
+                )
+            if compaction_max_clusters_per_cycle is not None:
+                values["compaction_max_clusters_per_cycle"] = _bounded_int(
+                    compaction_max_clusters_per_cycle,
+                    name="compaction_max_clusters_per_cycle",
+                    minimum=1,
+                    maximum=20,
+                )
+            if compaction_supersede_mode is not None:
+                values["compaction_supersede_mode"] = _supersede_mode(
+                    compaction_supersede_mode, default=current.compaction_supersede_mode
+                )
+            if background_recent_interest_count is not None:
+                values["background_recent_interest_count"] = _bounded_int(
+                    background_recent_interest_count,
+                    name="background_recent_interest_count",
+                    minimum=1,
+                    maximum=50,
+                )
+            if background_exploration_count is not None:
+                values["background_exploration_count"] = _bounded_int(
+                    background_exploration_count,
+                    name="background_exploration_count",
+                    minimum=1,
+                    maximum=50,
                 )
             if poll_interval_seconds is not None:
                 values["poll_interval_seconds"] = _positive_float_value(
@@ -392,6 +558,13 @@ class MaintenanceControl:
             background_enabled=request.get("background_enabled"),
             maintenance_call_interval_ms=request.get("maintenance_call_interval_ms"),
             maintenance_job_cooldown_ms=request.get("maintenance_job_cooldown_ms"),
+            compaction_enabled=request.get("compaction_enabled"),
+            compaction_context_threshold_pct=request.get("compaction_context_threshold_pct"),
+            compaction_similarity_threshold=request.get("compaction_similarity_threshold"),
+            compaction_max_clusters_per_cycle=request.get("compaction_max_clusters_per_cycle"),
+            compaction_supersede_mode=request.get("compaction_supersede_mode"),
+            background_recent_interest_count=request.get("background_recent_interest_count"),
+            background_exploration_count=request.get("background_exploration_count"),
             poll_interval_seconds=request.get("poll_interval_seconds"),
             background_interval_seconds=request.get("background_interval_seconds"),
             enabled=request.get("enabled"),
@@ -435,6 +608,13 @@ def send_control_command(data_dir: str | os.PathLike[str], **command: object) ->
             background_enabled=payload.get("background_enabled"),
             maintenance_call_interval_ms=payload.get("maintenance_call_interval_ms"),
             maintenance_job_cooldown_ms=payload.get("maintenance_job_cooldown_ms"),
+            compaction_enabled=payload.get("compaction_enabled"),
+            compaction_context_threshold_pct=payload.get("compaction_context_threshold_pct"),
+            compaction_similarity_threshold=payload.get("compaction_similarity_threshold"),
+            compaction_max_clusters_per_cycle=payload.get("compaction_max_clusters_per_cycle"),
+            compaction_supersede_mode=payload.get("compaction_supersede_mode"),
+            background_recent_interest_count=payload.get("background_recent_interest_count"),
+            background_exploration_count=payload.get("background_exploration_count"),
             poll_interval_seconds=payload.get("poll_interval_seconds"),
             background_interval_seconds=payload.get("background_interval_seconds"),
             enabled=payload.get("enabled"),

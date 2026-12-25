@@ -34,6 +34,8 @@ from .maintenance.maintenance_strategies import (
     ContactObservationProvider as MaintenanceContactObservationProvider,
 )
 from .maintenance.maintenance_strategies import (
+    CompactionCritic,
+    CompactionProposer,
     CrosslinkCritic,
     CrosslinkProposer,
     LayeredMaintenanceParser,
@@ -132,6 +134,8 @@ class MaintenanceWorker(
         context_limit_sink: MaintenanceContextLimitSink | None = None,
         crosslink_proposer: CrosslinkProposer | None = None,
         crosslink_critic: CrosslinkCritic | None = None,
+        compaction_proposer: CompactionProposer | None = None,
+        compaction_critic: CompactionCritic | None = None,
         contact_observation_provider: MaintenanceContactObservationProvider | None = None,
         contact_observation_providers: Mapping[str, ContactScanObservationProvider]
         | None = None,
@@ -183,6 +187,11 @@ class MaintenanceWorker(
         self.context_limit_sink = context_limit_sink
         self.crosslink_proposer = crosslink_proposer
         self.crosslink_critic = crosslink_critic
+        # Self-compaction seams: injected proposer/critic keep the daemon
+        # provider-free; absence falls back to the structured LLM path in
+        # _handle_compaction_maintenance_strategy.
+        self.compaction_proposer = compaction_proposer
+        self.compaction_critic = compaction_critic
         if contact_observation_provider is not None and contact_observation_providers is not None:
             raise ValueError("configure contact_observation_provider or contact_observation_providers, not both")
         if contact_observation_providers is not None:

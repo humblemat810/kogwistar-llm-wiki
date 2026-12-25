@@ -1,3 +1,11 @@
+//! Maintenance kind/workflow policy contract.
+//!
+//! Mirrors Python ``src/kogwistar_llm_wiki/maintenance/maintenance_policy.py``
+//! (workflow-id constants, kind sets, and ``workflow_id_for_maintenance_kind``).
+//! Self-compaction behavior (detection, apply, pacing) is Python-owned in
+//! ``src/kogwistar_llm_wiki/maintenance/compaction.py``; this module mirrors the
+//! policy surface only. See ``doc/adr_self_compaction_maintenance.md``.
+
 use serde::Serialize;
 
 pub const DERIVED_KNOWLEDGE_WORKFLOW_ID: &str = "maintenance.derived_knowledge.v1";
@@ -7,6 +15,9 @@ pub const GRAPH_PATCH_APPLY_WORKFLOW_ID: &str = "maintenance.graph_patch_apply.v
 pub const MAINTENANCE_OBSERVATION_WORKFLOW_ID: &str = "maintenance.observation.v1";
 pub const CROSSLINK_GROUP_WORKFLOW_ID: &str = "maintenance.crosslink_group.v1";
 pub const MULTIMODAL_RETRIEVAL_WORKFLOW_ID: &str = "retrieval.multimodal_sidecar.v1";
+/// Mirrors Python ``maintenance_policy.COMPACTION_WORKFLOW_ID``
+/// (``maintenance.compaction.v1``).
+pub const COMPACTION_WORKFLOW_ID: &str = "maintenance.compaction.v1";
 
 pub const CROSSLINK_GROUP_KINDS: [&str; 4] = [
     "document_propose_crosslinks",
@@ -14,6 +25,8 @@ pub const CROSSLINK_GROUP_KINDS: [&str; 4] = [
     "document_revalidate_crosslinks",
     "document_retract_crosslinks",
 ];
+/// Mirrors Python ``maintenance_policy.COMPACTION_MAINTENANCE_KINDS``.
+pub const COMPACTION_MAINTENANCE_KINDS: [&str; 1] = ["knowledge_compaction"];
 pub const DIRECT_MAINTENANCE_KINDS: [&str; 1] = ["entity_disambiguation_scan"];
 pub const EXECUTION_WISDOM_KINDS: [&str; 5] = [
     "execution_wisdom",
@@ -55,6 +68,8 @@ pub enum MaintenanceWorkflowId {
     MaintenanceObservation,
     CrosslinkGroup,
     MultimodalRetrieval,
+    /// Mirrors Python ``maintenance_policy.COMPACTION_WORKFLOW_ID`` routing.
+    Compaction,
 }
 
 impl MaintenanceWorkflowId {
@@ -68,6 +83,7 @@ impl MaintenanceWorkflowId {
             Self::MaintenanceObservation => MAINTENANCE_OBSERVATION_WORKFLOW_ID,
             Self::CrosslinkGroup => CROSSLINK_GROUP_WORKFLOW_ID,
             Self::MultimodalRetrieval => MULTIMODAL_RETRIEVAL_WORKFLOW_ID,
+            Self::Compaction => COMPACTION_WORKFLOW_ID,
         }
     }
 }
@@ -100,6 +116,11 @@ pub fn workflow_id_for_maintenance_kind(
     let normalized = normalize_maintenance_kind(maintenance_kind);
     if CROSSLINK_GROUP_KINDS.contains(&normalized.as_str()) {
         return Ok(MaintenanceWorkflowId::CrosslinkGroup);
+    }
+    // Mirrors Python ``workflow_id_for_maintenance_kind``: compaction kinds
+    // route to the compaction workflow before the proposal-kind fallback.
+    if COMPACTION_MAINTENANCE_KINDS.contains(&normalized.as_str()) {
+        return Ok(MaintenanceWorkflowId::Compaction);
     }
     if DIRECT_MAINTENANCE_KINDS.contains(&normalized.as_str()) {
         return Err(MaintenancePolicyError {
