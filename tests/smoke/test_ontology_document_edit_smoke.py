@@ -1,0 +1,349 @@
+"""Smoke tests for ontology-driven page-group ingest and curated topology edits.
+
+Each test doubles as a downstream reference call: it shows the minimal,
+provider-free invocation sequence for one capability end to end.
+
+1. ``test_dummy_pdf_ingests_as_pages_and_persists_global_offsets``
+   Reference for ingesting a multi-page document (a dummy PDF simulated as
+   form-feed-joined extracted page text) through the ``page_index`` lane and
+   reading the persisted PAGE nodes back with global, ontology-consistent
+   span offsets.
+
+2. ``test_curation_topology_link_with_fuzzy_span_persists``
+   Reference for curating knowledge with the page-document-assembler
+   ontology: grouping real persisted page nodes, linking them with
+   ``next_page`` edges, and asserting a topic link whose cited span is a
+   near-miss excerpt that the pointer model fuzzy-repairs and rehydrates
+   before the mutation is applied to the graph.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from kogwistar_llm_wiki.agent.document_edit_tools import (
+    build_document_edit_proposal,
+)
+from kogwistar_llm_wiki.configuration.workspace import WorkspaceNamespaces
+from kogwistar_llm_wiki.maintenance.maintenance_patch_apply import (
+    apply_maintenance_patch,
+)
+from kogwistar_llm_wiki.maintenance.maintenance_patches import (
+    MaintenanceIntent,
+    MaintenanceOperationKind,
+    MaintenancePatch,
+    MaintenancePatchOperation,
+    MaintenanceProvenance,
+    MaintenanceScope,
+)
+from kogwistar_llm_wiki.models import IngestPipelineRequest
+from kogwistar_llm_wiki.ontology.resolver import CitedSpan, OntologyResolver
+from kogwistar_llm_wiki.utils import _temporary_namespace
+
+# A dummy PDF simulated as extracted page text: pages joined by the
+# form-feed separator, with a short token ("MagicCube") repeated as the
+# first line of later pages, mirroring the downstream group-document
+# reproduction that motivated the global-offset rebasing fix.
+_DUMMY_PDF_PAGES = [
+    "Integration Overview\n"
+    "This guide covers onboarding the pilot fleet.\n"
+    "Review the safety checklist first.",
+    "MagicCube\n"
+    "MagicCube is the flagship solver module.\n"
+    "Tune the tension dial before running.",
+    "MagicCube Troubleshooting\n"
+    "If MagicCube stalls, reset the hub and retry.\n"
+    "Escalate after three failures.",
+]
+_DUMMY_PDF_RAW_TEXT = "\f".join(_DUMMY_PDF_PAGES)
+
+
+def _page_global_starts() -> dict[int, int]:
+    """Return the 1-indexed page number -> global start offset map."""
+    starts: dict[int, int] = {}
+    running = 0
+    for number, page in enumerate(_DUMMY_PDF_PAGES, start=1):
+        starts[number] = running
+        running += len(page) + 1  # +1 for the inter-page form feed
+    return starts
+
+
+def _ingest_dummy_pdf(pipeline, workspace_id: str):
+    """Ingest the dummy PDF and return (artifacts, revision, source nodes)."""
+    request = IngestPipelineRequest(
+        workspace_id=workspace_id,
+        source_uri=f"file:///smoke/{workspace_id}/dummy.pdf",
+        title="Dummy PDF Smoke",
+        raw_text=_DUMMY_PDF_RAW_TEXT,
+        source_format="text",
+        parser_mode="heuristic",
+        parser_lane="page_index",
+    )
+    artifacts = pipeline.run(request)
+    assert artifacts.source_document_id
+    revision = pipeline.source_revision(
+        request=request,
+        source_document_id=artifacts.source_document_id,
+    )
+    namespaces = WorkspaceNamespaces(workspace_id)
+    with _temporary_namespace(pipeline.engines.kg, namespaces.source_space):
+        source_nodes = pipeline.engines.kg.read.get_nodes(
+            where={
+                "doc_id": revision.revision_document_id,
+                "graph_space": "source",
+            }
+        )
+    return artifacts, revision, source_nodes
+
+
+def _page_nodes_by_number(source_nodes) -> dict[int, object]:
+    """Map persisted PAGE node page numbers to their graph nodes."""
+    by_number: dict[int, object] = {}
+    for node in source_nodes:
+        metadata = dict(node.metadata or {})
+        if metadata.get("semantic_node_type") != "PAGE":
+            continue
+        spans = node.mentions[0].spans
+        assert len(spans) == 1
+        by_number[int(spans[0].page_number)] = node
+    return by_number
+
+
+def test_dummy_pdf_ingests_as_pages_and_persists_global_offsets(pipeline) -> None:
+    """A dummy PDF ingests as one PAGE node per form-feed page.
+
+    Downstream reference: build an ``IngestPipelineRequest`` whose
+    ``raw_text`` is the PDF's extracted text with pages joined by ``\\f``,
+    run the pipeline on the default ``page_index`` lane, then read the
+    persisted source nodes back under the workspace ``source`` namespace.
+    Every PAGE node carries one span with the real page number, a global
+    (not page-local) start offset, an exclusive end, and its source
+    cluster id.
+    """
+    workspace_id = "smoke-pdf-pages"
+    artifacts, revision, source_nodes = _ingest_dummy_pdf(pipeline, workspace_id)
+
+    assert source_nodes, "the dummy PDF must persist source nodes"
+    assert all(
+        node.metadata.get("source_document_id") == artifacts.source_document_id
+        for node in source_nodes
+    )
+
+    pages = _page_nodes_by_number(source_nodes)
+    assert sorted(pages) == [1, 2, 3], "one PAGE node per form-feed page"
+
+    starts = _page_global_starts()
+    for page_number, page_text in enumerate(_DUMMY_PDF_PAGES, start=1):
+        node = pages[page_number]
+        span = node.mentions[0].spans[0]
+        assert span.doc_id == revision.revision_document_id
+        assert span.page_number == page_number
+        # Global offsets, not page-local: page 2 starts at len(page 1) + 1.
+        assert span.start_char == starts[page_number]
+        # Core Span semantics: end_char is exclusive.
+        assert span.end_char == starts[page_number] + len(page_text)
+        assert span.excerpt == page_text
+        assert span.source_cluster_id
+
+    # Regression guard for the reported page-local-offset bug: the page-2
+    # span must not claim start_char 0 (page 1's text) at global offset 0.
+    page_two_span = pages[2].mentions[0].spans[0]
+    assert page_two_span.start_char > 0
+    assert _DUMMY_PDF_RAW_TEXT[page_two_span.start_char : page_two_span.end_char] == (
+        _DUMMY_PDF_PAGES[1]
+    )
+
+
+def test_curation_topology_link_with_fuzzy_span_persists(pipeline) -> None:
+    """Curate a topic link over real persisted page nodes with fuzzy offsets.
+
+    Downstream reference: after ingesting, use the persisted PAGE node ids
+    as ``page_node_ids`` for ``mark_same_document`` and ``link_next_page``,
+    then assert a topic link whose cited excerpt is a near miss. The
+    ontology resolver resolves it through the kg-doc-parser-borrowed span
+    ladder (authoritative offsets -> exact -> fuzzy repair), and the
+    resolved span is applied to the graph as a grounded edge through
+    ``apply_maintenance_patch``.
+    """
+    workspace_id = "smoke-curation"
+    artifacts, revision, source_nodes = _ingest_dummy_pdf(pipeline, workspace_id)
+
+    pages = _page_nodes_by_number(source_nodes)
+    assert sorted(pages) == [1, 2, 3]
+    page_node_ids = tuple(pages[number].id for number in (1, 2, 3))
+    page_number_map = {
+        node_id: number for number, node_id in zip((1, 2, 3), page_node_ids, strict=True)
+    }
+    doc_id = revision.revision_document_id
+
+    resolver = OntologyResolver.load_from_file()
+
+    # 1. Group the real page nodes into one logical document.
+    grouped = resolver.validate_edit(
+        workspace_id=workspace_id,
+        operation="mark_same_document",
+        document_id=doc_id,
+        page_node_ids=page_node_ids,
+        source_cluster_id="cluster:dummy-pdf-manual",
+    )
+    assert grouped.valid is True, grouped.errors
+    build_document_edit_proposal(
+        workspace_id=workspace_id,
+        operation="mark_same_document",
+        document_id=doc_id,
+        page_node_ids=page_node_ids,
+        source_cluster_id="cluster:dummy-pdf-manual",
+        validation=grouped,
+    )
+
+    # 2. Chain the pages with next_page edges in page order.
+    chained = resolver.validate_edit(
+        workspace_id=workspace_id,
+        operation="link_next_page",
+        document_id=doc_id,
+        page_node_ids=page_node_ids,
+        page_number_map=page_number_map,
+    )
+    assert chained.valid is True, chained.errors
+    next_page_edges = [
+        mutation
+        for mutation in chained.proposed_mutations
+        if mutation["operation"] == "add_edge" and mutation["relation"] == "next_page"
+    ]
+    assert [(edge["source_id"], edge["target_id"]) for edge in next_page_edges] == [
+        (page_node_ids[0], page_node_ids[1]),
+        (page_node_ids[1], page_node_ids[2]),
+    ]
+
+    # 3. Curate a topic link whose cited excerpt is a near miss. The exact
+    #    excerpt appears once; the citation substitutes a character
+    #    ("solvr"), so only the fuzzy rung of the span ladder can resolve
+    #    it. The fuzzy window trims to its non-whitespace extent, so the
+    #    rehydrated slice is a true source prefix of the canonical line
+    #    anchored at the phrase start (possibly a couple of characters
+    #    short of a full-sentence citation); the smoke asserts the
+    #    pointer contract, not the scorer's window-width internals.
+    page_two_heading = next(
+        node
+        for node in source_nodes
+        if dict(node.metadata or {}).get("semantic_node_type") == "HEADING_TEXT"
+        and node.mentions[0].spans[0].page_number == 2
+    )
+    canonical_excerpt = "MagicCube is the flagship solver module"
+    near_miss = "MagicCube is the flagship solvr module"
+    assert _DUMMY_PDF_RAW_TEXT.count(canonical_excerpt) == 1
+    assert near_miss not in _DUMMY_PDF_RAW_TEXT
+
+    topic_linked = resolver.validate_edit(
+        workspace_id=workspace_id,
+        operation="assert_topic_link",
+        document_id=doc_id,
+        source_cluster_id="cluster:dummy-pdf-manual",
+        topic_node_id="ws:smoke-curation:node:topic-magiccube",
+        topic="magic cube taxonomy",
+        cited_spans={
+            page_two_heading.id: CitedSpan(
+                doc_id=doc_id,
+                excerpt=near_miss,
+                source_cluster_id=page_two_heading.mentions[0].spans[0].source_cluster_id,
+            )
+        },
+        source_texts={page_two_heading.id: _DUMMY_PDF_RAW_TEXT},
+        # Aggregate scope: offsets are global positions in the combined
+        # document, anchored at the cited page's global start.
+        origin_starts={page_two_heading.id: _page_global_starts()[2]},
+    )
+    assert topic_linked.valid is True, topic_linked.errors
+    cite_edge = next(
+        mutation
+        for mutation in topic_linked.proposed_mutations
+        if mutation["operation"] == "add_edge"
+    )
+    span = cite_edge["span"]
+    assert span["repair_method"] == "fuzzy"
+    expected_start = _DUMMY_PDF_RAW_TEXT.index(canonical_excerpt)
+    # The fuzzy repair anchored at the true phrase start, not a stray hit.
+    assert span["start_char"] == expected_start
+    # Pointer model: the excerpt is rehydrated from the source at exactly
+    # the returned offsets (end_char exclusive).
+    assert span["excerpt"] == _DUMMY_PDF_RAW_TEXT[
+        span["start_char"] : span["end_char"]
+    ]
+    assert canonical_excerpt.startswith(span["excerpt"])
+    assert len(span["excerpt"]) >= len(canonical_excerpt) - 2
+    assert span["pointer_scope"] == "aggregate"
+    assert span["doc_id"] == doc_id
+
+    # 4. Apply the curated topology to the graph through the canonical
+    #    maintenance patch applier and read it back.
+    engine = pipeline.engines.kg
+    namespaces = WorkspaceNamespaces(workspace_id)
+    resolved_excerpt = span["excerpt"]
+    resolved_start = span["start_char"]
+    resolved_end = span["end_char"]
+    provenance = MaintenanceProvenance(
+        source_document_id=doc_id,
+        source_pointers=[
+            {
+                "doc_id": doc_id,
+                "start_char": resolved_start,
+                "end_char": resolved_end,
+                "excerpt": resolved_excerpt,
+            }
+        ],
+        maintenance_run_id="smoke-curation-run",
+        confidence=0.9,
+    )
+    # A curated topology edge grounds a derived analytic node in one source
+    # document, so it uses the DERIVE_ENTITY intent; the cross-link intents
+    # would additionally demand two-sided multi-document evidence.
+    patch = MaintenancePatch(
+        patch_id="patch-smoke-curation",
+        intent=MaintenanceIntent.DERIVE_ENTITY,
+        scope=MaintenanceScope(workspace_id=workspace_id),
+        operations=[
+            MaintenancePatchOperation(
+                operation_id="op-topic-node",
+                kind=MaintenanceOperationKind.ADD_NODE,
+                node_id=cite_edge["source_id"],
+                label="magic cube taxonomy",
+                node_type="topic_node",
+                properties={"topic": "magic cube taxonomy"},
+                provenance=provenance,
+            ),
+            MaintenancePatchOperation(
+                operation_id="op-cites-span",
+                kind=MaintenanceOperationKind.ADD_EDGE,
+                edge_id="ws:smoke-curation:edge:cites-magiccube",
+                from_node_id=cite_edge["source_id"],
+                to_node_id=cite_edge["target_id"],
+                relation=cite_edge["relation"],
+                provenance=provenance,
+            ),
+        ],
+    )
+    result = apply_maintenance_patch(
+        engine,
+        patch,
+        namespace_prefix=f"ws:{workspace_id}:",
+    )
+    assert result.status.value == "applied", result.validation.model_dump()
+
+    with _temporary_namespace(engine, namespaces.curated_kg_space):
+        persisted_edges = engine.read.get_edges(
+            ids=["ws:smoke-curation:edge:cites-magiccube"]
+        )
+        persisted_topic = engine.read.get_nodes(ids=[cite_edge["source_id"]])
+    assert len(persisted_edges) == 1
+    assert len(persisted_topic) == 1
+    persisted_edge = persisted_edges[0]
+    persisted_spans = list(persisted_edge.iter_span())
+    assert len(persisted_spans) == 1
+    # The grounded edge carries the resolver's span verbatim.
+    assert persisted_spans[0].excerpt == resolved_excerpt
+    assert persisted_spans[0].start_char == resolved_start
+    assert persisted_spans[0].end_char == resolved_end
+
+
+if __name__ == "__main__":  # pragma: no cover - manual smoke invocation
+    raise SystemExit(pytest.main([__file__, "-v", "-p", "no:cacheprovider"]))
