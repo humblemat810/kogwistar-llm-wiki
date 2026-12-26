@@ -8,7 +8,7 @@ import yaml
 WORKFLOW = Path(".github/workflows/ci.yml")
 FULL_WORKFLOW = Path(".github/workflows/ci-full.yml")
 CORE_REVISION = "bf1a3ba04a085155d9b3b03fc2e48fce60e737c9"
-PARSER_REVISION = "b610cc407ab791d05bc5890ea24952b796efe4db"
+PARSER_REVISION = "32385919e6a2cfb1f5fcbb76a17fd5af8806f02d"
 SINK_REVISION = "ec532fa332cb67955d59558d475a5fee35bab477"
 
 
