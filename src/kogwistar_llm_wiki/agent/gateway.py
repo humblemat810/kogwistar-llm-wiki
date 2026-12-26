@@ -59,6 +59,9 @@ from .gateway_source import (
 from .host import ToolArguments
 from .curation_tools import AgentCurationToolsMixin
 from .maintenance_tools import AgentMaintenanceToolsMixin
+from .document_edit_tools import AgentDocumentEditToolsMixin
+from .document_edit_tools import DocumentEditStore
+from ..ontology.resolver import OntologyResolver
 from .protocol import bounded_lens_arguments as _bounded_lens_arguments
 from .protocol import (
     request_payload as _request_payload,
@@ -86,6 +89,7 @@ class AgentGateway(
     AgentProtocolMixin,
     AgentSourceMixin,
     AgentCurationToolsMixin,
+    AgentDocumentEditToolsMixin,
 ):
     """Normalizes agent protocols without bypassing WorkbenchApi safeguards."""
 
@@ -95,10 +99,14 @@ class AgentGateway(
         *,
         telemetry: LlmWikiTelemetry | None = None,
         curation_guideline_store: CurationGuidelineStore | None = None,
+        document_edit_store: "DocumentEditStore | None" = None,
+        ontology_resolver: "OntologyResolver | None" = None,
     ) -> None:
         self.api = api
         self.telemetry = telemetry or LlmWikiTelemetry.from_environment()
         self.curation_guideline_store = curation_guideline_store
+        self.document_edit_store = document_edit_store
+        self.ontology_resolver = ontology_resolver
 
     def ingest(self, arguments: ToolArguments) -> JsonObject:
         return self._ingest(arguments, reingest=False)

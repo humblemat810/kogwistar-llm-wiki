@@ -1,0 +1,80 @@
+{
+  "version": 1,
+  "name": "page_document_assembler",
+  "description": "Ontology for grouping source-document pages into one logical document via document_edit",
+"content_digest": "sha256:9f2d69947218735b1433c8fd827fa81d65addebc31c8f0606f59afdddb85017a",
+  "classes": [
+    {
+      "name": "source_document",
+      "description": "A source document node created by ingestion, representing one page or page group",
+      "required_fields": [
+        "node_id",
+        "source_document_id",
+        "doc_id",
+        "source_uri",
+        "title",
+        "source_format",
+        "page_number",
+        "source_cluster_id"
+      ],
+      "optional_fields": [
+        "start_char",
+        "end_char",
+        "span_digest",
+        "workspace_id"
+      ]
+    },
+    {
+      "name": "document_group",
+      "description": "A logical document grouping one or more source_document pages",
+      "required_fields": [
+        "document_id",
+        "source_cluster_id",
+        "page_count"
+      ],
+      "optional_fields": [
+        "first_page_number",
+        "last_page_number",
+        "title"
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "name": "member_of_document",
+      "description": "A source_document page is a member of a document_group",
+      "source_role": "src",
+      "target_role": "tgt"
+    },
+    {
+      "name": "next_page",
+      "description": "Sequential page ordering within a document_group",
+      "source_role": "src",
+      "target_role": "tgt"
+    },
+    {
+      "name": "derived_from",
+      "description": "A derived node traces back to its source document page",
+      "source_role": "src",
+      "target_role": "tgt"
+    }
+  ],
+  "edge_shapes": [
+    {
+      "relation": "member_of_document",
+      "allowed_source_roles": ["src"],
+      "allowed_target_roles": ["tgt"]
+    },
+    {
+      "relation": "next_page",
+      "allowed_source_roles": ["src"],
+      "allowed_target_roles": ["tgt"]
+    },
+    {
+      "relation": "derived_from",
+      "allowed_source_roles": ["src"],
+      "allowed_target_roles": ["tgt"]
+    }
+  ]
+}
+"content_digest": "sha256:fb42df441ecf458599c343f49cbd13a310998a9b2a7bc8d25487b4169040ca03",
