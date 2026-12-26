@@ -35,6 +35,8 @@ use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::ids::stable_id;
+
 /// Embedded copy of the Python-owned ontology package (mirrors Python
 /// `_ONTOLOGY_PATH = Path(__file__).with_name("page_document_assembler.json")`).
 pub const ONTOLOGY_PACKAGE_JSON: &str =
@@ -327,6 +329,42 @@ pub struct DocumentEditRequest {
     pub evidence_node_ids: Vec<String>,
 }
 
+/// Mirror Python `_document_group_id`: derive an append-only logical group ID.
+fn document_group_id(
+    workspace_id: &str,
+    source_cluster_id: Option<&str>,
+    document_id: &str,
+    page_node_ids: &[String],
+) -> String {
+    let key = match source_cluster_id {
+        Some(cluster) => stable_id("document_group", &[workspace_id, cluster]),
+        None => {
+            let mut parts = vec![workspace_id, document_id];
+            parts.extend(page_node_ids.iter().map(String::as_str));
+            stable_id("document_group", &parts)
+        }
+    };
+    format!("ws:{workspace_id}:node:document_group:{key}")
+}
+
+/// Mirror Python `_document_group_edge_id` for stable membership edges.
+fn document_group_edge_id(workspace_id: &str, group_id: &str, page_node_id: &str) -> String {
+    let key = stable_id(
+        "document_group_member",
+        &[workspace_id, group_id, page_node_id],
+    );
+    format!("ws:{workspace_id}:edge:member_of_document:{key}")
+}
+
+/// Mirror Python `_next_page_edge_id` for stable ordered-page edges.
+fn next_page_edge_id(workspace_id: &str, source_node_id: &str, target_node_id: &str) -> String {
+    let key = stable_id(
+        "next_page_edge",
+        &[workspace_id, source_node_id, target_node_id],
+    );
+    format!("ws:{workspace_id}:edge:next_page:{key}")
+}
+
 /// Resolves and validates workspace ontology for document edits (mirrors
 /// Python `OntologyResolver`).
 #[derive(Clone, Debug)]
@@ -434,14 +472,19 @@ impl DocumentEditResolver {
                 } else {
                     "source_cluster_id_required_for_recluster"
                 };
-                match &request.source_cluster_id {
-                    None => errors.push(required_code.to_owned()),
-                    Some(cluster) => mutations.push(json!({
-                        "operation": "set_source_cluster_id",
-                        "document_id": request.document_id,
-                        "page_node_ids": request.page_node_ids,
-                        "source_cluster_id": cluster,
-                    })),
+                if request.source_cluster_id.is_none() {
+                    errors.push(required_code.to_owned());
+                }
+                if request.document_id.is_none() {
+                    errors.push("document_id_required_for_apply".to_owned());
+                }
+                if errors.is_empty() {
+                    mutations.extend(Self::document_group_mutations(
+                        &request.workspace_id,
+                        request.document_id.as_deref().unwrap_or_default(),
+                        &request.page_node_ids,
+                        request.source_cluster_id.as_deref(),
+                    ));
                 }
             }
             "link_next_page" => {
@@ -462,17 +505,19 @@ impl DocumentEditResolver {
                             "target_id": pair[1],
                             "source_role": "src",
                             "target_role": "tgt",
+                            "edge_id": next_page_edge_id(&request.workspace_id, &pair[0], &pair[1]),
                         }));
                     }
                 }
             }
             "split_document" => match &request.document_id {
                 None => errors.push("document_id_required_for_split".to_owned()),
-                Some(document) => mutations.push(json!({
-                    "operation": "clear_source_cluster_id",
-                    "document_id": document,
-                    "page_node_ids": request.page_node_ids,
-                })),
+                Some(document) => mutations.extend(Self::document_group_mutations(
+                    &request.workspace_id,
+                    document,
+                    &request.page_node_ids,
+                    request.source_cluster_id.as_deref(),
+                )),
             },
             _ => {
                 let (topology_errors, topology_mutations) = self.validate_topology_edit(request);
@@ -495,6 +540,46 @@ impl DocumentEditResolver {
             proposed_mutations: mutations,
             source_cluster_id: request.source_cluster_id.clone(),
         }
+    }
+
+    fn document_group_mutations(
+        workspace_id: &str,
+        document_id: &str,
+        page_node_ids: &[String],
+        source_cluster_id: Option<&str>,
+    ) -> Vec<Value> {
+        let group_id =
+            document_group_id(workspace_id, source_cluster_id, document_id, page_node_ids);
+        let mut mutations = vec![json!({
+            "operation": "add_node",
+            "node_class": "document_group",
+            "node": {
+                "node_id": group_id,
+                "document_id": document_id,
+                "source_cluster_id": source_cluster_id,
+                "page_count": page_node_ids.len(),
+                "workspace_id": workspace_id,
+            },
+        })];
+        for page_node_id in page_node_ids {
+            mutations.push(json!({
+                "operation": "add_edge",
+                "relation": "member_of_document",
+                "source_id": page_node_id,
+                "target_id": group_id,
+                "source_role": "src",
+                "target_role": "tgt",
+                "edge_id": document_group_edge_id(workspace_id, &group_id, page_node_id),
+            }));
+        }
+        mutations.push(json!({
+            "operation": "document_group",
+            "document_id": document_id,
+            "group_id": group_id,
+            "page_node_ids": page_node_ids,
+            "source_cluster_id": source_cluster_id,
+        }));
+        mutations
     }
 
     /// Mirror Python `OntologyResolver._validate_topology_edit`.
@@ -1569,6 +1654,79 @@ mod tests {
         assert_eq!(result.proposed_mutations.len(), 2);
         assert_eq!(result.proposed_mutations[0]["source_id"], "page-1");
         assert_eq!(result.proposed_mutations[1]["source_id"], "page-2");
+    }
+
+    #[test]
+    fn mark_same_document_emits_append_only_group() {
+        let resolver = DocumentEditResolver::load_default().unwrap();
+        let request = DocumentEditRequest {
+            workspace_id: "ws-test".to_owned(),
+            operation: "mark_same_document".to_owned(),
+            document_id: Some("doc-a".to_owned()),
+            page_node_ids: vec!["page-1".to_owned(), "page-2".to_owned()],
+            source_cluster_id: Some("cluster-a".to_owned()),
+            ..Default::default()
+        };
+        let result = resolver.validate_edit(&request);
+        assert!(result.valid, "{:?}", result.errors);
+        let node = result
+            .proposed_mutations
+            .iter()
+            .find(|m| m["operation"] == "add_node")
+            .expect("group node emitted");
+        assert_eq!(node["node_class"], "document_group");
+        assert_eq!(node["node"]["source_cluster_id"], "cluster-a");
+        let edges: Vec<&Value> = result
+            .proposed_mutations
+            .iter()
+            .filter(|m| m["operation"] == "add_edge")
+            .collect();
+        assert_eq!(edges.len(), 2);
+        assert!(edges
+            .iter()
+            .all(|edge| edge["relation"] == "member_of_document"));
+        assert!(edges.iter().all(|edge| edge["edge_id"].is_string()));
+    }
+
+    #[test]
+    fn mark_same_document_requires_apply_document_id() {
+        let resolver = DocumentEditResolver::load_default().unwrap();
+        let request = DocumentEditRequest {
+            workspace_id: "ws-test".to_owned(),
+            operation: "mark_same_document".to_owned(),
+            page_node_ids: vec!["page-1".to_owned()],
+            source_cluster_id: Some("cluster-a".to_owned()),
+            ..Default::default()
+        };
+        let result = resolver.validate_edit(&request);
+        assert!(!result.valid);
+        assert!(result
+            .errors
+            .iter()
+            .any(|error| error == "document_id_required_for_apply"));
+    }
+
+    #[test]
+    fn split_document_uses_append_only_group() {
+        let resolver = DocumentEditResolver::load_default().unwrap();
+        let request = DocumentEditRequest {
+            workspace_id: "ws-test".to_owned(),
+            operation: "split_document".to_owned(),
+            document_id: Some("doc-a".to_owned()),
+            page_node_ids: vec!["page-1".to_owned()],
+            ..Default::default()
+        };
+        let result = resolver.validate_edit(&request);
+        assert!(result.valid, "{:?}", result.errors);
+        assert!(result
+            .proposed_mutations
+            .iter()
+            .any(|mutation| mutation["operation"] == "add_node"
+                && mutation["node_class"] == "document_group"));
+        assert!(!result
+            .proposed_mutations
+            .iter()
+            .any(|mutation| mutation["operation"] == "clear_source_cluster_id"));
     }
 
     #[test]

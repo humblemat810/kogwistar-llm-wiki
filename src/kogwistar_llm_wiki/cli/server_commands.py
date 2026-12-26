@@ -259,10 +259,12 @@ def serve_combined(
     from ..agent.gateway import AgentGateway
     from ..agent.mcp_server import build_agent_mcp
     from ..app_contracts.workbench_extensions import load_workbench_extensions
+    from ..agent.document_edit_tools import DocumentEditStore
     from ..curation_guideline import CurationGuidelineStore
     from ..configuration.resource_authorizer import load_resource_authorizer
     from ..daemon import MaintenanceDaemon
     from ..ingest_pipeline import IngestPipeline
+    from ..ontology.resolver import OntologyResolver
     from ..workbench.workbench_api import WorkbenchApi
     from ..workbench.workbench_http import create_workbench_server
 
@@ -306,6 +308,10 @@ def serve_combined(
         curation_guideline_store=CurationGuidelineStore(
             args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or "."
         ),
+        document_edit_store=DocumentEditStore(
+            args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or "."
+        ),
+        ontology_resolver=OntologyResolver.load_from_file(),
     )
     mcp = build_agent_mcp(gateway)
     threads = [
@@ -452,9 +458,11 @@ def mcp(
     """Serve the full MCP protocol through the official MCP SDK."""
     from ..agent.gateway import AgentGateway
     from ..agent.mcp_server import build_agent_mcp
+    from ..agent.document_edit_tools import DocumentEditStore
     from ..curation_guideline import CurationGuidelineStore
     from ..configuration.resource_authorizer import load_resource_authorizer
     from ..ingest_pipeline import IngestPipeline
+    from ..ontology.resolver import OntologyResolver
     from ..workbench.workbench_api import WorkbenchApi
 
     engines = build_engines(
@@ -478,6 +486,10 @@ def mcp(
             curation_guideline_store=CurationGuidelineStore(
                 args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or "."
             ),
+            document_edit_store=DocumentEditStore(
+                args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or "."
+            ),
+            ontology_resolver=OntologyResolver.load_from_file(),
         )
         mcp_server = build_agent_mcp(gateway)
         logger.info(

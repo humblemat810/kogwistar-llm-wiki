@@ -20,8 +20,11 @@ provider-free invocation sequence for one capability end to end.
 from __future__ import annotations
 
 import pytest
+from types import SimpleNamespace
 
 from kogwistar_llm_wiki.agent.document_edit_tools import (
+    AgentDocumentEditToolsMixin,
+    DocumentEditStore,
     build_document_edit_proposal,
 )
 from kogwistar_llm_wiki.configuration.workspace import WorkspaceNamespaces
@@ -289,6 +292,7 @@ def test_curation_topology_link_with_fuzzy_span_persists(pipeline) -> None:
                 "start_char": resolved_start,
                 "end_char": resolved_end,
                 "excerpt": resolved_excerpt,
+                "source_cluster_id": span["source_cluster_id"],
             }
         ],
         maintenance_run_id="smoke-curation-run",
@@ -343,6 +347,113 @@ def test_curation_topology_link_with_fuzzy_span_persists(pipeline) -> None:
     assert persisted_spans[0].excerpt == resolved_excerpt
     assert persisted_spans[0].start_char == resolved_start
     assert persisted_spans[0].end_char == resolved_end
+    assert (
+        persisted_spans[0].source_cluster_id
+        == page_two_heading.mentions[0].spans[0].source_cluster_id
+    )
+
+
+def test_document_edit_applies_append_only_page_grouping(pipeline, tmp_path) -> None:
+    """MCP document_edit persists grouping without editing raw page nodes.
+
+    Downstream reference: the stock tool now wires a resolver and store, so a
+    normal ``mark_same_document`` call creates a logical ``document_group``
+    node and append-only ``member_of_document`` edges.  ``link_next_page``
+    then creates ordered curated edges.  This also asserts that raw source
+    PAGE nodes remain semantically unchanged.
+    """
+    workspace_id = "smoke-document-edit-apply"
+    artifacts, revision, source_nodes = _ingest_dummy_pdf(pipeline, workspace_id)
+    pages = _page_nodes_by_number(source_nodes)
+    page_node_ids = tuple(pages[number].id for number in (1, 2, 3))
+    page_nodes_before = {
+        node_id: node.model_dump() for node_id, node in pages.items()
+    }
+    document_id = revision.revision_document_id
+    source_cluster_id = "cluster:smoke-document-edit-apply"
+
+    document_edit = SimpleNamespace(
+        api=SimpleNamespace(pipeline=pipeline),
+        document_edit_store=DocumentEditStore(tmp_path),
+        ontology_resolver=OntologyResolver.load_from_file(),
+    )
+    grouped = AgentDocumentEditToolsMixin.document_edit(
+        document_edit,
+        {
+            "workspace_id": workspace_id,
+            "operation": "mark_same_document",
+            "document_id": document_id,
+            "page_node_ids": page_node_ids,
+            "source_cluster_id": source_cluster_id,
+        },
+    )
+    assert grouped["valid"] is True, grouped["errors"]
+    assert grouped["apply"]["applied"] is True, grouped["apply"]
+
+    group_nodes = [
+        mutation["node"]
+        for mutation in grouped["proposed_mutations"]
+        if mutation.get("operation") == "add_node"
+        and mutation.get("node_class") == "document_group"
+    ]
+    membership_edges = [
+        mutation
+        for mutation in grouped["proposed_mutations"]
+        if mutation.get("operation") == "add_edge"
+        and mutation.get("relation") == "member_of_document"
+    ]
+    assert len(group_nodes) == 1
+    group_id = group_nodes[0]["node_id"]
+    member_edge_ids = [mutation["edge_id"] for mutation in membership_edges]
+
+    page_number_map = {
+        node_id: number for number, node_id in zip((1, 2, 3), page_node_ids, strict=True)
+    }
+    chained = AgentDocumentEditToolsMixin.document_edit(
+        document_edit,
+        {
+            "workspace_id": workspace_id,
+            "operation": "link_next_page",
+            "document_id": document_id,
+            "page_node_ids": page_node_ids,
+            "page_number_map": page_number_map,
+        },
+    )
+    assert chained["valid"] is True, chained["errors"]
+    assert chained["apply"]["applied"] is True, chained["apply"]
+    next_edge_ids = [
+        mutation["edge_id"]
+        for mutation in chained["proposed_mutations"]
+        if mutation.get("operation") == "add_edge"
+        and mutation.get("relation") == "next_page"
+    ]
+
+    namespaces = WorkspaceNamespaces(workspace_id)
+    with _temporary_namespace(pipeline.engines.kg, namespaces.curated_kg_space):
+        persisted_group = pipeline.engines.kg.read.get_nodes(ids=[group_id])
+        persisted_edges = pipeline.engines.kg.read.get_edges(
+            ids=[*member_edge_ids, *next_edge_ids]
+        )
+    assert len(persisted_group) == 1
+    assert persisted_group[0].properties["source_cluster_id"] == source_cluster_id
+    assert persisted_group[0].properties["page_count"] == 3
+    assert {edge.relation for edge in persisted_edges} == {
+        "member_of_document",
+        "next_page",
+    }
+    assert len(persisted_edges) == len(member_edge_ids) + len(next_edge_ids)
+
+    with _temporary_namespace(pipeline.engines.kg, namespaces.source_space):
+        source_nodes_after = pipeline.engines.kg.read.get_nodes(
+            where={
+                "doc_id": document_id,
+                "graph_space": "source",
+            }
+        )
+    pages_after = _page_nodes_by_number(source_nodes_after)
+    assert {
+        node_id: node.model_dump() for node_id, node in pages_after.items()
+    } == page_nodes_before
 
 
 if __name__ == "__main__":  # pragma: no cover - manual smoke invocation

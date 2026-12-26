@@ -1158,6 +1158,8 @@ def _span_from_pointer(
 ) -> Span:
     provenance = operation.provenance
     doc_id = str(pointer.get("doc_id") or _source_document_id(operation))
+    source_cluster_id = pointer.get("source_cluster_id")
+    source_cluster_id = str(source_cluster_id) if source_cluster_id else None
     verified_span = False
     if source_pointer_has_character_span(pointer):
         validated_pointer = validate_source_pointer(
@@ -1188,7 +1190,7 @@ def _span_from_pointer(
         context_before=str(pointer.get("context_before") or ""),
         context_after=str(pointer.get("context_after") or ""),
         chunk_id=None,
-        source_cluster_id=None,
+        source_cluster_id=source_cluster_id,
         verification=MentionVerification(
             method="system",
             is_verified=verified_span,
