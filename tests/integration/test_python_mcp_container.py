@@ -195,7 +195,7 @@ class TestPythonMcpContainer:
                     assert server_info is not None
                     assert server_info.name == "llm-wiki"
                     tools = await client.list_tools()
-                    assert len(tools.tools) == 19
+                    assert len(tools.tools) == 20
                     result = await client.call_tool("status", {"workspace_id": "rmp-python"})
                     assert getattr(result, "isError", getattr(result, "is_error", False)) is False
                     payload = (

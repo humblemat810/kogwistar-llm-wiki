@@ -66,7 +66,7 @@ fn cli_report_flows_into_mcp_status_without_python() {
     assert_eq!(report["graph_spaces"][0]["node_count"], 1);
 
     let gateway = InMemoryMcpGateway::new(runtime);
-    assert_eq!(tool_specs().unwrap().len(), 19);
+    assert_eq!(tool_specs().unwrap().len(), 20);
     let status = dispatch("status", &json!({"workspace_id": "ws"}), &gateway).unwrap();
     assert_eq!(status["graph_spaces"][0]["node_count"], 1);
     assert_eq!(status["maintenance_patch_report"]["patch_count"], 0);

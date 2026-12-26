@@ -9,9 +9,9 @@ use kogwistar_llm_wiki_port::mcp_server::{dispatch, tool_specs};
 /// schema with a matching name, non-empty description, and an object
 /// inputSchema with additionalProperties: false.
 #[test]
-fn all_19_tools_have_schema_description_and_object_input_schema() {
+fn all_20_tools_have_schema_description_and_object_input_schema() {
     let specs = tool_specs().expect("tool specs parse");
-    assert_eq!(specs.len(), 19, "must match Python 19-tool surface");
+    assert_eq!(specs.len(), 20, "must match Python 20-tool surface");
     for spec in &specs {
         assert!(!spec.name.is_empty(), "tool name must not be empty");
         assert!(
@@ -209,6 +209,7 @@ fn minimal_arguments(tool: &str) -> Value {
         "propose" => json!({"workspace_id": "ws", "request": {}, "proposal": {}}),
         "confirm" => json!({"workspace_id": "ws", "interaction_id": "i1", "confirmed": true}),
         "curation_guideline" => json!({"workspace_id": "ws"}),
+        "document_edit" => json!({"workspace_id": "ws", "operation": "get"}),
         _ => json!({}),
     }
 }

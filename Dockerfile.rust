@@ -5,6 +5,14 @@ FROM rust:1.91-bookworm AS builder
 WORKDIR /build
 COPY rust/ ./rust/
 
+# ``document_edit.rs`` embeds the page-document-assembler ontology from the
+# Python source tree via
+# ``include_str!("../../../../src/kogwistar_llm_wiki/ontology/page_document_assembler.json")``.
+# That path resolves to ``/build/src/...`` inside the builder, so the JSON must
+# be copied alongside the Rust workspace even though only ``rust/`` is needed
+# to compile the rest of the crate.
+COPY src/kogwistar_llm_wiki/ontology/page_document_assembler.json /build/src/kogwistar_llm_wiki/ontology/page_document_assembler.json
+
 RUN cd rust && cargo build --release -p kogwistar-llm-wiki-port
 
 FROM debian:bookworm-slim
