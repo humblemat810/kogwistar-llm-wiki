@@ -73,7 +73,7 @@ fn modern_discover_and_stateless_tools_are_supported() {
         json!({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}),
     );
     assert_eq!(status, 200);
-    assert_eq!(tools["result"]["tools"].as_array().map(Vec::len), Some(19));
+    assert_eq!(tools["result"]["tools"].as_array().map(Vec::len), Some(20));
 
     let (status, called) = request(
         port,

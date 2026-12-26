@@ -78,6 +78,7 @@ def source_revision_document_id(
 def required_stage_for_maintenance(maintenance_kind: str) -> str:
     if maintenance_kind in {
         "document_seed_graph",
+        "document_propose_crosslinks",
         "document_parse_graph",
         "document_expand_parse_children",
         "document_reparse_region",

@@ -1,0 +1,169 @@
+{
+  "version": 1,
+  "name": "page_document_assembler",
+  "description": "Ontology for grouping source-document pages into one logical document via document_edit",
+  "content_digest": "587ee234b31179f88a3af5d6c470baefba2271a4d4017e813800bf54ca5b90e2",
+  "classes": [
+    {
+      "name": "source_document",
+      "description": "A source document node created by ingestion, representing one page or page group",
+      "required_fields": [
+        "node_id",
+        "source_document_id",
+        "doc_id",
+        "source_uri",
+        "title",
+        "source_format",
+        "page_number",
+        "source_cluster_id"
+      ],
+      "optional_fields": [
+        "start_char",
+        "end_char",
+        "span_digest",
+        "workspace_id"
+      ]
+    },
+    {
+      "name": "document_group",
+      "description": "A logical document grouping one or more source_document pages",
+      "required_fields": [
+        "document_id",
+        "source_cluster_id",
+        "page_count"
+      ],
+      "optional_fields": [
+        "first_page_number",
+        "last_page_number",
+        "title"
+      ]
+    },
+    {
+      "name": "topic_node",
+      "description": "A curated knowledge node representing a topic or concept",
+      "required_fields": [
+        "node_id",
+        "topic",
+        "source_cluster_id"
+      ],
+      "optional_fields": [
+        "description",
+        "workspace_id",
+        "doc_id"
+      ]
+    },
+    {
+      "name": "analytic_claim",
+      "description": "An analyst assertion about the knowledge",
+      "required_fields": [
+        "node_id",
+        "claim_type",
+        "source_cluster_id"
+      ],
+      "optional_fields": [
+        "description",
+        "workspace_id",
+        "confidence",
+        "evidence_node_ids"
+      ]
+    }
+  ],
+  "relations": [
+    {
+      "name": "member_of_document",
+      "description": "A source_document page is a member of a document_group",
+      "source_role": "src",
+      "target_role": "tgt"
+    },
+    {
+      "name": "next_page",
+      "description": "Sequential page ordering within a document_group",
+      "source_role": "src",
+      "target_role": "tgt"
+    },
+    {
+      "name": "derived_from",
+      "description": "A derived node traces back to its source document page",
+      "source_role": "src",
+      "target_role": "tgt"
+    },
+    {
+      "name": "cites_span",
+      "description": "A topic node references a span from another node",
+      "source_role": "src",
+      "target_role": "tgt"
+    },
+    {
+      "name": "contradicts",
+      "description": "An analytic claim asserts contradiction",
+      "source_role": "src",
+      "target_role": "tgt"
+    },
+    {
+      "name": "supports",
+      "description": "An analytic claim asserts support",
+      "source_role": "src",
+      "target_role": "tgt"
+    }
+  ],
+  "edge_shapes": [
+    {
+      "relation": "member_of_document",
+      "allowed_source_roles": [
+        "src"
+      ],
+      "allowed_target_roles": [
+        "tgt"
+      ]
+    },
+    {
+      "relation": "next_page",
+      "allowed_source_roles": [
+        "src"
+      ],
+      "allowed_target_roles": [
+        "tgt"
+      ]
+    },
+    {
+      "relation": "derived_from",
+      "allowed_source_roles": [
+        "src"
+      ],
+      "allowed_target_roles": [
+        "tgt"
+      ]
+    },
+    {
+      "relation": "cites_span",
+      "allowed_source_roles": [
+        "topic_node"
+      ],
+      "allowed_target_roles": [
+        "src"
+      ]
+    },
+    {
+      "relation": "contradicts",
+      "allowed_source_roles": [
+        "analytic_claim"
+      ],
+      "allowed_target_roles": [
+        "src",
+        "topic_node",
+        "analytic_claim"
+      ]
+    },
+    {
+      "relation": "supports",
+      "allowed_source_roles": [
+        "analytic_claim"
+      ],
+      "allowed_target_roles": [
+        "src",
+        "topic_node",
+        "analytic_claim"
+      ]
+    }
+  ]
+}

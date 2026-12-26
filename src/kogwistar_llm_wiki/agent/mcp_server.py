@@ -500,6 +500,81 @@ def _tool_specs() -> tuple[tuple[str, str, JsonObject], ...]:
                 required=("workspace_id",),
             ),
         ),
+        (
+            "document_edit",
+            "Edit page-group membership, next-page links, and curated "
+            "topic/claim topology with grounded spans for source document "
+            "nodes.",
+            _object_schema(
+                {
+                    "workspace_id": string(),
+                    "operation": {
+                        "enum": [
+                            "mark_same_document",
+                            "link_next_page",
+                            "split_document",
+                            "recluster",
+                            "assert_topic_link",
+                            "assert_contradiction",
+                            "assert_supports",
+                        ],
+                        "type": "string",
+                    },
+                    "document_id": nullable_string,
+                    "page_node_ids": {
+                        "items": {"type": "string"},
+                        "type": "array",
+                        "default": [],
+                    },
+                    "source_cluster_id": nullable_string,
+                    "page_number_map": {
+                        "additionalProperties": {"type": "integer"},
+                        "type": "object",
+                        "default": {},
+                    },
+                    "target_spans": {
+                        "additionalProperties": {
+                            "additionalProperties": False,
+                            "properties": {
+                                "doc_id": string(),
+                                "excerpt": string(),
+                                "start_char": nullable_integer,
+                                "end_char": nullable_integer,
+                                "source_cluster_id": nullable_string,
+                            },
+                            "type": "object",
+                        },
+                        "type": "object",
+                        "default": {},
+                    },
+                    "source_texts": {
+                        "additionalProperties": {"type": "string"},
+                        "type": "object",
+                        "default": {},
+                    },
+                    "origin_starts": {
+                        "additionalProperties": {"type": "integer"},
+                        "type": "object",
+                        "default": {},
+                    },
+                    "topic_node_id": nullable_string,
+                    "topic": nullable_string,
+                    "claim_node_id": nullable_string,
+                    "claim_type": nullable_string,
+                    "description": nullable_string,
+                    "confidence": {
+                        "anyOf": [{"type": "number"}, {"type": "null"}],
+                        "default": None,
+                    },
+                    "evidence_node_ids": {
+                        "items": {"type": "string"},
+                        "type": "array",
+                        "default": [],
+                    },
+                },
+                required=("workspace_id", "operation"),
+            ),
+        ),
     )
 
 

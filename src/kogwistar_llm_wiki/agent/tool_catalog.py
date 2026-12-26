@@ -27,6 +27,7 @@ class AgentToolCatalogMixin(AgentGatewayHost):
             "propose",
             "confirm",
             "curation_guideline",
+            "document_edit",
         )
 
     def mcp_tool_descriptions(self) -> dict[str, str]:
@@ -50,6 +51,7 @@ class AgentToolCatalogMixin(AgentGatewayHost):
             "propose": "Validate a candidate durable knowledge change without applying it.",
             "confirm": "Explicitly approve and apply a previously validated knowledge change.",
             "curation_guideline": "Read or update the workspace advisory curation guideline.",
+            "document_edit": "Edit page-group membership, next-page links, and curated topic/claim topology with grounded spans for source document nodes.",
         }
 
     def call_mcp_tool(self, name: str, arguments: ToolArguments) -> JsonObject:
@@ -73,7 +75,8 @@ class AgentToolCatalogMixin(AgentGatewayHost):
                 "multimodal_status": self.multimodal_status,
                 "propose": self.propose,
                 "confirm": self.confirm,
-                "curation_guideline": self.curation_guideline,
+            "curation_guideline": self.curation_guideline,
+            "document_edit": self.document_edit,
             }
             handler = handlers.get(name)
             if handler is not None:

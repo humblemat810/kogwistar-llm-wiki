@@ -148,7 +148,7 @@ fn real_http_session_initializes_lists_and_calls_tools() {
             .expect("tools/list");
     assert_eq!(status, 200);
     let tools = body["result"]["tools"].as_array().expect("tools array");
-    assert_eq!(tools.len(), 19);
+    assert_eq!(tools.len(), 20);
 
     let (status, _, _, body) = http_post_with_session(
         port,
