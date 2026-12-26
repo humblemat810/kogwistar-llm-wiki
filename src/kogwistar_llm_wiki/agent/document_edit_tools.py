@@ -21,13 +21,11 @@ import time
 from pathlib import Path
 from typing import cast
 
-from kogwistar.json_types import JsonValue
-
-from .host import AgentGatewayHost, JsonObject, ToolArguments
 from ..ontology.resolver import (
     EditValidationResult,
     OntologyResolver,
 )
+from .host import AgentGatewayHost, JsonObject, ToolArguments
 
 __all__ = [
     "AgentDocumentEditToolsMixin",

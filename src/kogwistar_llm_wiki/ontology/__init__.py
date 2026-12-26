@@ -16,12 +16,6 @@ from .resolver import (
     OntologyResolver,
 )
 
-__all__ = [
-    "OntologyPackage",
-    "OntologyResolver",
-    "EditValidationResult",
-]
-
 
 def load_page_document_assembler_ontology() -> OntologyPackage:
     """Load the page-document-assembler ontology from its JSON file.
@@ -32,10 +26,9 @@ def load_page_document_assembler_ontology() -> OntologyPackage:
     return OntologyResolver.load_from_file().package
 
 
-def load_page_document_assembler_ontology() -> OntologyPackage:
-    """Load the page-document-assembler ontology from its JSON file.
-
-    Returns an OntologyPackage that validates document edit proposals
-    against the page-group semantics.
-    """
-    return OntologyResolver.load_from_file()._package
+__all__ = [
+    "EditValidationResult",
+    "OntologyPackage",
+    "OntologyResolver",
+    "load_page_document_assembler_ontology",
+]

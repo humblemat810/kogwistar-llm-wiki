@@ -14,9 +14,10 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-from dataclasses import dataclass, field
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any
 
 logger = logging.getLogger(__name__)
 
@@ -124,7 +125,7 @@ class OntologyResolver:
         return self._package
 
     @classmethod
-    def load_from_file(cls, path: Path | str | None = None) -> "OntologyResolver":
+    def load_from_file(cls, path: Path | str | None = None) -> OntologyResolver:
         """Load the page-document-assembler ontology from its JSON file."""
         ontology_path = Path(path) if path is not None else _ONTOLOGY_PATH
         raw = json.loads(ontology_path.read_text(encoding="utf-8"))
