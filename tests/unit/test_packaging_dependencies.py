@@ -10,7 +10,7 @@ def test_root_package_uses_parser_published_distribution_name() -> None:
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
 
     dependencies = project["project"]["dependencies"]
-    assert "kogwistar>=0.8.9" in dependencies
+    assert "kogwistar>=0.8.11" in dependencies
     assert any(
         requirement.startswith("graph-knowledge-doc-parser")
         for requirement in dependencies
@@ -41,8 +41,8 @@ def test_release_metadata_matches_current_wiki_version() -> None:
 
 def test_all_parser_checkout_workflows_use_the_published_parser_revision() -> None:
     root = Path(__file__).resolve().parents[2]
-    expected_revision = "b610cc407ab791d05bc5890ea24952b796efe4db"
-    old_revision = "918f959080170788a1e3bbabae5a7f0348188a7e"
+    expected_revision = "32385919e6a2cfb1f5fcbb76a17fd5af8806f02d"
+    old_revision = "b610cc407ab791d05bc5890ea24952b796efe4db"
     parser_workflows = []
 
     for workflow_path in sorted((root / ".github" / "workflows").glob("*.yml")):
