@@ -11,9 +11,11 @@ repo with no API breakage.
 from __future__ import annotations
 
 from .resolver import (
+    CitedSpan,
     EditValidationResult,
     OntologyPackage,
     OntologyResolver,
+    ResolvedSpan,
 )
 
 
@@ -27,8 +29,10 @@ def load_page_document_assembler_ontology() -> OntologyPackage:
 
 
 __all__ = [
+    "CitedSpan",
     "EditValidationResult",
     "OntologyPackage",
     "OntologyResolver",
+    "ResolvedSpan",
     "load_page_document_assembler_ontology",
 ]

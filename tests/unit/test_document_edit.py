@@ -13,8 +13,10 @@ import pytest
 from kogwistar_llm_wiki.ontology.resolver import (
     EditValidationResult,
     OntologyResolver,
+    CitedSpan,
 )
 from kogwistar_llm_wiki.agent.document_edit_tools import (
+    AgentDocumentEditToolsMixin,
     DocumentEditStore,
     build_document_edit_proposal,
     compute_document_edit_digest,
@@ -201,3 +203,296 @@ class TestDocumentEditToolWithResolver:
 
         assert result.valid is True
         assert result.source_cluster_id == "cluster-new"
+
+
+_TOPOLOGY_CONTENT = (
+    "Integration Overview\n"
+    "The MagicCube marker sentence is unique here.\n"
+    "Trailing prose that does not repeat the marker.\n"
+)
+_TOPOLOGY_EXCERPT = "The MagicCube marker sentence is unique here."
+_TOPOLOGY_START = _TOPOLOGY_CONTENT.index(_TOPOLOGY_EXCERPT)
+
+
+class TestTopologyOntologySpanResolution:
+    """Frozen batch for the topology ontology fix: curated topic/claim
+    edits must resolve cited spans through the borrowed kg-doc-parser
+    resolution pipeline (authoritative offsets -> exact -> fuzzy) with
+    core Span offset semantics (exclusive end_char, rehydrated excerpt).
+    """
+
+    @pytest.fixture
+    def resolver(self) -> OntologyResolver:
+        return OntologyResolver.load_from_file()
+
+    def _topic_link(self, resolver: OntologyResolver, **overrides: object) -> EditValidationResult:
+        kwargs: dict[str, object] = {
+            "workspace_id": "ws-topology",
+            "operation": "assert_topic_link",
+            "topic_node_id": "topic-1",
+            "topic": "magic cube taxonomy",
+            "source_cluster_id": "cluster-topology",
+            "cited_spans": {
+                "page-1": CitedSpan(doc_id="doc-1", excerpt=_TOPOLOGY_EXCERPT)
+            },
+            "source_texts": {"page-1": _TOPOLOGY_CONTENT},
+        }
+        kwargs.update(overrides)
+        return resolver.validate_edit(**kwargs)  # type: ignore[arg-type]
+
+    def test_topic_link_resolves_exact_span(self, resolver: OntologyResolver) -> None:
+        """A unique exact excerpt resolves without offsets and rehydrates."""
+        result = self._topic_link(resolver)
+
+        assert result.valid is True, result.errors
+        add_nodes = [m for m in result.proposed_mutations if m["operation"] == "add_node"]
+        add_edges = [m for m in result.proposed_mutations if m["operation"] == "add_edge"]
+        assert len(add_nodes) == 1
+        assert add_nodes[0]["node_class"] == "topic_node"
+        assert len(add_edges) == 1
+        edge = add_edges[0]
+        assert edge["relation"] == "cites_span"
+        assert edge["source_id"] == "topic-1"
+        assert edge["target_id"] == "page-1"
+        assert edge["source_role"] == "topic_node"
+        assert edge["target_role"] == "src"
+        span = edge["span"]
+        assert span["excerpt"] == _TOPOLOGY_EXCERPT
+        assert span["start_char"] == _TOPOLOGY_START
+        # Core Span semantics: end_char is exclusive.
+        assert span["end_char"] == _TOPOLOGY_START + len(_TOPOLOGY_EXCERPT)
+        assert span["doc_id"] == "doc-1"
+        assert span["pointer_scope"] == "aggregate"
+        assert span["repair_method"] == "exact"
+
+    def test_topic_link_accepts_authoritative_offsets(
+        self, resolver: OntologyResolver
+    ) -> None:
+        """Caller offsets that agree with the source slice are authoritative."""
+        result = self._topic_link(
+            resolver,
+            cited_spans={
+                "page-1": CitedSpan(
+                    doc_id="doc-1",
+                    excerpt=_TOPOLOGY_EXCERPT,
+                    start_char=_TOPOLOGY_START,
+                    end_char=_TOPOLOGY_START + len(_TOPOLOGY_EXCERPT),
+                )
+            },
+        )
+
+        assert result.valid is True, result.errors
+        edge = next(
+            m for m in result.proposed_mutations if m["operation"] == "add_edge"
+        )
+        assert edge["span"]["repair_method"] == "authoritative"
+
+    def test_topic_link_rejects_ambiguous_excerpt(
+        self, resolver: OntologyResolver
+    ) -> None:
+        """An excerpt occurring multiple times without offsets fails closed."""
+        doubled = _TOPOLOGY_CONTENT + _TOPOLOGY_CONTENT
+        result = self._topic_link(
+            resolver,
+            source_texts={"page-1": doubled},
+        )
+
+        assert result.valid is False
+        assert "span_ambiguous:page-1" in result.errors
+
+    def test_topic_link_rejects_out_of_bounds_offsets(
+        self, resolver: OntologyResolver
+    ) -> None:
+        """Offsets beyond the source with no relocatable excerpt fail closed."""
+        result = self._topic_link(
+            resolver,
+            cited_spans={
+                "page-1": CitedSpan(
+                    doc_id="doc-1",
+                    excerpt="needle that does not exist",
+                    start_char=9999,
+                    end_char=10020,
+                )
+            },
+        )
+
+        assert result.valid is False
+        assert "span_offsets_out_of_bounds:page-1" in result.errors
+
+    def test_topic_link_rejects_excerpt_mismatch(
+        self, resolver: OntologyResolver
+    ) -> None:
+        """In-bounds offsets whose slice disagrees with the excerpt fail closed
+        when the excerpt cannot be relocated uniquely (strict final gate,
+        mirroring kg-doc-parser pointer_source_validation_error)."""
+        result = self._topic_link(
+            resolver,
+            cited_spans={
+                "page-1": CitedSpan(
+                    doc_id="doc-1",
+                    excerpt=_TOPOLOGY_EXCERPT,
+                    start_char=0,
+                    end_char=5,
+                )
+            },
+        )
+
+        assert result.valid is False
+        assert "span_excerpt_mismatch:page-1" in result.errors
+
+    def test_topic_link_fuzzy_repairs_near_miss(
+        self, resolver: OntologyResolver
+    ) -> None:
+        """A near-miss excerpt fuzzy-repairs and rehydrates the canonical slice."""
+        typo = _TOPOLOGY_EXCERPT.replace("sentence", "sentance")
+        result = self._topic_link(
+            resolver,
+            cited_spans={"page-1": CitedSpan(doc_id="doc-1", excerpt=typo)},
+        )
+
+        assert result.valid is True, result.errors
+        edge = next(
+            m for m in result.proposed_mutations if m["operation"] == "add_edge"
+        )
+        span = edge["span"]
+        assert span["repair_method"] == "fuzzy"
+        assert span["excerpt"] == _TOPOLOGY_EXCERPT
+        assert span["start_char"] == _TOPOLOGY_START
+
+    def test_topic_link_missing_source_text(self, resolver: OntologyResolver) -> None:
+        """Citations without the owning source text fail closed."""
+        result = self._topic_link(resolver, source_texts={})
+
+        assert result.valid is False
+        assert "span_source_text_missing:page-1" in result.errors
+
+    def test_topic_link_required_fields(self, resolver: OntologyResolver) -> None:
+        """Topic link requires topic_node_id, topic, and source_cluster_id."""
+        result = self._topic_link(resolver, topic=None, source_cluster_id=None)
+
+        assert result.valid is False
+        assert "topic_required_for_topic_link" in result.errors
+        assert "source_cluster_id_required_for_topic_link" in result.errors
+
+    def test_contradiction_requires_two_targets(
+        self, resolver: OntologyResolver
+    ) -> None:
+        """A contradiction claim needs at least two cited targets."""
+        result = resolver.validate_edit(
+            workspace_id="ws-topology",
+            operation="assert_contradiction",
+            claim_node_id="claim-1",
+            claim_type="contradiction",
+            source_cluster_id="cluster-topology",
+            cited_spans={
+                "page-1": CitedSpan(doc_id="doc-1", excerpt=_TOPOLOGY_EXCERPT)
+            },
+            source_texts={"page-1": _TOPOLOGY_CONTENT},
+        )
+
+        assert result.valid is False
+        assert "contradiction_requires_at_least_two_targets" in result.errors
+
+    def test_supports_emits_claim_node_and_edge(
+        self, resolver: OntologyResolver
+    ) -> None:
+        """A support claim emits an analytic_claim node plus a supports edge."""
+        result = resolver.validate_edit(
+            workspace_id="ws-topology",
+            operation="assert_supports",
+            claim_node_id="claim-1",
+            source_cluster_id="cluster-topology",
+            cited_spans={
+                "page-1": CitedSpan(doc_id="doc-1", excerpt=_TOPOLOGY_EXCERPT)
+            },
+            source_texts={"page-1": _TOPOLOGY_CONTENT},
+        )
+
+        assert result.valid is True, result.errors
+        add_nodes = [m for m in result.proposed_mutations if m["operation"] == "add_node"]
+        add_edges = [m for m in result.proposed_mutations if m["operation"] == "add_edge"]
+        assert len(add_nodes) == 1
+        assert add_nodes[0]["node_class"] == "analytic_claim"
+        assert add_nodes[0]["node"]["claim_type"] == "support"
+        assert len(add_edges) == 1
+        assert add_edges[0]["relation"] == "supports"
+        assert add_edges[0]["source_role"] == "analytic_claim"
+        assert add_edges[0]["target_role"] == "src"
+        assert add_edges[0]["span"]["repair_method"] == "exact"
+
+
+class TestDocumentEditMixinSpanForwarding:
+    """The MCP mixin must forward span-bearing arguments to the resolver."""
+
+    def test_mixin_forwards_span_arguments(self, tmp_path: Path) -> None:
+        import types
+
+        store = DocumentEditStore(tmp_path)
+        stub = types.SimpleNamespace(
+            document_edit_store=store,
+            ontology_resolver=OntologyResolver.load_from_file(),
+        )
+        response = AgentDocumentEditToolsMixin.document_edit(
+            stub,
+            {
+                "workspace_id": "ws-mixin",
+                "operation": "assert_topic_link",
+                "topic_node_id": "topic-9",
+                "topic": "span forwarding",
+                "source_cluster_id": "cluster-mixin",
+                "target_spans": {
+                    "page-1": {
+                        "doc_id": "doc-1",
+                        "excerpt": _TOPOLOGY_EXCERPT,
+                    }
+                },
+                "source_texts": {"page-1": _TOPOLOGY_CONTENT},
+            },
+        )
+
+        assert response["valid"] is True, response["errors"]
+        relations = {
+            m.get("relation")
+            for m in response["proposed_mutations"]
+            if m["operation"] == "add_edge"
+        }
+        assert relations == {"cites_span"}
+        saved = store.read("ws-mixin")
+        assert saved is not None
+        assert "assert_topic_link:all" in saved
+
+    def test_legacy_digest_stable_with_optional_span_params(self) -> None:
+        """Adding optional topic/claim identifiers must not shift legacy digests."""
+        baseline = compute_document_edit_digest(
+            workspace_id="ws-1",
+            operation="mark_same_document",
+            document_id="doc-a",
+            page_node_ids=("n1",),
+            source_cluster_id="c-1",
+        )
+        unchanged = compute_document_edit_digest(
+            workspace_id="ws-1",
+            operation="mark_same_document",
+            document_id="doc-a",
+            page_node_ids=("n1",),
+            source_cluster_id="c-1",
+            topic_node_id=None,
+            claim_node_id=None,
+        )
+        assert baseline == unchanged
+
+    def test_cross_language_digest_constant(self) -> None:
+        """The proposal digest is byte-identical to the Rust port; the
+        constant is frozen against
+        ``rust/crates/kogwistar-llm-wiki-port/src/document_edit.rs``."""
+        digest = compute_document_edit_digest(
+            workspace_id="ws-1",
+            operation="mark_same_document",
+            document_id="doc-a",
+            page_node_ids=("n1",),
+            source_cluster_id="c-1",
+        )
+        assert (
+            digest
+            == "sha256:c4f8bdcbf83c74173190e566da08d0e2ae4f737d56ae58aff0a4e799262ec36f"
+        )

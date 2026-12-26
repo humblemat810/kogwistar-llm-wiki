@@ -21,6 +21,7 @@ pub mod daemon_loop;
 pub mod daemons;
 pub mod diagnostics;
 pub mod disambiguation;
+pub mod document_edit;
 pub mod embedding_adapter;
 pub mod embeddings;
 pub mod event_chain;

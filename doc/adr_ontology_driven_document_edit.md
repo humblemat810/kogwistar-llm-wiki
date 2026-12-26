@@ -1,6 +1,6 @@
-# ADR: Ontology-Driven Document Edit for Page-Group Semantics
+# ADR: Ontology-Driven Document Edit for Page-Group Semantics and Curated Topology
 
-- Status: Proposed
+- Status: Accepted (Revision 1 implemented)
 - Date: 2026-12-26
 - Scope: kogwistar-llm-wiki product layer (llm-wiki app layer + ontology package)
 - Related: doc/adr_curation_guideline_soft_prompt_layer.md, doc/adr_provenance_url_resolution.md, kogwistar/kogwistar/ontology/models.py
@@ -122,3 +122,106 @@ Each step ships with its frozen test batch; steps are independently releasable.
 - Not a validation authority over ingestion output — ingestion is unchanged
 - Not an arbitrary graph editor — every edit is ontology-scoped
 - Not a kogwistar core change — all changes are in llm-wiki app layer
+
+## Revision 1 (2026-12-26): Curated Topology Extension with Grounded Spans
+
+### Scope added
+
+Revision 1 extends the page-group ontology so agents can add *analytic*
+knowledge through the same scoped `document_edit` MCP surface:
+
+- `assert_topic_link` — attach a `topic_node` to a source page via a
+  grounded span citation (`cites_span`).
+- `assert_contradiction` — an `analytic_claim` node asserting that two or
+  more targets contradict each other (relation `contradicts`).
+- `assert_supports` — an `analytic_claim` node asserting that one or more
+  targets support a claim (relation `supports`).
+
+New ontology classes: `topic_node`, `analytic_claim`. New relations:
+`cites_span`, `contradicts`, `supports`, each with a corrected edge shape:
+
+| Relation | Source role | Target roles |
+|----------|-------------|--------------|
+| `cites_span` | `topic_node` | `source_document` |
+| `contradicts` | `analytic_claim` | `source_document`, `topic_node`, `analytic_claim` (≥2) |
+| `supports` | `analytic_claim` | `source_document`, `topic_node`, `analytic_claim` (≥1) |
+
+The ontology remains closed on metadata (fixed class/relation vocabulary)
+but open on source/target node ids and description text, which is what makes
+agent-authored analytic semantics (e.g. "node A contradicts node B")
+expressible without opening arbitrary graph editing.
+
+### Grounded span mechanism (borrowed design)
+
+Citations are resolved with the same ladder the doc-parser uses for pointer
+repair (borrowed from `kg-doc-parser` `resolve_pointer`), grounded in core's
+`Span` semantics (`kogwistar/kogwistar/engine_core/span_models.py`:
+`start_char >= 0`, `end_char >= 1` **exclusive**, excerpt must equal
+`content[start_char:end_char]`):
+
+1. **Authoritative** — offsets in bounds and slice matches the excerpt.
+2. **Exact** — in-bounds offsets mismatch (stale offsets), but the excerpt
+   occurs exactly once in the source content: offsets are repaired.
+3. **Fuzzy** — no unique exact occurrence; core's
+   `kogwistar.fuzzy_offsets.find_best_fuzzy_span` proposes a candidate with a
+   whole-content candidate filter, threshold ladder
+   `offset_repair_threshold` (≤8→95, ≤20→92, ≤60→88, ≤120→85, else 82).
+   The repaired window is trimmed to the non-whitespace extent.
+
+Fail-closed codes: `span_excerpt_required`, `span_doc_id_required`,
+`span_ambiguous` (multiple exact occurrences — the short-repeated-excerpt
+failure mode from the ingest bug report), `span_offsets_out_of_bounds`,
+`span_not_resolvable`, `span_excerpt_mismatch:<node>`,
+`span_source_text_missing:<node>`.
+
+Resolved citations carry `pointer_scope="aggregate"` and a `repair_method`
+of `authoritative` / `exact` / `fuzzy`. The aggregate/total split is borrowed
+from kg-doc-parser `SemanticNode`: curated citations always reference the
+aggregate (combined) document view, never a page-local total, so page-local
+offsets are never re-exported (the original `ambiguous_exact` bug class).
+
+### Deterministic validation
+
+`validate_edit` (`src/kogwistar_llm_wiki/ontology/resolver.py`) gained
+`cited_spans`, `source_texts`, `origin_starts`, `topic_node_id`,
+`topic`, `claim_node_id`, `claim_type`, `description`, `confidence`, and
+`evidence_node_ids` parameters. Topology validation is fail-closed with
+deterministic codes, including
+`topic_node_id_required_for_topic_link`,
+`source_cluster_id_required_for_topic_link`,
+`contradiction_requires_at_least_two_targets`,
+`supports_requires_at_least_one_target`, and
+`edge_shape_violation:<relation>:<side>` / `edge_shape_missing:<relation>`.
+
+Legacy behavior is byte-stable: `topic_node_id` / `claim_node_id` only enter
+the digest payload when set, so existing proposal digests are unchanged
+(frozen by a cross-language constant test in both suites).
+
+### Rust parity
+
+`rust/crates/kogwistar-llm-wiki-port/src/document_edit.rs` mirrors the
+Python resolver item-for-item (docstrings name the Python function/class
+each Rust item follows): `CitedSpan`, `ResolvedSpan`,
+`DocumentEditResolver`, `resolve_cited_span`, `compute_document_edit_digest`,
+`DocumentEditProposal`, `DocumentEditStore`, and MCP dispatch in
+`mcp_runtime.rs` (fail-closed `workspace_id_required` /
+`no_workspace_ontology`; store written only on valid edits). The embedded
+ontology JSON digest verification reproduces Python's
+`json.dumps(payload, sort_keys=True)` byte-for-byte.
+
+**Documented divergence:** the Rust fuzzy fallback scores candidates with a
+Levenshtein-similarity scorer instead of rapidfuzz `partial_ratio`
+(no Rust rapidfuzz dependency). The scan band, candidate filter, threshold
+ladder, sort order, and dedupe mirror core's
+`fuzzy_offsets.find_best_fuzzy_span`; only the similarity metric differs, so
+fuzzy repair can accept/reject at the margin where scores sit exactly at a
+threshold. Exact and authoritative ladders are identical across languages.
+
+### Evidence (frozen batches)
+
+- Python: `tests/unit/test_document_edit.py` (21) +
+  `tests/unit/test_agent_capabilities.py` (24) — 45/45 pass.
+- Rust: `cargo test -p kogwistar-llm-wiki-port --lib document_edit` — 14/14
+  pass; full crate `--lib` — 293/293 pass.
+- Cross-language digest constant frozen in both suites:
+  `sha256:c4f8bdcbf83c74173190e566da08d0e2ae4f737d56ae58aff0a4e799262ec36f`.

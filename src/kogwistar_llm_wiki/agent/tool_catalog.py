@@ -51,7 +51,7 @@ class AgentToolCatalogMixin(AgentGatewayHost):
             "propose": "Validate a candidate durable knowledge change without applying it.",
             "confirm": "Explicitly approve and apply a previously validated knowledge change.",
             "curation_guideline": "Read or update the workspace advisory curation guideline.",
-            "document_edit": "Edit page-group membership and next-page links for source document nodes.",
+            "document_edit": "Edit page-group membership, next-page links, and curated topic/claim topology with grounded spans for source document nodes.",
         }
 
     def call_mcp_tool(self, name: str, arguments: ToolArguments) -> JsonObject:

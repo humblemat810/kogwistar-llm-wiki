@@ -7,6 +7,15 @@ It mirrors the kogwistar core ontology contract
 (:mod:`kogwistar.ogwistar.ontology.models`) without modifying core: all
 ontology definitions live here in the llm-wiki app layer so the package can
 be vendored into a separate repo later with no API breakage.
+
+Curated topology edits (``assert_topic_link``, ``assert_contradiction``,
+``assert_supports``) resolve cited spans through the borrowed kg-doc-parser
+pipeline: caller-supplied offsets are authoritative when the source slice
+agrees, otherwise an exact-then-fuzzy search relocates the span and the
+excerpt is rehydrated from the authoritative slice. Offsets follow core
+``kogwistar.engine_core.span_models.Span`` semantics (exclusive ``end_char``,
+``-1`` marks end-of-source); fuzzy search reuses the core
+``kogwistar.fuzzy_offsets`` mechanism that llm-wiki already depends on.
 """
 
 from __future__ import annotations
@@ -17,11 +26,20 @@ import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
+
+from kogwistar.fuzzy_offsets import find_best_fuzzy_span
 
 logger = logging.getLogger(__name__)
 
 _ONTOLOGY_PATH = Path(__file__).with_name("page_document_assembler.json")
+
+# Offsets follow core ``Span``: ``end_char`` is exclusive; ``-1`` marks
+# end-of-source and is resolved against the excerpt length.
+END_OF_SOURCE_SENTINEL = -1
+
+PointerScope = Literal["total", "aggregate"]
+RepairMethod = Literal["authoritative", "exact", "fuzzy"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +131,189 @@ class EditValidationResult:
     source_cluster_id: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class CitedSpan:
+    """A caller-supplied span citation for curated topology edits.
+
+    Mirrors the offset fields of core ``kogwistar.engine_core.span_models.Span``
+    (``doc_id``, ``start_char``, exclusive ``end_char``, ``excerpt``,
+    ``source_cluster_id``). ``start_char``/``end_char`` are optional hints:
+    when the authoritative source slice agrees with the excerpt the offsets
+    are accepted as-is (kg-doc-parser ``correct_and_validate_pointer``'s
+    "valid range is authoritative" rule); otherwise resolution falls back to
+    exact-then-fuzzy relocation (kg-doc-parser ``resolve_pointer``).
+    """
+
+    doc_id: str | None = None
+    excerpt: str = ""
+    start_char: int | None = None
+    end_char: int | None = None
+    source_cluster_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedSpan:
+    """A span resolved against the authoritative source text.
+
+    ``pointer_scope`` follows the kg-doc-parser ``SemanticNode`` split between
+    ``total_content_pointers`` (content the node owns) and
+    ``aggregate_content_pointers`` (structural evidence the node cites).
+    Curated topic/claim citations are always ``aggregate``: the citing node
+    owns its own description, never the cited page's leaf content.
+    """
+
+    node_id: str
+    doc_id: str
+    start_char: int
+    end_char: int
+    excerpt: str
+    source_cluster_id: str | None
+    pointer_scope: PointerScope
+    repair_method: RepairMethod
+
+    def to_payload(self) -> dict[str, Any]:
+        """Return the span payload carried by an add_edge mutation."""
+        return {
+            "doc_id": self.doc_id,
+            "start_char": self.start_char,
+            "end_char": self.end_char,
+            "excerpt": self.excerpt,
+            "source_cluster_id": self.source_cluster_id,
+            "pointer_scope": self.pointer_scope,
+            "repair_method": self.repair_method,
+        }
+
+
+def _normalize_for_fuzzy_filter(text: str) -> str:
+    return " ".join(text.split()).strip().lower()
+
+
+def _resolve_cited_span(
+    *,
+    node_id: str,
+    citation: CitedSpan,
+    content: str,
+    document_id: str | None,
+    origin_start: int = 0,
+) -> tuple[ResolvedSpan | None, str | None]:
+    """Resolve one cited span; returns ``(resolved_span, error_code)``.
+
+    Borrowed from kg-doc-parser ``workflow_ingest.page_index_tree.resolve_pointer``
+    and ``workflow_ingest.semantics.correct_and_validate_pointer``:
+
+    1. In-bounds caller offsets whose slice equals the excerpt are
+       authoritative; the excerpt is rehydrated from the source slice.
+    2. Otherwise exactly one exact occurrence in the content relocates it.
+    3. Otherwise core ``find_best_fuzzy_span`` (threshold-gated internally)
+       repairs a near miss; the canonical slice is rehydrated.
+    4. Anything else fails closed with a deterministic error code.
+    """
+    excerpt = citation.excerpt.strip()
+    if not excerpt:
+        return None, f"span_excerpt_required:{node_id}"
+
+    doc_id = citation.doc_id or document_id
+    if not doc_id:
+        return None, f"span_doc_id_required:{node_id}"
+
+    offsets_out_of_bounds = False
+    if citation.start_char is not None and citation.end_char is not None:
+        start = citation.start_char
+        end = citation.end_char
+        if end == END_OF_SOURCE_SENTINEL:
+            end = start + len(excerpt)
+        if start < 0 or end <= start or end > len(content):
+            offsets_out_of_bounds = True
+        else:
+            # Strict final gate mirroring kg-doc-parser
+            # ``pointer_source_validation_error``: an in-bounds range whose
+            # slice disagrees with the excerpt fails closed instead of being
+            # silently rehydrated or relocated.
+            if content[start:end] != excerpt:
+                return None, f"span_excerpt_mismatch:{node_id}"
+            return (
+                ResolvedSpan(
+                    node_id=node_id,
+                    doc_id=doc_id,
+                    start_char=start,
+                    end_char=end,
+                    excerpt=content[start:end],
+                    source_cluster_id=citation.source_cluster_id,
+                    pointer_scope="aggregate",
+                    repair_method="authoritative",
+                ),
+                None,
+            )
+
+    occurrences = _count_exact_occurrences(content, excerpt)
+    if occurrences == 1:
+        start = content.index(excerpt)
+        return (
+            ResolvedSpan(
+                node_id=node_id,
+                doc_id=doc_id,
+                start_char=start,
+                end_char=start + len(excerpt),
+                excerpt=content[start : start + len(excerpt)],
+                source_cluster_id=citation.source_cluster_id,
+                pointer_scope="aggregate",
+                repair_method="exact",
+            ),
+            None,
+        )
+    if occurrences > 1:
+        return None, f"span_ambiguous:{node_id}"
+
+    content_norm = _normalize_for_fuzzy_filter(content)
+
+    def _exclude_whole_content(candidate: str) -> bool:
+        # Mirrors kg-doc-parser page_index_find_best_fuzzy_span: a candidate
+        # equal to the whole normalized content is a trivial match, never a
+        # repair.
+        return _normalize_for_fuzzy_filter(candidate) != content_norm
+
+    hit = find_best_fuzzy_span(
+        content=content,
+        excerpt=excerpt,
+        origin_start=max(0, origin_start),
+        candidate_filter=_exclude_whole_content,
+    )
+    if hit is not None and content[hit.start : hit.end].strip():
+        # The fuzzy scan window can be wider than the excerpt; trim the
+        # rehydrated slice back to its non-whitespace extent so the canonical
+        # excerpt is what the citation carries.
+        window = content[hit.start : hit.end]
+        stripped = window.strip()
+        start = hit.start + (len(window) - len(window.lstrip()))
+        end = start + len(stripped)
+        return (
+            ResolvedSpan(
+                node_id=node_id,
+                doc_id=doc_id,
+                start_char=start,
+                end_char=end,
+                excerpt=stripped,
+                source_cluster_id=citation.source_cluster_id,
+                pointer_scope="aggregate",
+                repair_method="fuzzy",
+            ),
+            None,
+        )
+
+    if offsets_out_of_bounds:
+        return None, f"span_offsets_out_of_bounds:{node_id}"
+    return None, f"span_not_resolvable:{node_id}"
+
+
+def _count_exact_occurrences(content: str, excerpt: str) -> int:
+    count = 0
+    start = content.find(excerpt)
+    while start != -1:
+        count += 1
+        start = content.find(excerpt, start + 1)
+    return count
+
+
 class OntologyResolver:
     """Resolves and validates workspace ontology for document edits."""
 
@@ -142,12 +343,26 @@ class OntologyResolver:
         page_node_ids: tuple[str, ...] = (),
         source_cluster_id: str | None = None,
         page_number_map: Mapping[str, int] | None = None,
-        target_spans: Mapping[str, tuple[int, int]] | None = None,
+        cited_spans: Mapping[str, CitedSpan] | None = None,
+        source_texts: Mapping[str, str] | None = None,
+        origin_starts: Mapping[str, int] | None = None,
+        topic_node_id: str | None = None,
+        topic: str | None = None,
+        claim_node_id: str | None = None,
+        claim_type: str | None = None,
+        description: str | None = None,
+        confidence: float | None = None,
+        evidence_node_ids: tuple[str, ...] = (),
     ) -> EditValidationResult:
         """Validate a document_edit proposal against the ontology.
 
         Returns an EditValidationResult. When valid, proposed_mutations
         contains graph mutations ready for ``propose``/``confirm``.
+
+        Topology operations (``assert_topic_link``, ``assert_contradiction``,
+        ``assert_supports``) additionally require ``topic_node_id`` or
+        ``claim_node_id``, ``cited_spans`` citations, and ``source_texts``
+        (node_id -> authoritative source text) for span resolution.
         """
         if self._package is None:
             return EditValidationResult(
@@ -158,16 +373,22 @@ class OntologyResolver:
         errors: list[str] = []
         mutations: list[dict[str, Any]] = []
 
+        topology_operations = {
+            "assert_topic_link",
+            "assert_contradiction",
+            "assert_supports",
+        }
         if operation not in {
             "mark_same_document",
             "link_next_page",
             "split_document",
             "recluster",
+            *topology_operations,
         }:
             errors.append(f"unknown_operation:{operation}")
             return EditValidationResult(valid=False, errors=tuple(errors))
 
-        if not page_node_ids:
+        if operation not in topology_operations and not page_node_ids:
             errors.append("empty_page_node_ids")
             return EditValidationResult(valid=False, errors=tuple(errors))
 
@@ -242,6 +463,24 @@ class OntologyResolver:
                     }
                 )
 
+        elif operation in topology_operations:
+            errors, mutations = self._validate_topology_edit(
+                workspace_id=workspace_id,
+                operation=operation,
+                document_id=document_id,
+                source_cluster_id=source_cluster_id,
+                cited_spans=cited_spans or {},
+                source_texts=source_texts or {},
+                origin_starts=origin_starts or {},
+                topic_node_id=topic_node_id,
+                topic=topic,
+                claim_node_id=claim_node_id,
+                claim_type=claim_type,
+                description=description,
+                confidence=confidence,
+                evidence_node_ids=evidence_node_ids,
+            )
+
         if errors:
             return EditValidationResult(valid=False, errors=tuple(errors))
 
@@ -250,6 +489,154 @@ class OntologyResolver:
             proposed_mutations=tuple(mutations),
             source_cluster_id=source_cluster_id,
         )
+
+    def _validate_topology_edit(
+        self,
+        *,
+        workspace_id: str,
+        operation: str,
+        document_id: str | None,
+        source_cluster_id: str | None,
+        cited_spans: Mapping[str, CitedSpan],
+        source_texts: Mapping[str, str],
+        origin_starts: Mapping[str, int],
+        topic_node_id: str | None,
+        topic: str | None,
+        claim_node_id: str | None,
+        claim_type: str | None,
+        description: str | None,
+        confidence: float | None,
+        evidence_node_ids: tuple[str, ...],
+    ) -> tuple[list[str], list[dict[str, Any]]]:
+        """Validate a curated topology edit and emit span-grounded mutations.
+
+        Mirrors the Python contract frozen by
+        ``tests/unit/test_document_edit.py::TestTopologyOntologySpanResolution``.
+        """
+        errors: list[str] = []
+        mutations: list[dict[str, Any]] = []
+
+        if not cited_spans:
+            errors.append("cited_spans_required")
+
+        relation = {
+            "assert_topic_link": "cites_span",
+            "assert_contradiction": "contradicts",
+            "assert_supports": "supports",
+        }[operation]
+        is_topic = operation == "assert_topic_link"
+
+        if is_topic:
+            if not topic_node_id:
+                errors.append("topic_node_id_required_for_topic_link")
+            if not topic:
+                errors.append("topic_required_for_topic_link")
+            if source_cluster_id is None:
+                errors.append("source_cluster_id_required_for_topic_link")
+        else:
+            if not claim_node_id:
+                errors.append(f"claim_node_id_required_for_{operation}")
+            if source_cluster_id is None:
+                errors.append("source_cluster_id_required_for_claim")
+            if operation == "assert_contradiction" and len(cited_spans) < 2:
+                errors.append("contradiction_requires_at_least_two_targets")
+            if operation == "assert_supports" and len(cited_spans) < 1:
+                errors.append("supports_requires_at_least_one_target")
+
+        if errors:
+            return errors, mutations
+
+        # Validate the curated node against its ontology class shape.
+        if is_topic:
+            class_name = "topic_node"
+            source_role = "topic_node"
+            node: dict[str, Any] = {
+                "node_id": topic_node_id,
+                "topic": topic,
+                "source_cluster_id": source_cluster_id,
+                "workspace_id": workspace_id,
+            }
+            if description:
+                node["description"] = description
+        else:
+            class_name = "analytic_claim"
+            source_role = "analytic_claim"
+            node = {
+                "node_id": claim_node_id,
+                "claim_type": claim_type
+                or ("contradiction" if operation == "assert_contradiction" else "support"),
+                "source_cluster_id": source_cluster_id,
+                "workspace_id": workspace_id,
+            }
+            if description:
+                node["description"] = description
+            if confidence is not None:
+                node["confidence"] = confidence
+            if evidence_node_ids:
+                node["evidence_node_ids"] = list(evidence_node_ids)
+
+        class_descriptor = next(
+            (c for c in self._package.classes if c.name == class_name), None
+        )
+        if class_descriptor is not None:
+            for class_error in class_descriptor.validate_node(node):
+                errors.append(f"{class_name} {class_error}")
+        if errors:
+            return errors, mutations
+
+        mutations.append(
+            {"operation": "add_node", "node_class": class_name, "node": node}
+        )
+
+        for node_id, citation in cited_spans.items():
+            content = source_texts.get(node_id)
+            if content is None:
+                errors.append(f"span_source_text_missing:{node_id}")
+                continue
+            resolved, span_error = _resolve_cited_span(
+                node_id=node_id,
+                citation=citation,
+                content=content,
+                document_id=document_id,
+                origin_start=origin_starts.get(node_id, 0),
+            )
+            if resolved is None:
+                assert span_error is not None
+                errors.append(span_error)
+                continue
+            shape_error = self._check_edge_shape(
+                relation=relation, source_role=source_role, target_role="src"
+            )
+            if shape_error is not None:
+                errors.append(shape_error)
+                continue
+            mutations.append(
+                {
+                    "operation": "add_edge",
+                    "relation": relation,
+                    "source_id": node["node_id"],
+                    "target_id": node_id,
+                    "source_role": source_role,
+                    "target_role": "src",
+                    "span": resolved.to_payload(),
+                }
+            )
+        return errors, mutations
+
+    def _check_edge_shape(
+        self, *, relation: str, source_role: str, target_role: str
+    ) -> str | None:
+        """Return a deterministic error code when roles violate the edge shape."""
+        shape = next(
+            (e for e in self._package.edge_shapes if e.relation == relation), None
+        )
+        if shape is None:
+            return f"edge_shape_missing:{relation}"
+        if source_role not in shape.allowed_source_roles:
+            return f"edge_shape_violation:{relation}:source_role"
+        if target_role not in shape.allowed_target_roles:
+            return f"edge_shape_violation:{relation}:target_role"
+        return None
 
 
 def _parse_ontology_package(raw: Mapping[str, Any]) -> OntologyPackage:

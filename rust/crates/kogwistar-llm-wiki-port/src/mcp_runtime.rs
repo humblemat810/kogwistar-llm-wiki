@@ -13,6 +13,10 @@ use crate::configuration::identity::LlmWikiIdentity;
 use crate::curation_guideline::{
     build_curation_guideline, CurationGuideline, CurationGuidelineStore, OrientationHints,
 };
+use crate::document_edit::{
+    compute_document_edit_digest, parse_document_edit_request, DocumentEditProposal,
+    DocumentEditResolver, DocumentEditStore,
+};
 use crate::llm_client::LlmClient;
 use crate::mcp_server::{McpCallContext, McpGateway, McpServerError};
 use crate::models::{IngestPipelineRequest, JsonObject, ProvenancePolicy};
@@ -45,6 +49,7 @@ const WRITE_TOOLS: &[&str] = &[
     "multimodal_capture",
     "multimodal_index",
     "curation_guideline",
+    "document_edit",
 ];
 
 pub fn tool_scope(name: &str) -> &'static str {
@@ -364,6 +369,15 @@ pub struct InMemoryMcpGateway {
     /// ``AgentCurationToolsMixin.curation_guideline``); ``None`` makes the
     /// ``curation_guideline`` tool fail closed.
     curation_store: Option<Arc<CurationGuidelineStore>>,
+    /// Per-workspace document edit proposal store (mirrors the Python
+    /// gateway's ``document_edit_store`` attribute consumed by
+    /// ``AgentDocumentEditToolsMixin.document_edit``); ``None`` makes the
+    /// ``document_edit`` tool fail closed with ``no_workspace_ontology``.
+    document_edit_store: Option<Arc<DocumentEditStore>>,
+    /// Workspace ontology resolver (mirrors the Python gateway's
+    /// ``ontology_resolver`` attribute); ``None`` makes ``document_edit``
+    /// fail closed with ``no_workspace_ontology``.
+    document_edit_resolver: Option<Arc<DocumentEditResolver>>,
     llm_client: Option<Arc<dyn LlmClient>>,
 }
 
@@ -380,6 +394,8 @@ impl InMemoryMcpGateway {
             identity: Mutex::new(None),
             store_path: None,
             curation_store: None,
+            document_edit_store: None,
+            document_edit_resolver: None,
             llm_client: None,
         }
     }
@@ -410,6 +426,23 @@ impl InMemoryMcpGateway {
     /// as the Python tool does.
     pub fn with_curation_store(mut self, store: CurationGuidelineStore) -> Self {
         self.curation_store = Some(Arc::new(store));
+        self
+    }
+
+    /// Attach the per-workspace document edit store (mirrors the Python
+    /// gateway wiring of ``AgentDocumentEditToolsMixin.document_edit_store``).
+    /// Without a store the ``document_edit`` tool fails closed, exactly as
+    /// the Python tool does.
+    pub fn with_document_edit_store(mut self, store: DocumentEditStore) -> Self {
+        self.document_edit_store = Some(Arc::new(store));
+        self
+    }
+
+    /// Attach the workspace ontology resolver (mirrors the Python gateway
+    /// wiring of ``AgentDocumentEditToolsMixin.ontology_resolver``). Without
+    /// a resolver the ``document_edit`` tool fails closed.
+    pub fn with_document_edit_resolver(mut self, resolver: DocumentEditResolver) -> Self {
+        self.document_edit_resolver = Some(Arc::new(resolver));
         self
     }
 
@@ -479,6 +512,8 @@ impl InMemoryMcpGateway {
             identity: Mutex::new(None),
             store_path: None,
             curation_store: None,
+            document_edit_store: None,
+            document_edit_resolver: None,
             llm_client: Some(llm_client),
         }
     }
@@ -498,6 +533,8 @@ impl InMemoryMcpGateway {
             identity: Mutex::new(None),
             store_path: None,
             curation_store: None,
+            document_edit_store: None,
+            document_edit_resolver: None,
             llm_client: Some(llm_client),
         }
     }
@@ -1214,6 +1251,67 @@ impl InMemoryMcpGateway {
                         "unknown curation_guideline operation: {other}"
                     ))),
                 }
+            }
+            // Mirrors Python AgentDocumentEditToolsMixin.document_edit
+            // (src/kogwistar_llm_wiki/agent/document_edit_tools.py):
+            // ontology-validated document edits; arbitrary graph editing is
+            // never exposed. Fail-closed responses mirror the Python tool
+            // (a response object, not a transport error).
+            "document_edit" => {
+                let workspace_id = arguments
+                    .get("workspace_id")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_owned();
+                if workspace_id.is_empty() {
+                    return Ok(json!({"valid": false, "errors": ["workspace_id_required"]}));
+                }
+                let (Some(store), Some(resolver)) = (
+                    self.document_edit_store.as_ref(),
+                    self.document_edit_resolver.as_ref(),
+                ) else {
+                    return Ok(json!({"valid": false, "errors": ["no_workspace_ontology"]}));
+                };
+                let request = parse_document_edit_request(arguments, &workspace_id);
+                let validation = resolver.validate_edit(&request);
+                let digest = compute_document_edit_digest(
+                    &request.workspace_id,
+                    &request.operation,
+                    request.document_id.as_deref(),
+                    &request.page_node_ids,
+                    request.source_cluster_id.as_deref(),
+                    1,
+                    request.topic_node_id.as_deref(),
+                    request.claim_node_id.as_deref(),
+                );
+                let proposal = DocumentEditProposal {
+                    workspace_id: request.workspace_id.clone(),
+                    operation: request.operation.clone(),
+                    document_id: request.document_id.clone(),
+                    page_node_ids: request.page_node_ids.clone(),
+                    source_cluster_id: request.source_cluster_id.clone(),
+                    valid: validation.valid,
+                    errors: validation.errors.clone(),
+                    proposed_mutations: validation.proposed_mutations.clone(),
+                    digest: digest.clone(),
+                    updated_at_ms: now_ms(),
+                };
+                if validation.valid {
+                    store.write(&proposal).map_err(|error| {
+                        McpServerError::Gateway(format!("document_edit write failed: {error}"))
+                    })?;
+                }
+                Ok(json!({
+                    "operation": request.operation,
+                    "workspace_id": request.workspace_id,
+                    "document_id": request.document_id,
+                    "valid": validation.valid,
+                    "errors": validation.errors,
+                    "proposed_mutations": validation.proposed_mutations,
+                    "source_cluster_id": validation.source_cluster_id,
+                    "digest": digest,
+                }))
             }
             _ => Err(McpServerError::Gateway(format!("unsupported tool: {name}"))),
         };
