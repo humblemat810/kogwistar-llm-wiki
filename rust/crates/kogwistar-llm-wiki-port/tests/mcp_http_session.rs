@@ -121,7 +121,7 @@ fn initialize_issues_session_and_enforces_session_lifecycle() {
     assert_eq!(list.status, 200);
     assert_eq!(
         list.body["result"]["tools"].as_array().map(Vec::len),
-        Some(19)
+        Some(20)
     );
 
     let missing = request(

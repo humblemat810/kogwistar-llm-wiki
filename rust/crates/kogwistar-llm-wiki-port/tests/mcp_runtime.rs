@@ -362,7 +362,7 @@ fn unknown_tool_is_rejected() {
 }
 
 #[test]
-fn all_19_mcp_tools_are_dispatched_through_runtime() {
+fn all_20_mcp_tools_are_dispatched_through_runtime() {
     let runtime = InMemoryCliRuntime::default();
     // The curation_guideline tool requires a guideline store, so this
     // dispatch sweep runs against a temp-dir-backed store.
@@ -379,8 +379,8 @@ fn all_19_mcp_tools_are_dispatched_through_runtime() {
     let specs = kogwistar_llm_wiki_port::mcp_server::tool_specs().unwrap();
     assert_eq!(
         specs.len(),
-        19,
-        "MCP tool specs must define exactly 19 tools"
+        20,
+        "MCP tool specs must define exactly 20 tools"
     );
     let names: Vec<_> = specs.iter().map(|s| s.name.as_str()).collect();
     let mut interaction_id = None;
@@ -404,6 +404,7 @@ fn all_19_mcp_tools_are_dispatched_through_runtime() {
         "propose",
         "confirm",
         "curation_guideline",
+        "document_edit",
     ] {
         assert!(names.contains(&name), "tool {name} missing from MCP specs");
         let args = if name == "memory_capture" {
