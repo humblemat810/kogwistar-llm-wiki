@@ -172,7 +172,7 @@ fn python_json_string(value: &str) -> String {
             '\t' => out.push_str("\\t"),
             '\u{08}' => out.push_str("\\b"),
             '\u{0c}' => out.push_str("\\f"),
-            _c if code < 0x20 || code >= 0x7F => {
+            _c if !(0x20..0x7F).contains(&code) => {
                 if code > 0xFFFF {
                     let plane = code - 0x10000;
                     out.push_str(&format!(
@@ -937,12 +937,7 @@ pub fn find_best_fuzzy_span(
             .then_with(|| (a.end - a.start).cmp(&(b.end - b.start)))
     });
     let mut seen_starts = std::collections::HashSet::new();
-    for hit in hits {
-        if seen_starts.insert(hit.start) {
-            return Some(hit);
-        }
-    }
-    None
+    hits.into_iter().find(|hit| seen_starts.insert(hit.start))
 }
 
 /// Normalize text the way kg-doc-parser ``page_index_normalize_text`` does:
