@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kogwistar-llm-wiki"
-version = "0.7.13"
+version = "0.7.14"
 description = "LLM-Wiki: a continuously-learning knowledge system built on Kogwistar"
 readme = "README.md"
 license = { text = "MIT" }
@@ -156,7 +156,7 @@ package-dir = {"" = "src"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-kogwistar_llm_wiki = ["_kogwistar_llm_wiki_rust.pyd", "_kogwistar_llm_wiki_rust*.so"]
+kogwistar_llm_wiki = ["_kogwistar_llm_wiki_rust.pyd", "_kogwistar_llm_wiki_rust*.so", "ontology/*.json"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
