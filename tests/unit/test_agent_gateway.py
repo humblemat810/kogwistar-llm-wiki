@@ -149,7 +149,7 @@ def test_public_discovery_and_readiness_endpoints(monkeypatch):
             "status", "hypergraph_search", "history", "memory_recall",
             "memory_capture", "memory_review", "multimodal_capture",
             "multimodal_index", "multimodal_search", "multimodal_status",
-            "propose", "confirm", "curation_guideline",
+            "propose", "confirm", "curation_guideline", "document_edit",
         ]
     finally:
         server.shutdown()
@@ -319,7 +319,7 @@ def test_native_mcp_registers_exact_semantic_tools_and_descriptions():
         "status", "hypergraph_search", "history", "memory_recall",
         "memory_capture", "memory_review", "multimodal_capture",
         "multimodal_index", "multimodal_search", "multimodal_status",
-        "propose", "confirm", "curation_guideline",
+        "propose", "confirm", "curation_guideline", "document_edit",
     ]
     assert all(tool.description for tool in tools)
     query = next(tool for tool in tools if tool.name == "query")
@@ -483,6 +483,7 @@ def test_native_mcp_streamable_http_preserves_wire_contract():
                         "propose",
                         "confirm",
                         "curation_guideline",
+                        "document_edit",
                     }
                     result = await session.call_tool(
                         "query",
@@ -557,7 +558,7 @@ def test_agent_protocol_routes_expose_response_chat_a2a_and_mcp(monkeypatch):
             "status", "hypergraph_search", "history", "memory_recall",
             "memory_capture", "memory_review", "multimodal_capture",
             "multimodal_index", "multimodal_search", "multimodal_status",
-            "propose", "confirm", "curation_guideline",
+            "propose", "confirm", "curation_guideline", "document_edit",
         }
 
         encoded = json.dumps({"message": {"parts": [{"text": "hello"}]}, "workspace_id": "w", "background": False}).encode()
