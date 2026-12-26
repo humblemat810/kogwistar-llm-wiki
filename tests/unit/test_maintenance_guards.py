@@ -1,6 +1,5 @@
 """Tests for maintenance guard stage requirements."""
 
-import pytest
 from kogwistar_llm_wiki.maintenance.maintenance_guards import required_stage_for_maintenance
 
 

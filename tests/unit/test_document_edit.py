@@ -6,9 +6,7 @@ Each test is self-contained and documents the expected behavior.
 
 from __future__ import annotations
 
-import tempfile
 from pathlib import Path
-from typing import cast
 
 import pytest
 
@@ -17,8 +15,6 @@ from kogwistar_llm_wiki.ontology.resolver import (
     OntologyResolver,
 )
 from kogwistar_llm_wiki.agent.document_edit_tools import (
-    AgentDocumentEditToolsMixin,
-    DocumentEditProposal,
     DocumentEditStore,
     build_document_edit_proposal,
     compute_document_edit_digest,
@@ -31,7 +27,6 @@ class TestDocumentEditTool:
     def test_document_edit_store_write_and_read(self, tmp_path: Path) -> None:
         """DocumentEditStore persists proposals and can read them back."""
         store = DocumentEditStore(tmp_path)
-        resolver = OntologyResolver.load_from_file()
 
         validation = EditValidationResult(
             valid=True,
@@ -54,7 +49,7 @@ class TestDocumentEditTool:
 
         assert read_back is not None
         assert "mark_same_document:doc-abc" in read_back
-        assert read_back["mark_same_document:doc-abc"].valid is True
+        assert read_back["mark_same_document:doc-abc"].validation.valid is True
         assert read_back["mark_same_document:doc-abc"].source_cluster_id == "cluster-123"
 
     def test_document_edit_store_clear(self, tmp_path: Path) -> None:

@@ -2,7 +2,7 @@
   "version": 1,
   "name": "page_document_assembler",
   "description": "Ontology for grouping source-document pages into one logical document via document_edit",
-"content_digest": "sha256:9f2d69947218735b1433c8fd827fa81d65addebc31c8f0606f59afdddb85017a",
+  "content_digest": "9f2d69947218735b1433c8fd827fa81d65addebc31c8f0606f59afdddb85017a",
   "classes": [
     {
       "name": "source_document",
@@ -62,19 +62,30 @@
   "edge_shapes": [
     {
       "relation": "member_of_document",
-      "allowed_source_roles": ["src"],
-      "allowed_target_roles": ["tgt"]
+      "allowed_source_roles": [
+        "src"
+      ],
+      "allowed_target_roles": [
+        "tgt"
+      ]
     },
     {
       "relation": "next_page",
-      "allowed_source_roles": ["src"],
-      "allowed_target_roles": ["tgt"]
+      "allowed_source_roles": [
+        "src"
+      ],
+      "allowed_target_roles": [
+        "tgt"
+      ]
     },
     {
       "relation": "derived_from",
-      "allowed_source_roles": ["src"],
-      "allowed_target_roles": ["tgt"]
+      "allowed_source_roles": [
+        "src"
+      ],
+      "allowed_target_roles": [
+        "tgt"
+      ]
     }
   ]
 }
-"content_digest": "sha256:fb42df441ecf458599c343f49cbd13a310998a9b2a7bc8d25487b4169040ca03",
