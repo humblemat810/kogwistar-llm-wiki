@@ -91,8 +91,8 @@ class TestInteropMcpContainer:
             response = client.list_tools()
             tools = response["payload"]["result"]["tools"]
             tool_names[label] = sorted(tool["name"] for tool in tools)
-        assert len(tool_names["python"]) == 20
-        assert len(tool_names["rust"]) == 20
+        assert len(tool_names["python"]) == 21
+        assert len(tool_names["rust"]) == 21
         assert tool_names["python"] == tool_names["rust"]
 
     def test_seam_payload_and_trace_contract_match(self, interop_containers):

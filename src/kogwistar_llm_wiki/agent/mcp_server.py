@@ -38,6 +38,7 @@ from ..configuration.identity import (
 )
 from ..memory import MemoryRecord
 from .gateway import AgentGateway
+from .tool_policy import authorize_tool, curated_only_lens_arguments
 from .w3c_trace import parse_trace_context_headers
 
 JsonObject = dict[str, JsonValue]
@@ -82,6 +83,8 @@ READ_TOOL_NAMES = frozenset(
         "multimodal_status",
     }
 )
+
+PERSONAL_WRITE_TOOL_NAMES = frozenset({"personal_write"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -575,6 +578,20 @@ def _tool_specs() -> tuple[tuple[str, str, JsonObject], ...]:
                 required=("workspace_id", "operation"),
             ),
         ),
+        (
+            "personal_write",
+            "Write personal knowledge into the caller's private personal "
+            "namespace. The namespace comes from the authenticated identity's "
+            "storage_ns claim; caller-supplied namespaces are never honored.",
+            _object_schema(
+                {
+                    "workspace_id": string(),
+                    "content": string(),
+                    "title": nullable_string,
+                },
+                required=("workspace_id", "content"),
+            ),
+        ),
     )
 
 
@@ -852,10 +869,21 @@ class AgentMcpServer:
                 }
                 if len(workspaces) == 1:
                     workspace = next(iter(workspaces))
-        scope = "read" if name in READ_TOOL_NAMES else "write"
+        scope = (
+            "read"
+            if name in READ_TOOL_NAMES or name in PERSONAL_WRITE_TOOL_NAMES
+            else "write"
+        )
+        authorize_tool(identity, name)
         authorize(identity, workspace_id=workspace, scope=scope)
         with claims_context(identity):
-            return cast(JsonObject, self.gateway.call_mcp_tool(name, arguments))
+            return cast(
+                JsonObject,
+                self.gateway.call_mcp_tool(
+                    name,
+                    curated_only_lens_arguments(identity, name, arguments),
+                ),
+            )
 
     async def call_tool(
         self, name: str, arguments: dict[str, object] | None = None

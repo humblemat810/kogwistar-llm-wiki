@@ -261,7 +261,14 @@ class TestDocumentEditToolWithResolver:
             )
 
     def test_server_wiring_passes_document_edit_dependencies(self) -> None:
-        """Both MCP server constructors wire the store and ontology resolver."""
+        """Both MCP server constructors wire the store and ontology resolver.
+
+        Approved contract change (configurable + composable ontology
+        selection): the resolver is now built through
+        ``ontology.config.load_ontology_resolver`` instead of the direct
+        ``OntologyResolver.load_from_file()`` call, so deployments can select
+        or compose ontology packages without code changes.
+        """
         import inspect
 
         from kogwistar_llm_wiki.cli import server_commands
@@ -269,7 +276,7 @@ class TestDocumentEditToolWithResolver:
         for function_name in ("serve_combined", "mcp"):
             source = inspect.getsource(getattr(server_commands, function_name))
             assert "document_edit_store=DocumentEditStore(" in source
-            assert "ontology_resolver=OntologyResolver.load_from_file()" in source
+            assert "ontology_resolver=load_ontology_resolver(" in source
 
 
 _TOPOLOGY_CONTENT = (

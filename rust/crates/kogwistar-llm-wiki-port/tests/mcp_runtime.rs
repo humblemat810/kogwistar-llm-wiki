@@ -362,7 +362,7 @@ fn unknown_tool_is_rejected() {
 }
 
 #[test]
-fn all_20_mcp_tools_are_dispatched_through_runtime() {
+fn all_21_mcp_tools_are_dispatched_through_runtime() {
     let runtime = InMemoryCliRuntime::default();
     // The curation_guideline tool requires a guideline store, so this
     // dispatch sweep runs against a temp-dir-backed store.
@@ -379,8 +379,8 @@ fn all_20_mcp_tools_are_dispatched_through_runtime() {
     let specs = kogwistar_llm_wiki_port::mcp_server::tool_specs().unwrap();
     assert_eq!(
         specs.len(),
-        20,
-        "MCP tool specs must define exactly 20 tools"
+        21,
+        "MCP tool specs must define exactly 21 tools"
     );
     let names: Vec<_> = specs.iter().map(|s| s.name.as_str()).collect();
     let mut interaction_id = None;

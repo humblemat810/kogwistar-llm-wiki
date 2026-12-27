@@ -249,7 +249,7 @@ fn admin_scope_bypasses_tool_scope_gate() {
 }
 
 #[test]
-fn tool_scope_classification_covers_all_18() {
+fn tool_scope_classification_covers_all_21() {
     let all_tools = [
         "query",
         "search",
@@ -269,6 +269,9 @@ fn tool_scope_classification_covers_all_18() {
         "multimodal_status",
         "propose",
         "confirm",
+        "curation_guideline",
+        "document_edit",
+        "personal_write",
     ];
     for tool in all_tools {
         let scope = tool_scope(tool);

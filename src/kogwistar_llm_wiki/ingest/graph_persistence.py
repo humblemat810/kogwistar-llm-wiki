@@ -14,8 +14,10 @@ from kg_doc_parser.workflow_ingest.semantics import (
 from kogwistar.engine_core.models import GraphExtractionWithIDs
 from kogwistar.id_provider import stable_id
 
+from ..configuration.workspace import GraphSpace
 from ..models import IngestPipelineRequest
 from ..parsing.parse_views import SourceRegion
+from ..security.namespace_acl import workspace_acl_metadata
 from ..utils import _temporary_namespace
 from .contracts import IngestPipelineHost, ParseSourceResult
 
@@ -307,6 +309,9 @@ class GraphPersistenceMixin:
             "source_revision_document_id": source_document_id,
             "source_uri": request.source_uri,
         }
+        metadata.update(
+            workspace_acl_metadata(request.workspace_id, GraphSpace.SOURCE)
+        )
         if parse_generation_id:
             metadata["parse_generation_id"] = parse_generation_id
         if parse_generation_member_id:

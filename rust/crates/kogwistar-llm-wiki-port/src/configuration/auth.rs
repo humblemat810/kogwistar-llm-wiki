@@ -290,7 +290,7 @@ async fn authenticate_jwt(token: &str) -> Result<Option<LlmWikiIdentity>, Identi
         .and_then(Value::as_str)
         .map(str::trim)
         .map(str::to_lowercase)
-        .filter(|r| matches!(r.as_str(), "ro" | "rw"))
+        .filter(|r| matches!(r.as_str(), "ro" | "rw" | "admin" | "end_user" | "curator"))
         .unwrap_or_else(|| "ro".to_string());
     let workspaces = workspace_items(
         &claims
@@ -308,15 +308,25 @@ async fn authenticate_jwt(token: &str) -> Result<Option<LlmWikiIdentity>, Identi
         .map(str::to_lowercase)
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| principal.clone());
-    Ok(Some(LlmWikiIdentity::new(
-        &principal,
-        scopes,
-        &role,
-        &security_scope,
-        &workspaces.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
-        claims,
-        "kogwistar_jwt",
-    )))
+    let groups = string_items(claims.get("groups").unwrap_or(&Value::Null), false);
+    let storage_ns = claims
+        .get("storage_ns")
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+        .trim()
+        .to_owned();
+    Ok(Some(
+        LlmWikiIdentity::new(
+            &principal,
+            scopes,
+            &role,
+            &security_scope,
+            &workspaces.iter().map(|s| s.as_str()).collect::<Vec<_>>(),
+            claims,
+            "kogwistar_jwt",
+        )
+        .with_personal_context(groups, &storage_ns),
+    ))
 }
 
 async fn fetch_jwks() -> Result<JwksCache, Box<dyn std::error::Error + Send + Sync>> {

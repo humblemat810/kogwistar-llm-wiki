@@ -27,9 +27,10 @@ fn exposes_all_python_tool_names_and_schemas() {
             "confirm",
             "curation_guideline",
             "document_edit",
+            "personal_write",
         ]
     );
-    assert_eq!(specs.len(), 20);
+    assert_eq!(specs.len(), 21);
     let query = specs.iter().find(|spec| spec.name == "query").unwrap();
     assert_eq!(query.input_schema["type"], "object");
     assert_eq!(query.input_schema["required"][0], "workspace_id");

@@ -10,6 +10,13 @@ repo with no API breakage.
 
 from __future__ import annotations
 
+from .config import (
+    BUNDLED_ONTOLOGY_PACKAGE_PATH,
+    ONTOLOGY_PATHS_ENV_VAR,
+    compose_ontology_packages,
+    load_ontology_packages,
+    load_ontology_resolver,
+)
 from .resolver import (
     CitedSpan,
     EditValidationResult,
@@ -29,10 +36,15 @@ def load_page_document_assembler_ontology() -> OntologyPackage:
 
 
 __all__ = [
+    "BUNDLED_ONTOLOGY_PACKAGE_PATH",
     "CitedSpan",
     "EditValidationResult",
     "OntologyPackage",
     "OntologyResolver",
+    "ONTOLOGY_PATHS_ENV_VAR",
     "ResolvedSpan",
+    "compose_ontology_packages",
+    "load_ontology_packages",
+    "load_ontology_resolver",
     "load_page_document_assembler_ontology",
 ]

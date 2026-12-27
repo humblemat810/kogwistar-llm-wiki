@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from typing import Protocol, TypeAlias, TypedDict
+from typing import TYPE_CHECKING, Protocol, TypeAlias, TypedDict
 
 from kogwistar.json_types import JsonValue
 
 from ..models import IngestPipelineRequest
 from ..otel import LlmWikiTelemetry
 from ..workbench.workbench_api import WorkbenchApi
+
+if TYPE_CHECKING:
+    from ..configuration.identity import LlmWikiIdentity
 
 ToolArguments: TypeAlias = Mapping[str, JsonValue]
 JsonObject = dict[str, JsonValue]
@@ -79,6 +82,12 @@ class AgentGatewayHost(Protocol):
     def multimodal_index(self, arguments: ToolArguments) -> JsonObject: ...
     def multimodal_search(self, arguments: ToolArguments) -> JsonObject: ...
     def multimodal_status(self, arguments: ToolArguments) -> JsonObject: ...
+    def personal_write(
+        self,
+        arguments: ToolArguments,
+        *,
+        identity: "LlmWikiIdentity | None" = None,
+    ) -> JsonObject: ...
     def propose(self, arguments: ToolArguments) -> JsonObject: ...
     def confirm(self, arguments: ToolArguments) -> JsonObject: ...
     def document_edit(self, arguments: ToolArguments) -> JsonObject: ...

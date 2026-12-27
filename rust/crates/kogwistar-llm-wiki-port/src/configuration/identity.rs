@@ -11,6 +11,10 @@ pub struct LlmWikiIdentity {
     pub role: String,
     pub security_scope: String,
     pub workspaces: BTreeSet<String>,
+    #[serde(default)]
+    pub groups: BTreeSet<String>,
+    #[serde(default)]
+    pub storage_ns: String,
     pub claims: Value,
     pub auth_mode: String,
 }
@@ -38,9 +42,25 @@ impl LlmWikiIdentity {
             role: role.to_string(),
             security_scope: security_scope.to_string(),
             workspaces: workspaces.iter().map(|name| name.to_string()).collect(),
+            groups: BTreeSet::new(),
+            storage_ns: String::new(),
             claims,
             auth_mode: auth_mode.to_string(),
         }
+    }
+
+    #[must_use]
+    pub fn with_personal_context(
+        mut self,
+        groups: impl IntoIterator<Item = impl AsRef<str>>,
+        storage_ns: &str,
+    ) -> Self {
+        self.groups = groups
+            .into_iter()
+            .map(|group| group.as_ref().to_owned())
+            .collect();
+        self.storage_ns = storage_ns.trim().to_owned();
+        self
     }
 }
 
@@ -81,7 +101,7 @@ fn string_items(value: &Value) -> BTreeSet<String> {
 pub fn identity_can(identity: &LlmWikiIdentity, scope: &str) -> bool {
     identity.scopes.contains(scope)
         || identity.scopes.contains("admin")
-        || (identity.role == "rw" && scope == "write")
+        || (matches!(identity.role.as_str(), "rw" | "admin" | "curator") && scope == "write")
 }
 
 pub fn workspace_permissions(

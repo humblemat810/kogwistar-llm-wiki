@@ -24,6 +24,7 @@ use crate::multimodal_projection::{
     embed_pending, FakeMultimodalEncoder, InMemoryMultimodalProjectionStore, MultimodalEncoder,
     MultimodalSourceUnit, SourceModality,
 };
+use crate::personal_write::{authorize_personal_write_target, personal_write_payload};
 use crate::project_memory::{MemoryService, MemoryServiceConfig};
 
 const READ_TOOLS: &[&str] = &[
@@ -37,6 +38,7 @@ const READ_TOOLS: &[&str] = &[
     "memory_review",
     "multimodal_search",
     "multimodal_status",
+    "personal_write",
 ];
 
 const WRITE_TOOLS: &[&str] = &[
@@ -379,6 +381,7 @@ pub struct InMemoryMcpGateway {
     /// fail closed with ``no_workspace_ontology``.
     document_edit_resolver: Option<Arc<DocumentEditResolver>>,
     llm_client: Option<Arc<dyn LlmClient>>,
+    personal_nodes: Mutex<BTreeMap<String, Value>>,
 }
 
 impl InMemoryMcpGateway {
@@ -397,6 +400,7 @@ impl InMemoryMcpGateway {
             document_edit_store: None,
             document_edit_resolver: None,
             llm_client: None,
+            personal_nodes: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -515,6 +519,7 @@ impl InMemoryMcpGateway {
             document_edit_store: None,
             document_edit_resolver: None,
             llm_client: Some(llm_client),
+            personal_nodes: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -536,6 +541,7 @@ impl InMemoryMcpGateway {
             document_edit_store: None,
             document_edit_resolver: None,
             llm_client: Some(llm_client),
+            personal_nodes: Mutex::new(BTreeMap::new()),
         }
     }
 }
@@ -578,6 +584,8 @@ impl InMemoryMcpGateway {
         request_identity: Option<&LlmWikiIdentity>,
     ) -> Result<Value, McpServerError> {
         // Authorization gate: classify tool scope and enforce identity + workspace ACL.
+        // The role tool policy runs first, mirroring Python
+        // `agent/mcp_server.py::_dispatch` (authorize_tool before authorize).
         let scope = tool_scope(name);
         let workspace_id = arguments
             .get("workspace_id")
@@ -585,6 +593,17 @@ impl InMemoryMcpGateway {
             .unwrap_or_default()
             .trim()
             .to_owned();
+        let stored_identity = self
+            .identity
+            .lock()
+            .expect("identity lock poisoned")
+            .clone();
+        let identity_ref: Option<&LlmWikiIdentity> = request_identity.or(stored_identity.as_ref());
+        crate::tool_policy::authorize_tool(identity_ref, name)
+            .map_err(|error| McpServerError::Gateway(error.message))?;
+        let pinned_arguments =
+            crate::tool_policy::curated_only_lens_arguments(identity_ref, name, arguments);
+        let arguments = &pinned_arguments;
         if scope != "none" {
             let auth = self
                 .authorize_request(&workspace_id, scope, request_identity)
@@ -1311,6 +1330,63 @@ impl InMemoryMcpGateway {
                     "proposed_mutations": validation.proposed_mutations,
                     "source_cluster_id": validation.source_cluster_id,
                     "digest": digest,
+                }))
+            }
+            // Mirrors Python AgentPersonalWriteToolsMixin.personal_write
+            // (src/kogwistar_llm_wiki/agent/personal_write_tools.py).
+            "personal_write" => {
+                let workspace_id = req_str(arguments, "workspace_id")?;
+                let content = opt_str(arguments, "content").unwrap_or_default();
+                let content = content.trim();
+                if content.is_empty() {
+                    return Err(McpServerError::Gateway(
+                        "personal_write requires non-empty content".to_owned(),
+                    ));
+                }
+                let stored_identity = self.identity.lock().expect("identity lock").clone();
+                let identity = request_identity
+                    .or(stored_identity.as_ref())
+                    .ok_or_else(|| {
+                        McpServerError::Gateway(
+                            "forbidden: authenticated identity is required".to_owned(),
+                        )
+                    })?;
+                let namespace = authorize_personal_write_target(identity, &workspace_id)
+                    .map_err(|error| McpServerError::Gateway(error.message))?;
+                let title = opt_str(arguments, "title").unwrap_or_default();
+                let title = title.trim();
+                let title = if title.is_empty() {
+                    "Personal Knowledge"
+                } else {
+                    title
+                };
+                let mut nodes = self
+                    .personal_nodes
+                    .lock()
+                    .expect("personal nodes lock poisoned");
+                let ids = crate::personal_write::personal_write_ids(
+                    &workspace_id,
+                    &identity.principal_id,
+                    content,
+                );
+                let already_present = nodes.contains_key(&ids.node_id);
+                let (node_id, node) = personal_write_payload(
+                    &ids,
+                    &workspace_id,
+                    &identity.principal_id,
+                    &identity.storage_ns,
+                    content,
+                    title,
+                    now_ms(),
+                );
+                nodes.entry(node_id.clone()).or_insert(node);
+                Ok(json!({
+                    "written": true,
+                    "node_id": node_id,
+                    "note_document_id": ids.note_document_id,
+                    "namespace": namespace,
+                    "workspace_id": workspace_id,
+                    "already_present": already_present,
                 }))
             }
             _ => Err(McpServerError::Gateway(format!("unsupported tool: {name}"))),

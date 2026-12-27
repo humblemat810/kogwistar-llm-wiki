@@ -93,34 +93,47 @@ class OntologyPackage:
     content_digest: str
 
     def verify_digest(self) -> bool:
-        payload = {
-            "version": self.version,
-            "name": self.name,
-            "classes": [
-                {"name": c.name, "required_fields": c.required_fields}
-                for c in self.classes
-            ],
-            "relations": [
-                {
-                    "name": r.name,
-                    "source_role": r.source_role,
-                    "target_role": r.target_role,
-                }
-                for r in self.relations
-            ],
-            "edge_shapes": [
-                {
-                    "relation": e.relation,
-                    "allowed_source_roles": e.allowed_source_roles,
-                    "allowed_target_roles": e.allowed_target_roles,
-                }
-                for e in self.edge_shapes
-            ],
-        }
-        expected = hashlib.sha256(
-            json.dumps(payload, sort_keys=True).encode("utf-8")
-        ).hexdigest()
-        return expected == self.content_digest
+        return _package_content_digest(self) == self.content_digest
+
+
+def _normalized_package_payload(package: OntologyPackage) -> dict[str, Any]:
+    """Return the frozen digest-normalization subset of ``package``.
+
+    The normalization is a contract: the Rust port renders this exact
+    payload byte-identically (see ``python_digest_payload`` in
+    ``rust/crates/kogwistar-llm-wiki-port/src/document_edit.rs``).
+    """
+    return {
+        "version": package.version,
+        "name": package.name,
+        "classes": [
+            {"name": c.name, "required_fields": c.required_fields}
+            for c in package.classes
+        ],
+        "relations": [
+            {
+                "name": r.name,
+                "source_role": r.source_role,
+                "target_role": r.target_role,
+            }
+            for r in package.relations
+        ],
+        "edge_shapes": [
+            {
+                "relation": e.relation,
+                "allowed_source_roles": e.allowed_source_roles,
+                "allowed_target_roles": e.allowed_target_roles,
+            }
+            for e in package.edge_shapes
+        ],
+    }
+
+
+def _package_content_digest(package: OntologyPackage) -> str:
+    """Return the frozen content digest of ``package``."""
+    return hashlib.sha256(
+        json.dumps(_normalized_package_payload(package), sort_keys=True).encode("utf-8")
+    ).hexdigest()
 
 
 @dataclass(frozen=True, slots=True)

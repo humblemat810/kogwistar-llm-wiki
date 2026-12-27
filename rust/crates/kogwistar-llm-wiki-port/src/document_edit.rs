@@ -34,6 +34,7 @@ use std::sync::Mutex;
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
+use thiserror::Error;
 
 use crate::ids::stable_id;
 
@@ -384,46 +385,46 @@ impl DocumentEditResolver {
     /// Parse and digest-verify an ontology package document (mirrors Python
     /// `_parse_ontology_package` plus the ``load_from_file`` digest gate).
     pub fn from_json_str(raw: &str) -> Option<Self> {
-        let parsed: RawOntologyPackage = serde_json::from_str(raw).ok()?;
-        let package = OntologyPackage {
-            version: parsed.version,
-            name: parsed.name,
-            description: parsed.description,
-            classes: parsed
-                .classes
-                .into_iter()
-                .map(|c| OntologyClassDescriptor {
-                    name: c.name,
-                    description: c.description,
-                    required_fields: c.required_fields,
-                    optional_fields: c.optional_fields,
-                })
-                .collect(),
-            relations: parsed
-                .relations
-                .into_iter()
-                .map(|r| OntologyRelationDescriptor {
-                    name: r.name,
-                    description: r.description,
-                    source_role: r.source_role,
-                    target_role: r.target_role,
-                })
-                .collect(),
-            edge_shapes: parsed
-                .edge_shapes
-                .into_iter()
-                .map(|e| OntologyEdgeShapeDescriptor {
-                    relation: e.relation,
-                    allowed_source_roles: e.allowed_source_roles,
-                    allowed_target_roles: e.allowed_target_roles,
-                })
-                .collect(),
-            content_digest: parsed.content_digest,
-        };
-        if !package.verify_digest() {
-            return None;
-        }
+        let package = package_from_json_str(raw, "<inline>").ok()?;
         Some(Self { package })
+    }
+
+    /// Build a resolver from the selection priority chain (mirrors Python
+    /// `config.load_ontology_resolver`): explicit path > per-workspace
+    /// config `<data_dir>/ontology/<workspace_id>.json` >
+    /// `LLM_WIKI_ONTOLOGY_PATHS` env var (path separator separated; multiple
+    /// entries compose) > embedded bundled default.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub fn load_with_selection(
+        workspace_id: Option<&str>,
+        data_dir: Option<&Path>,
+        explicit_path: Option<&Path>,
+    ) -> Result<Self, OntologyLoadError> {
+        match resolve_selection_paths(workspace_id, data_dir, explicit_path)? {
+            None => Self::load_default().ok_or(OntologyLoadError::EmbeddedUnavailable),
+            Some(paths) => {
+                let mut packages = Vec::with_capacity(paths.len());
+                for path in &paths {
+                    packages.push(load_package_file(path)?);
+                }
+                Ok(Self {
+                    package: compose_packages(&packages)?,
+                })
+            }
+        }
+    }
+
+    /// wasm32 has no filesystem or environment, so selection inputs are
+    /// ignored and the embedded bundled default is used (mirrors the Python
+    /// bundled-default fallback branch of `config.load_ontology_resolver`).
+    #[cfg(target_arch = "wasm32")]
+    pub fn load_with_selection(
+        workspace_id: Option<&str>,
+        data_dir: Option<&Path>,
+        explicit_path: Option<&Path>,
+    ) -> Result<Self, OntologyLoadError> {
+        let _ = (workspace_id, data_dir, explicit_path);
+        Self::load_default().ok_or(OntologyLoadError::EmbeddedUnavailable)
     }
 
     /// Mirror Python `OntologyResolver.validate_edit`.
@@ -1432,6 +1433,326 @@ fn non_empty_str(arguments: &Value, name: &str) -> Option<String> {
         .filter(|value| !value.is_empty())
 }
 
+/// Error returned by [`compose_packages`] (mirrors Python
+/// `config.compose_ontology_packages` raising `ValueError`).
+#[derive(Debug, Eq, PartialEq, Error)]
+pub enum OntologyCompositionError {
+    /// Mirrors Python
+    /// `ValueError("ontology_composition_conflict:<kind>:<name>")`.
+    #[error("ontology_composition_conflict:{kind}:{name}")]
+    Conflict { kind: &'static str, name: String },
+    /// Mirrors Python
+    /// `ValueError("ontology_composition_requires_at_least_one_package")`.
+    #[error("ontology_composition_requires_at_least_one_package")]
+    Empty,
+}
+
+/// Error returned by [`DocumentEditResolver::load_with_selection`] (mirrors
+/// Python `config.load_ontology_resolver` / `load_ontology_packages`
+/// raising `FileNotFoundError` / `ValueError`).
+#[derive(Debug, Eq, PartialEq, Error)]
+pub enum OntologyLoadError {
+    /// Mirrors Python `FileNotFoundError("ontology_package_missing:<path>")`.
+    #[error("ontology_package_missing:{path}")]
+    Missing { path: String },
+    /// Mirrors Python `ValueError("invalid_ontology_package:<path>")`.
+    #[error("invalid_ontology_package:{path}")]
+    Invalid { path: String },
+    /// Mirrors Python
+    /// `ValueError("invalid_ontology_selection_config:<path>")`.
+    #[error("invalid_ontology_selection_config:{path}")]
+    InvalidSelectionConfig { path: String },
+    /// Mirrors Python
+    /// `ValueError("ontology_package_digest_mismatch:<name>:<path>")`.
+    #[error("ontology_package_digest_mismatch:{name}:{path}")]
+    DigestMismatch { name: String, path: String },
+    /// The embedded bundled package failed its own digest gate (Python's
+    /// bundled file ships verified with the wheel, so this is unreachable
+    /// in practice).
+    #[error("embedded_ontology_unavailable")]
+    EmbeddedUnavailable,
+    #[error(transparent)]
+    Composition(#[from] OntologyCompositionError),
+}
+
+/// Parse an ontology package document and verify its digest (mirrors the
+/// Python `_parse_ontology_package` plus the per-file digest gate inside
+/// `config.load_ontology_packages`).
+fn package_from_json_str(raw: &str, display: &str) -> Result<OntologyPackage, OntologyLoadError> {
+    let parsed: RawOntologyPackage =
+        serde_json::from_str(raw).map_err(|_| OntologyLoadError::Invalid {
+            path: display.to_owned(),
+        })?;
+    let package = OntologyPackage {
+        version: parsed.version,
+        name: parsed.name,
+        description: parsed.description,
+        classes: parsed
+            .classes
+            .into_iter()
+            .map(|c| OntologyClassDescriptor {
+                name: c.name,
+                description: c.description,
+                required_fields: c.required_fields,
+                optional_fields: c.optional_fields,
+            })
+            .collect(),
+        relations: parsed
+            .relations
+            .into_iter()
+            .map(|r| OntologyRelationDescriptor {
+                name: r.name,
+                description: r.description,
+                source_role: r.source_role,
+                target_role: r.target_role,
+            })
+            .collect(),
+        edge_shapes: parsed
+            .edge_shapes
+            .into_iter()
+            .map(|e| OntologyEdgeShapeDescriptor {
+                relation: e.relation,
+                allowed_source_roles: e.allowed_source_roles,
+                allowed_target_roles: e.allowed_target_roles,
+            })
+            .collect(),
+        content_digest: parsed.content_digest,
+    };
+    if !package.verify_digest() {
+        return Err(OntologyLoadError::DigestMismatch {
+            name: package.name.clone(),
+            path: display.to_owned(),
+        });
+    }
+    Ok(package)
+}
+
+/// Deterministically merge ontology packages into one composed package
+/// (mirrors Python `config.compose_ontology_packages`). Identical duplicate
+/// class/relation/edge-shape definitions dedupe; the same name with a
+/// conflicting definition returns `OntologyCompositionError::Conflict` with
+/// the same message as the Python `ValueError`. The composed package carries
+/// a fresh self-consistent `content_digest` rendered byte-identically to the
+/// Python normalization.
+pub fn compose_packages(
+    packages: &[OntologyPackage],
+) -> Result<OntologyPackage, OntologyCompositionError> {
+    let Some(first) = packages.first() else {
+        return Err(OntologyCompositionError::Empty);
+    };
+    if packages.len() == 1 {
+        return Ok(first.clone());
+    }
+    let mut classes: Vec<OntologyClassDescriptor> = Vec::new();
+    for package in packages {
+        for descriptor in &package.classes {
+            match classes
+                .iter()
+                .position(|existing| existing.name == descriptor.name)
+            {
+                None => classes.push(descriptor.clone()),
+                Some(index) if classes[index] == *descriptor => {}
+                Some(_) => {
+                    return Err(OntologyCompositionError::Conflict {
+                        kind: "class",
+                        name: descriptor.name.clone(),
+                    });
+                }
+            }
+        }
+    }
+    let mut relations: Vec<OntologyRelationDescriptor> = Vec::new();
+    for package in packages {
+        for descriptor in &package.relations {
+            match relations
+                .iter()
+                .position(|existing| existing.name == descriptor.name)
+            {
+                None => relations.push(descriptor.clone()),
+                Some(index) if relations[index] == *descriptor => {}
+                Some(_) => {
+                    return Err(OntologyCompositionError::Conflict {
+                        kind: "relation",
+                        name: descriptor.name.clone(),
+                    });
+                }
+            }
+        }
+    }
+    let mut edge_shapes: Vec<OntologyEdgeShapeDescriptor> = Vec::new();
+    for package in packages {
+        for descriptor in &package.edge_shapes {
+            match edge_shapes
+                .iter()
+                .position(|existing| existing.relation == descriptor.relation)
+            {
+                None => edge_shapes.push(descriptor.clone()),
+                Some(index) if edge_shapes[index] == *descriptor => {}
+                Some(_) => {
+                    return Err(OntologyCompositionError::Conflict {
+                        kind: "edge_shape",
+                        name: descriptor.relation.clone(),
+                    });
+                }
+            }
+        }
+    }
+    let mut names: Vec<&str> = packages
+        .iter()
+        .map(|package| package.name.as_str())
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.sort_unstable();
+    names.dedup();
+    let mut composed = OntologyPackage {
+        version: packages
+            .iter()
+            .map(|package| package.version)
+            .max()
+            .unwrap_or(1),
+        name: names.join("+"),
+        description: packages
+            .iter()
+            .map(|package| package.description.as_str())
+            .filter(|description| !description.is_empty())
+            .collect::<Vec<_>>()
+            .join(" | "),
+        classes,
+        relations,
+        edge_shapes,
+        content_digest: String::new(),
+    };
+    composed.content_digest =
+        hex::encode(Sha256::digest(composed.python_digest_payload().as_bytes()));
+    Ok(composed)
+}
+
+/// Environment variable naming ontology package / selection config paths
+/// (mirrors Python `config.ONTOLOGY_PATHS_ENV_VAR`).
+#[cfg(not(target_arch = "wasm32"))]
+pub const ONTOLOGY_PATHS_ENV_VAR: &str = "LLM_WIKI_ONTOLOGY_PATHS";
+
+/// Read, parse and digest-verify one package file (mirrors the per-file
+/// branch of Python `config.load_ontology_packages`).
+#[cfg(not(target_arch = "wasm32"))]
+fn load_package_file(path: &Path) -> Result<OntologyPackage, OntologyLoadError> {
+    let display = path.display().to_string();
+    let text = fs::read_to_string(path).map_err(|_| OntologyLoadError::Missing {
+        path: display.clone(),
+    })?;
+    package_from_json_str(&text, &display)
+}
+
+/// A JSON document is a selection config when it carries `packages` or
+/// `path` (mirrors Python `config._is_selection_config`).
+#[cfg(not(target_arch = "wasm32"))]
+fn is_selection_config(value: &Value) -> bool {
+    value.get("packages").is_some_and(|entry| !entry.is_null())
+        || value.get("path").is_some_and(|entry| !entry.is_null())
+}
+
+/// Expand a selection config into package paths; relative entries resolve
+/// against the config file's directory (mirrors Python
+/// `config._selection_config_package_paths`).
+#[cfg(not(target_arch = "wasm32"))]
+fn parse_selection_config(
+    value: &Value,
+    config_path: &Path,
+) -> Result<Vec<PathBuf>, OntologyLoadError> {
+    let invalid = || OntologyLoadError::InvalidSelectionConfig {
+        path: config_path.display().to_string(),
+    };
+    let entries: Vec<String> =
+        if let Some(packages) = value.get("packages").filter(|entry| !entry.is_null()) {
+            let Some(array) = packages.as_array() else {
+                return Err(invalid());
+            };
+            let mut collected = Vec::with_capacity(array.len());
+            for item in array {
+                let Some(text) = item.as_str() else {
+                    return Err(invalid());
+                };
+                collected.push(text.to_owned());
+            }
+            collected
+        } else if let Some(single) = value.get("path") {
+            let Some(text) = single.as_str() else {
+                return Err(invalid());
+            };
+            vec![text.to_owned()]
+        } else {
+            return Err(invalid());
+        };
+    if entries.is_empty() || entries.iter().any(|entry| entry.trim().is_empty()) {
+        return Err(invalid());
+    }
+    let base = config_path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    Ok(entries
+        .iter()
+        .map(|entry| {
+            let candidate = PathBuf::from(entry);
+            if candidate.is_absolute() {
+                candidate
+            } else {
+                base.join(candidate)
+            }
+        })
+        .collect())
+}
+
+/// Expand one path into package paths; selection configs expand, plain
+/// package JSONs stay as-is (mirrors Python `config.expand_selection_path`).
+#[cfg(not(target_arch = "wasm32"))]
+fn expand_selection_path(path: &Path) -> Result<Vec<PathBuf>, OntologyLoadError> {
+    let display = path.display().to_string();
+    let text = fs::read_to_string(path).map_err(|_| OntologyLoadError::Missing {
+        path: display.clone(),
+    })?;
+    let value: Value =
+        serde_json::from_str(&text).map_err(|_| OntologyLoadError::Invalid { path: display })?;
+    if is_selection_config(&value) {
+        parse_selection_config(&value, path)
+    } else {
+        Ok(vec![path.to_path_buf()])
+    }
+}
+
+/// Resolve the selection priority chain to package paths, or `None` for the
+/// embedded bundled default (mirrors Python
+/// `config._resolve_selection_paths`).
+#[cfg(not(target_arch = "wasm32"))]
+fn resolve_selection_paths(
+    workspace_id: Option<&str>,
+    data_dir: Option<&Path>,
+    explicit_path: Option<&Path>,
+) -> Result<Option<Vec<PathBuf>>, OntologyLoadError> {
+    if let Some(explicit) = explicit_path {
+        return Ok(Some(expand_selection_path(explicit)?));
+    }
+    if let (Some(workspace), Some(dir)) = (workspace_id, data_dir) {
+        let config_path = dir.join("ontology").join(format!("{workspace}.json"));
+        if config_path.is_file() {
+            return Ok(Some(expand_selection_path(&config_path)?));
+        }
+    }
+    if let Ok(value) = std::env::var(ONTOLOGY_PATHS_ENV_VAR) {
+        let entries: Vec<PathBuf> = std::env::split_paths(&value)
+            .filter(|path| !path.as_os_str().is_empty())
+            .collect();
+        if !entries.is_empty() {
+            let mut paths = Vec::new();
+            for entry in &entries {
+                paths.extend(expand_selection_path(entry)?);
+            }
+            return Ok(Some(paths));
+        }
+    }
+    Ok(None)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1796,5 +2117,256 @@ mod tests {
         assert!(read_back.contains_key("mark_same_document:doc-abc"));
         store.clear("ws-test").expect("clear");
         assert!(store.read("ws-test").is_none());
+    }
+
+    // --- Frozen batch: configurable + composable ontology selection.
+    // Mirrors tests/unit/test_ontology_config.py (Python side).
+
+    const STRATUM_PACKAGE_JSON: &str = r#"{"version":1,"name":"building_strata_mini","description":"Test-only mini package proving ontology composability","content_digest":"b477b67ed50bbc1bcfda8e6b3434ea081f6c956a6fac69c3d2451681bf676298","classes":[{"name":"stratum","description":"A building stratum layer","required_fields":["node_id","stratum_name"],"optional_fields":["depth_m"]}],"relations":[{"name":"overlies","description":"A stratum lies above another stratum","source_role":"src","target_role":"tgt"}],"edge_shapes":[{"relation":"overlies","allowed_source_roles":["stratum"],"allowed_target_roles":["stratum"]}]}"#;
+
+    fn stratum_package() -> OntologyPackage {
+        package_from_json_str(STRATUM_PACKAGE_JSON, "<test-stratum>")
+            .expect("stratum fixture digest verifies")
+    }
+
+    fn bundled_package() -> OntologyPackage {
+        DocumentEditResolver::load_default()
+            .expect("bundled digest verifies")
+            .package
+    }
+
+    #[test]
+    fn compose_packages_merges_two_packages() {
+        // Mirrors Python test_composition_merges_classes_relations_edge_shapes.
+        let composed = compose_packages(&[bundled_package(), stratum_package()]).expect("compose");
+        assert!(composed.verify_digest());
+        let class_names: Vec<&str> = composed.classes.iter().map(|c| c.name.as_str()).collect();
+        assert!(class_names.contains(&"source_document"));
+        assert!(class_names.contains(&"stratum"));
+        let relation_names: Vec<&str> =
+            composed.relations.iter().map(|r| r.name.as_str()).collect();
+        assert!(relation_names.contains(&"next_page"));
+        assert!(relation_names.contains(&"overlies"));
+        let shape_relations: Vec<&str> = composed
+            .edge_shapes
+            .iter()
+            .map(|e| e.relation.as_str())
+            .collect();
+        assert!(shape_relations.contains(&"next_page"));
+        assert!(shape_relations.contains(&"overlies"));
+        assert!(composed.name.contains("building_strata_mini"));
+        assert!(composed.name.contains("page_document_assembler"));
+    }
+
+    #[test]
+    fn compose_packages_conflict_errors() {
+        // Mirrors Python test_composition_conflict_raises.
+        let bundled = bundled_package();
+        let conflicting_class = OntologyPackage {
+            version: 1,
+            name: "conflicting".to_owned(),
+            description: String::new(),
+            classes: vec![OntologyClassDescriptor {
+                name: "source_document".to_owned(),
+                description: "different shape".to_owned(),
+                required_fields: vec!["node_id".to_owned()],
+                optional_fields: Vec::new(),
+            }],
+            relations: Vec::new(),
+            edge_shapes: Vec::new(),
+            content_digest: String::new(),
+        };
+        assert_eq!(
+            compose_packages(&[bundled.clone(), conflicting_class])
+                .unwrap_err()
+                .to_string(),
+            "ontology_composition_conflict:class:source_document"
+        );
+
+        let conflicting_relation = OntologyPackage {
+            version: 1,
+            name: "conflicting_relation".to_owned(),
+            description: String::new(),
+            classes: Vec::new(),
+            relations: vec![OntologyRelationDescriptor {
+                name: "next_page".to_owned(),
+                description: "different roles".to_owned(),
+                source_role: "tgt".to_owned(),
+                target_role: "src".to_owned(),
+            }],
+            edge_shapes: Vec::new(),
+            content_digest: String::new(),
+        };
+        assert_eq!(
+            compose_packages(&[bundled.clone(), conflicting_relation])
+                .unwrap_err()
+                .to_string(),
+            "ontology_composition_conflict:relation:next_page"
+        );
+
+        let conflicting_shape = OntologyPackage {
+            version: 1,
+            name: "conflicting_shape".to_owned(),
+            description: String::new(),
+            classes: Vec::new(),
+            relations: Vec::new(),
+            edge_shapes: vec![OntologyEdgeShapeDescriptor {
+                relation: "next_page".to_owned(),
+                allowed_source_roles: vec!["topic_node".to_owned()],
+                allowed_target_roles: vec!["src".to_owned()],
+            }],
+            content_digest: String::new(),
+        };
+        assert_eq!(
+            compose_packages(&[bundled, conflicting_shape])
+                .unwrap_err()
+                .to_string(),
+            "ontology_composition_conflict:edge_shape:next_page"
+        );
+    }
+
+    #[test]
+    fn compose_packages_deduplicates_identical_definitions() {
+        // Mirrors Python test_composition_deduplicates_identical_definitions.
+        let bundled = bundled_package();
+        let composed = compose_packages(&[bundled.clone(), bundled.clone()]).expect("dedupe");
+        assert_eq!(composed.classes.len(), bundled.classes.len());
+        assert_eq!(composed.relations.len(), bundled.relations.len());
+        assert_eq!(composed.edge_shapes.len(), bundled.edge_shapes.len());
+        assert_eq!(composed.name, bundled.name);
+    }
+
+    #[test]
+    fn compose_packages_empty_errors() {
+        // Mirrors Python compose_ontology_packages empty-input ValueError.
+        assert_eq!(
+            compose_packages(&[]).unwrap_err().to_string(),
+            "ontology_composition_requires_at_least_one_package"
+        );
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[serial_test::serial]
+    fn load_with_selection_explicit_path_wins() {
+        // Mirrors Python test_explicit_package_path_wins_over_config_and_env:
+        // both decoys point at missing files, so any wrong priority errors.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let stratum_path = dir.path().join("stratum.json");
+        fs::write(&stratum_path, STRATUM_PACKAGE_JSON).expect("write");
+        let ontology_dir = dir.path().join("ontology");
+        fs::create_dir_all(&ontology_dir).expect("mkdir");
+        fs::write(
+            ontology_dir.join("ws-demo.json"),
+            r#"{"packages": ["missing-decoy.json"]}"#,
+        )
+        .expect("write config");
+        std::env::set_var(ONTOLOGY_PATHS_ENV_VAR, dir.path().join("missing-env.json"));
+        let resolver = DocumentEditResolver::load_with_selection(
+            Some("ws-demo"),
+            Some(dir.path()),
+            Some(&stratum_path),
+        )
+        .expect("explicit path wins over config and env");
+        assert_eq!(resolver.package.name, "building_strata_mini");
+        std::env::remove_var(ONTOLOGY_PATHS_ENV_VAR);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn load_with_selection_workspace_config_selected() {
+        // Mirrors Python test_per_workspace_config_selected_from_data_dir.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let ontology_dir = dir.path().join("ontology");
+        fs::create_dir_all(&ontology_dir).expect("mkdir");
+        fs::write(ontology_dir.join("stratum.json"), STRATUM_PACKAGE_JSON).expect("write");
+        fs::write(
+            ontology_dir.join("ws-demo.json"),
+            r#"{"packages": ["stratum.json"]}"#,
+        )
+        .expect("write config");
+        let resolver =
+            DocumentEditResolver::load_with_selection(Some("ws-demo"), Some(dir.path()), None)
+                .expect("workspace config selected");
+        assert_eq!(resolver.package.name, "building_strata_mini");
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[serial_test::serial]
+    fn load_with_selection_env_paths_compose() {
+        // Mirrors Python test_env_paths_compose_multiple_packages.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let bundled_path = dir.path().join("bundled.json");
+        fs::write(&bundled_path, ONTOLOGY_PACKAGE_JSON).expect("write");
+        let stratum_path = dir.path().join("stratum.json");
+        fs::write(&stratum_path, STRATUM_PACKAGE_JSON).expect("write");
+        let separator = if cfg!(windows) { ";" } else { ":" };
+        std::env::set_var(
+            ONTOLOGY_PATHS_ENV_VAR,
+            format!(
+                "{}{separator}{}",
+                bundled_path.display(),
+                stratum_path.display()
+            ),
+        );
+        let resolver =
+            DocumentEditResolver::load_with_selection(Some("ws-demo"), Some(dir.path()), None)
+                .expect("env paths compose");
+        std::env::remove_var(ONTOLOGY_PATHS_ENV_VAR);
+        assert!(resolver.package.verify_digest());
+        let class_names: Vec<&str> = resolver
+            .package
+            .classes
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect();
+        assert!(class_names.contains(&"source_document"));
+        assert!(class_names.contains(&"stratum"));
+        assert!(resolver.package.name.contains("building_strata_mini"));
+        assert!(resolver.package.name.contains("page_document_assembler"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn load_with_selection_missing_package_errors() {
+        // Mirrors Python test_missing_package_file_raises.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let selection_path = dir.path().join("selection.json");
+        fs::write(&selection_path, r#"{"packages": ["does_not_exist.json"]}"#).expect("write");
+        let error = DocumentEditResolver::load_with_selection(None, None, Some(&selection_path))
+            .expect_err("missing package errors");
+        assert!(matches!(error, OntologyLoadError::Missing { .. }));
+        assert!(error.to_string().starts_with("ontology_package_missing:"));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn load_with_selection_digest_mismatch_errors() {
+        // Mirrors Python test_digest_mismatch_raises.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let tampered = STRATUM_PACKAGE_JSON.replace(
+            "b477b67ed50bbc1bcfda8e6b3434ea081f6c956a6fac69c3d2451681bf676298",
+            &"0".repeat(64),
+        );
+        let path = dir.path().join("stratum.json");
+        fs::write(&path, tampered).expect("write");
+        let error = DocumentEditResolver::load_with_selection(None, None, Some(&path))
+            .expect_err("digest mismatch errors");
+        assert!(matches!(error, OntologyLoadError::DigestMismatch { .. }));
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    #[serial_test::serial]
+    fn load_with_selection_default_when_nothing_configured() {
+        // Mirrors Python test_default_selection_loads_bundled_package.
+        std::env::remove_var(ONTOLOGY_PATHS_ENV_VAR);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let resolver =
+            DocumentEditResolver::load_with_selection(Some("ws-absent"), Some(dir.path()), None)
+                .expect("bundled default loads");
+        assert_eq!(resolver.package.name, "page_document_assembler");
+        assert!(resolver.package.verify_digest());
     }
 }

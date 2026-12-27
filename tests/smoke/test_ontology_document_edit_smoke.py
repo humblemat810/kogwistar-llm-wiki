@@ -19,6 +19,10 @@ provider-free invocation sequence for one capability end to end.
 
 from __future__ import annotations
 
+import hashlib
+import json
+from pathlib import Path
+
 import pytest
 from types import SimpleNamespace
 
@@ -40,6 +44,10 @@ from kogwistar_llm_wiki.maintenance.maintenance_patches import (
     MaintenanceScope,
 )
 from kogwistar_llm_wiki.models import IngestPipelineRequest
+from kogwistar_llm_wiki.ontology.config import (
+    BUNDLED_ONTOLOGY_PACKAGE_PATH,
+    load_ontology_resolver,
+)
 from kogwistar_llm_wiki.ontology.resolver import CitedSpan, OntologyResolver
 from kogwistar_llm_wiki.utils import _temporary_namespace
 
@@ -351,6 +359,125 @@ def test_curation_topology_link_with_fuzzy_span_persists(pipeline) -> None:
         persisted_spans[0].source_cluster_id
         == page_two_heading.mentions[0].spans[0].source_cluster_id
     )
+
+
+def _package_content_digest(package: dict) -> str:
+    """Mirror of the frozen ontology digest normalization (see resolver)."""
+    payload = {
+        "version": package["version"],
+        "name": package["name"],
+        "classes": [
+            {"name": c["name"], "required_fields": list(c.get("required_fields", []))}
+            for c in package.get("classes", [])
+        ],
+        "relations": [
+            {
+                "name": r["name"],
+                "source_role": r["source_role"],
+                "target_role": r["target_role"],
+            }
+            for r in package.get("relations", [])
+        ],
+        "edge_shapes": [
+            {
+                "relation": e["relation"],
+                "allowed_source_roles": list(e.get("allowed_source_roles", [])),
+                "allowed_target_roles": list(e.get("allowed_target_roles", [])),
+            }
+            for e in package.get("edge_shapes", [])
+        ],
+    }
+    return hashlib.sha256(
+        json.dumps(payload, sort_keys=True).encode("utf-8")
+    ).hexdigest()
+
+
+def _write_stratum_package(path: Path) -> Path:
+    """Write the test-only 'building strata' mini package to ``path``."""
+    package = {
+        "version": 1,
+        "name": "building_strata_mini",
+        "description": "Test-only mini package proving ontology composability",
+        "classes": [
+            {
+                "name": "stratum",
+                "description": "A building stratum layer",
+                "required_fields": ["node_id", "stratum_name"],
+                "optional_fields": ["depth_m"],
+            }
+        ],
+        "relations": [
+            {
+                "name": "overlies",
+                "description": "A stratum lies above another stratum",
+                "source_role": "src",
+                "target_role": "tgt",
+            }
+        ],
+        "edge_shapes": [
+            {
+                "relation": "overlies",
+                "allowed_source_roles": ["stratum"],
+                "allowed_target_roles": ["stratum"],
+            }
+        ],
+    }
+    package["content_digest"] = _package_content_digest(package)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(package, indent=2), encoding="utf-8")
+    return path
+
+
+def test_document_edit_applies_from_composed_ontology(pipeline, tmp_path) -> None:
+    """Reference: compose a deployment-specific ontology package.
+
+    Downstream reference: a selection config listing the bundled
+    page-document-assembler package plus a deployment-specific package
+    (here a test-only 'building strata' mini package) loads as one
+    composed ontology, and ``document_edit`` applies page grouping
+    through the composed package unchanged.
+    """
+    workspace_id = "smoke-composed-ontology"
+    artifacts, revision, source_nodes = _ingest_dummy_pdf(pipeline, workspace_id)
+    pages = _page_nodes_by_number(source_nodes)
+    page_node_ids = tuple(pages[number].id for number in (1, 2, 3))
+    document_id = revision.revision_document_id
+
+    stratum_path = _write_stratum_package(tmp_path / "building_strata_mini.json")
+    selection_path = tmp_path / "ontology-selection.json"
+    selection_path.write_text(
+        json.dumps(
+            {
+                "packages": [
+                    str(BUNDLED_ONTOLOGY_PACKAGE_PATH),
+                    str(stratum_path),
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    resolver = load_ontology_resolver(explicit_path=str(selection_path))
+    assert resolver.package is not None
+    class_names = {c.name for c in resolver.package.classes}
+    assert {"source_document", "stratum"} <= class_names
+
+    document_edit = SimpleNamespace(
+        api=SimpleNamespace(pipeline=pipeline),
+        document_edit_store=DocumentEditStore(tmp_path / "edits"),
+        ontology_resolver=resolver,
+    )
+    grouped = AgentDocumentEditToolsMixin.document_edit(
+        document_edit,
+        {
+            "workspace_id": workspace_id,
+            "operation": "mark_same_document",
+            "document_id": document_id,
+            "page_node_ids": page_node_ids,
+            "source_cluster_id": f"cluster:{workspace_id}",
+        },
+    )
+    assert grouped["valid"] is True, grouped["errors"]
+    assert grouped["apply"]["applied"] is True, grouped["apply"]
 
 
 def test_document_edit_applies_append_only_page_grouping(pipeline, tmp_path) -> None:

@@ -10,6 +10,7 @@ pub enum GraphSpace {
     Source,
     BaseKg,
     CuratedKg,
+    Personal,
     Conversation,
     Workflow,
     Review,
@@ -25,6 +26,7 @@ impl GraphSpace {
             Self::Source => "source",
             Self::BaseKg => "base_kg",
             Self::CuratedKg => "curated_kg",
+            Self::Personal => "personal",
             Self::Conversation => "conversation",
             Self::Workflow => "workflow",
             Self::Review => "review",
@@ -55,6 +57,7 @@ impl FromStr for GraphSpace {
             "source" => Ok(Self::Source),
             "base_kg" => Ok(Self::BaseKg),
             "curated_kg" => Ok(Self::CuratedKg),
+            "personal" => Ok(Self::Personal),
             "conversation" => Ok(Self::Conversation),
             "workflow" => Ok(Self::Workflow),
             "review" => Ok(Self::Review),
@@ -191,6 +194,15 @@ impl WorkspaceNamespaces {
     }
 
     #[must_use]
+    pub fn personal_space(&self, principal_id: &str) -> String {
+        let principal = principal_id.trim();
+        if principal.is_empty() {
+            panic!("personal namespace requires a principal id");
+        }
+        format!("ws:{}:personal:{}", self.workspace_id, principal)
+    }
+
+    #[must_use]
     pub fn source_space(&self) -> String {
         self.space(GraphSpace::Source, None)
     }
@@ -269,6 +281,20 @@ impl WorkspaceNamespaces {
     pub fn usage_projection(&self) -> String {
         format!("ws:{}:usage_projection", self.workspace_id)
     }
+}
+
+#[must_use]
+pub fn parse_personal_namespace(namespace: &str) -> Option<(String, String)> {
+    let parts: Vec<&str> = namespace.trim().split(':').collect();
+    if parts.len() != 4 || parts[0] != "ws" || parts[2] != "personal" {
+        return None;
+    }
+    let workspace_id = parts[1];
+    let principal_id = parts[3];
+    if workspace_id.is_empty() || principal_id.is_empty() {
+        return None;
+    }
+    Some((workspace_id.to_owned(), principal_id.to_owned()))
 }
 
 #[must_use]
