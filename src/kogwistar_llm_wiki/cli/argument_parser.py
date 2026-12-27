@@ -262,6 +262,15 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
         default=int(os.environ.get("LLM_WIKI_INGEST_CALL_INTERVAL_MS", "0") or 0),
         help="Minimum gap between ingest provider calls (ms); 0 disables pacing",
     )
+    mcp_p.add_argument(
+        "--ontology",
+        default=None,
+        help=(
+            "Ontology package JSON, or a selection config JSON listing packages "
+            "(default: bundled page_document_assembler; also configurable via "
+            "<data_dir>/ontology/<workspace>.json or LLM_WIKI_ONTOLOGY_PATHS)"
+        ),
+    )
     mcp_p.set_defaults(func=handlers["mcp"])
 
     serve_p = sub.add_parser(
@@ -292,6 +301,15 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
         type=int,
         default=int(os.environ.get("LLM_WIKI_INGEST_CALL_INTERVAL_MS", "0") or 0),
         help="Minimum gap between ingest provider calls (ms); 0 disables pacing",
+    )
+    serve_p.add_argument(
+        "--ontology",
+        default=None,
+        help=(
+            "Ontology package JSON, or a selection config JSON listing packages "
+            "(default: bundled page_document_assembler; also configurable via "
+            "<data_dir>/ontology/<workspace>.json or LLM_WIKI_ONTOLOGY_PATHS)"
+        ),
     )
     serve_p.set_defaults(func=handlers["serve"])
 

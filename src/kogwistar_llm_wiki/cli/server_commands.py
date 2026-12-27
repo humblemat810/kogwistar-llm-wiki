@@ -264,7 +264,7 @@ def serve_combined(
     from ..configuration.resource_authorizer import load_resource_authorizer
     from ..daemon import MaintenanceDaemon
     from ..ingest_pipeline import IngestPipeline
-    from ..ontology.resolver import OntologyResolver
+    from ..ontology.config import load_ontology_resolver
     from ..workbench.workbench_api import WorkbenchApi
     from ..workbench.workbench_http import create_workbench_server
 
@@ -311,7 +311,11 @@ def serve_combined(
         document_edit_store=DocumentEditStore(
             args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or "."
         ),
-        ontology_resolver=OntologyResolver.load_from_file(),
+        ontology_resolver=load_ontology_resolver(
+            workspace_id=args.workspace,
+            data_dir=args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or ".",
+            explicit_path=getattr(args, "ontology", None),
+        ),
     )
     mcp = build_agent_mcp(gateway)
     threads = [
@@ -462,7 +466,7 @@ def mcp(
     from ..curation_guideline import CurationGuidelineStore
     from ..configuration.resource_authorizer import load_resource_authorizer
     from ..ingest_pipeline import IngestPipeline
-    from ..ontology.resolver import OntologyResolver
+    from ..ontology.config import load_ontology_resolver
     from ..workbench.workbench_api import WorkbenchApi
 
     engines = build_engines(
@@ -489,7 +493,11 @@ def mcp(
             document_edit_store=DocumentEditStore(
                 args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or "."
             ),
-            ontology_resolver=OntologyResolver.load_from_file(),
+            ontology_resolver=load_ontology_resolver(
+                workspace_id=args.workspace,
+                data_dir=args.data_dir or os.environ.get("KOGWISTAR_DATA_DIR") or ".",
+                explicit_path=getattr(args, "ontology", None),
+            ),
         )
         mcp_server = build_agent_mcp(gateway)
         logger.info(
