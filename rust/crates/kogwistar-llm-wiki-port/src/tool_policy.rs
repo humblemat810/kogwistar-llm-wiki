@@ -5,7 +5,7 @@
 //! `authorize_tool`, `curated_only_lens_arguments`).
 
 use crate::configuration::identity::{IdentityError, LlmWikiIdentity};
-use serde_json::{Map, Value};
+use serde_json::Value;
 
 /// Tools the `end_user` role may call. Mirrors Python
 /// `agent/tool_policy.py::END_USER_ALLOWED_TOOLS`.
@@ -126,6 +126,5 @@ mod tests {
         let pinned = curated_only_lens_arguments(Some(&end_user), "query", &arguments);
         assert_eq!(pinned["workspace_id"], json!("team-a"));
         assert_eq!(pinned["query_text"], json!("hello"));
-        let _: &Map<String, Value> = pinned.as_object().unwrap();
     }
 }
