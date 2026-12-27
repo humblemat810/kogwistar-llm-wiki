@@ -54,6 +54,7 @@ class IngestArtifactSupportMixin:
             "visibility": normalized_visibility,
             "title": request.title,
             "parser_mode": request.parser_mode,
+            "parser_lane": request.parser_lane,
             "requires_provenance": lifecycle_policy.requires_provenance(artifact_kind),
         }
         if normalized_visibility == "projection":
