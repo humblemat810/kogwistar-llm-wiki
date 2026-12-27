@@ -100,3 +100,7 @@ group/private records at write time.
   token map lands; JWT deployments get per-user RBAC immediately.
 - Frozen test batches for slices 1-3 live in
   `tests/unit/test_rbac_acl_layering.py` (16 tests).
+- The Rust MCP port mirrors slice 2's `personal_write` tool surface,
+  including storage-namespace authorization and deterministic private-node
+  payloads; its focused parity batch is
+  `rust/crates/kogwistar-llm-wiki-port/tests/rbac_acl_layering.rs` (3 tests).

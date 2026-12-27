@@ -73,6 +73,7 @@ pub mod parse_reconciliation;
 pub mod parse_statistics;
 pub mod parsing;
 pub mod patch_policy;
+pub mod personal_write;
 pub mod policies;
 pub use kogwistar_llm_wiki_memory as project_memory;
 pub mod projections;
