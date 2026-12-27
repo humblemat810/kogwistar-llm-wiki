@@ -1,14 +1,28 @@
-"""Apply validated document_edit mutations through Kogwistar maintenance."""
+"""Apply validated document_edit mutations through Kogwistar maintenance.
+
+Endpoint resolution spans the graph spaces declared by the active ontology
+package (``endpoint_resolution.namespaces``); writes stay in the curated
+namespace per the append-only grouping design. See
+``doc/adr_cross_namespace_document_edit.md`` (D1/D3). The Rust port mirrors
+the resolution helper in
+``rust/crates/kogwistar-llm-wiki-port/src/document_edit.rs``.
+"""
 
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Mapping
 from uuid import UUID
 
 from kogwistar.id_provider import stable_id
 from kogwistar.json_types import JsonObject
 
-from ..maintenance.maintenance_patch_apply import apply_maintenance_patch_for_scope
+from ..configuration.workspace import WorkspaceNamespaces
+from ..maintenance.maintenance_patch_apply import (
+    _read_active_ids,
+    apply_maintenance_patch_for_scope,
+)
 from ..maintenance.maintenance_patches import (
     MaintenanceIntent,
     MaintenanceOperationKind,
@@ -17,21 +31,105 @@ from ..maintenance.maintenance_patches import (
     MaintenanceProvenance,
 )
 from ..models import NamespaceEngines
+from ..utils import _temporary_namespace
 
 if TYPE_CHECKING:
     from .document_edit_tools import DocumentEditProposal
 
 
+# Default resolution spaces mirroring the ontology package JSON default
+# (ADR D5). Unknown space names are skipped deterministically.
+DEFAULT_ENDPOINT_NAMESPACES: tuple[str, ...] = ("source", "base_kg", "curated_kg")
+
+# The write space for document_edit grouping mutations. Mirrors the
+# ontology package ``endpoint_resolution.write_namespace`` default and the
+# curated-space write of ``apply_maintenance_patch_for_scope``. Nodes and
+# edges created through this path stamp it as ``graph_space`` metadata so
+# space-scoped readers (semantic lens, hypergraph_search, workbench
+# queries) surface them like promotion-path artifacts.
+DOCUMENT_EDIT_WRITE_NAMESPACE: str = "curated_kg"
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentEditEndpointResolution:
+    """Outcome of cross-namespace endpoint resolution (ADR D1).
+
+    ``active_node_ids`` is the read-only union of active node ids across the
+    resolved namespaces; ``owner_namespaces`` maps each id to the first
+    namespace (in declaration order) that contains it; ``missing_node_ids``
+    lists requested ids that resolved nowhere.
+    """
+
+    active_node_ids: set[str] = field(default_factory=set)
+    owner_namespaces: dict[str, str] = field(default_factory=dict)
+    missing_node_ids: tuple[str, ...] = ()
+
+
+def resolve_document_edit_endpoints(
+    engines: NamespaceEngines,
+    workspace_id: str,
+    node_ids: Sequence[str],
+    *,
+    namespaces: Sequence[str] = DEFAULT_ENDPOINT_NAMESPACES,
+    authorized_namespaces: Sequence[str] | None = None,
+) -> DocumentEditEndpointResolution:
+    """Resolve endpoint ids across the ontology-declared graph spaces.
+
+    Mirrored by the Rust port ``resolve_endpoints``. Read-only: opens each
+    namespace on ``engines.kg`` and collects active node ids. When
+    ``authorized_namespaces`` is given (RBAC filter from the 0.7.16 identity
+    layer), only the intersection is resolved; resolution never widens write
+    scope.
+    """
+    namespaces_tuple = tuple(namespaces)
+    allowed = (
+        set(namespaces_tuple)
+        if authorized_namespaces is None
+        else set(namespaces_tuple) & {str(name) for name in authorized_namespaces}
+    )
+    ns = WorkspaceNamespaces(workspace_id)
+    space_by_name: dict[str, str] = {
+        "source": ns.source_space,
+        "base_kg": ns.base_kg_space,
+        "curated_kg": ns.curated_kg_space,
+    }
+    union: set[str] = set()
+    owners: dict[str, str] = {}
+    for name in namespaces_tuple:
+        if name not in allowed:
+            continue
+        space = space_by_name.get(name)
+        if space is None:
+            continue
+        with _temporary_namespace(engines.kg, space):
+            active = _read_active_ids(engines.kg, "node")
+        for node_id in active:
+            if node_id not in union:
+                owners[node_id] = name
+            union.add(node_id)
+    missing = tuple(node_id for node_id in node_ids if node_id not in union)
+    return DocumentEditEndpointResolution(
+        active_node_ids=union,
+        owner_namespaces=owners,
+        missing_node_ids=missing,
+    )
+
+
 def apply_document_edit(
     engines: NamespaceEngines,
     proposal: "DocumentEditProposal",
+    *,
+    endpoint_namespaces: Sequence[str] | None = None,
 ) -> JsonObject:
     """Apply one validated proposal through the canonical write subsystem.
 
     The ontology resolver is the validation boundary; this function is the
     application boundary.  It never mutates raw page nodes and instead models
     document grouping as an append-only ``document_group`` node plus
-    ``member_of_document`` edges.
+    ``member_of_document`` edges. Endpoints resolve across the ontology's
+    ``endpoint_resolution.namespaces`` (default source/base_kg/curated) so
+    pending ``maintenance_first`` pages are valid endpoints (ADR D1); the
+    write itself stays in ``curated_kg``.
     """
     if not proposal.validation.valid:
         return {
@@ -58,6 +156,28 @@ def apply_document_edit(
             "apply_errors": ["no_applicable_mutations"],
         }
 
+    # Endpoint diagnostics exclude nodes the same patch creates (the
+    # document_group node) and deduplicate ids in first-reference order.
+    created_node_ids = {
+        operation.node_id
+        for operation in operations
+        if operation.kind == MaintenanceOperationKind.ADD_NODE and operation.node_id
+    }
+    referenced_ids: list[str] = []
+    seen_referenced: set[str] = set()
+    for operation in operations:
+        for endpoint_id in (*operation.edge_source_ids, *operation.edge_target_ids):
+            if endpoint_id in created_node_ids or endpoint_id in seen_referenced:
+                continue
+            seen_referenced.add(endpoint_id)
+            referenced_ids.append(endpoint_id)
+    endpoint_resolution = resolve_document_edit_endpoints(
+        engines,
+        proposal.workspace_id,
+        referenced_ids,
+        namespaces=endpoint_namespaces or DEFAULT_ENDPOINT_NAMESPACES,
+    )
+
     patch = MaintenancePatch(
         patch_id=_patch_id(proposal),
         intent=MaintenanceIntent.DERIVE_ENTITY,
@@ -69,6 +189,7 @@ def apply_document_edit(
         engines,
         patch,
         namespace_prefix=f"ws:{proposal.workspace_id}:",
+        active_node_ids=endpoint_resolution.active_node_ids,
     )
     return {
         "applied": result.status.value == "applied",
@@ -82,6 +203,9 @@ def apply_document_edit(
             item.model_dump(mode="json") for item in result.operation_results
         ],
         "artifact_id": result.artifact_id,
+        "endpoint_resolution": {
+            "missing_node_ids": list(endpoint_resolution.missing_node_ids),
+        },
     }
 
 
@@ -98,13 +222,18 @@ def _edge_id(proposal: "DocumentEditProposal", index: int, mutation: Mapping[str
     supplied = mutation.get("edge_id")
     if supplied:
         return str(supplied)
+    source_part = mutation.get("source_id")
+    if not source_part:
+        raw_sources = mutation.get("source_ids")
+        if isinstance(raw_sources, list | tuple) and raw_sources:
+            source_part = "+".join(sorted(str(value) for value in raw_sources))
     key = stable_id(
         "document_edit_edge",
         proposal.workspace_id,
         proposal.digest,
         str(index),
         str(mutation.get("relation") or ""),
-        str(mutation.get("source_id") or ""),
+        str(source_part or ""),
         str(mutation.get("target_id") or ""),
     )
     return f"ws:{proposal.workspace_id}:edge:{mutation.get('relation') or 'related'}:{UUID(str(key))}"
@@ -152,6 +281,7 @@ def _node_operation(
             properties[key] = value
         elif isinstance(value, list):
             properties[key] = ",".join(str(item) for item in value)
+    properties.setdefault("graph_space", DOCUMENT_EDIT_WRITE_NAMESPACE)
     description = node.get("description")
     return MaintenancePatchOperation(
         operation_id=f"add_node:{node_id}",
@@ -170,12 +300,22 @@ def _edge_operation(
     index: int,
     mutation: Mapping[str, Any],
 ) -> MaintenancePatchOperation:
+    raw_sources = mutation.get("source_ids")
+    from_ids: list[str] = []
+    if isinstance(raw_sources, list | tuple) and raw_sources:
+        from_ids = [str(value) for value in raw_sources]
     return MaintenancePatchOperation(
-        operation_id=f"add_edge:{index}:{mutation.get('relation')}:{mutation.get('source_id')}:{mutation.get('target_id')}",
+        operation_id=(
+            f"add_edge:{index}:{mutation.get('relation')}:"
+            f"{'+'.join(from_ids) if from_ids else mutation.get('source_id')}:"
+            f"{mutation.get('target_id')}"
+        ),
         kind=MaintenanceOperationKind.ADD_EDGE,
         edge_id=_edge_id(proposal, index, mutation),
-        from_node_id=str(mutation.get("source_id") or ""),
+        from_node_id=None if from_ids else str(mutation.get("source_id") or ""),
+        from_node_ids=from_ids,
         to_node_id=str(mutation.get("target_id") or ""),
         relation=str(mutation.get("relation") or ""),
+        properties={"graph_space": DOCUMENT_EDIT_WRITE_NAMESPACE},
         provenance=_provenance(proposal, mutation),
     )

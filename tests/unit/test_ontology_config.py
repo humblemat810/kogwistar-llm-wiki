@@ -43,7 +43,7 @@ from kogwistar_llm_wiki.ontology.resolver import (
 
 # Frozen contract: the bundled package digest must never drift silently.
 _BUNDLED_DIGEST = (
-    "587ee234b31179f88a3af5d6c470baefba2271a4d4017e813800bf54ca5b90e2"
+    "8ca541b40086826551efe78906d13e4a6a8c255d1ecb1cf411fece91f0a07513"
 )
 
 
@@ -52,6 +52,9 @@ def _package_content_digest(package: dict[str, Any]) -> str:
 
     Mirrors ``OntologyPackage.verify_digest``: sha256 over
     ``json.dumps(payload, sort_keys=True)`` of the normalized subset.
+    Cardinality bounds enter only when non-default (1) and
+    ``endpoint_resolution`` only when present, matching
+    ``_normalized_package_payload`` so legacy packages keep their digests.
     """
     payload = {
         "version": package["version"],
@@ -73,10 +76,32 @@ def _package_content_digest(package: dict[str, Any]) -> str:
                 "relation": e["relation"],
                 "allowed_source_roles": list(e.get("allowed_source_roles", [])),
                 "allowed_target_roles": list(e.get("allowed_target_roles", [])),
+                **(
+                    {}
+                    if int(e.get("max_source_endpoints", 1)) == 1
+                    else {"max_source_endpoints": int(e["max_source_endpoints"])}
+                ),
+                **(
+                    {}
+                    if int(e.get("max_target_endpoints", 1)) == 1
+                    else {"max_target_endpoints": int(e["max_target_endpoints"])}
+                ),
             }
             for e in package.get("edge_shapes", [])
         ],
     }
+    endpoint_resolution = package.get("endpoint_resolution")
+    if isinstance(endpoint_resolution, dict):
+        payload["endpoint_resolution"] = {
+            "namespaces": list(
+                endpoint_resolution.get(
+                    "namespaces", ("source", "base_kg", "curated_kg")
+                )
+            ),
+            "write_namespace": str(
+                endpoint_resolution.get("write_namespace") or "curated_kg"
+            ),
+        }
     return hashlib.sha256(
         json.dumps(payload, sort_keys=True).encode("utf-8")
     ).hexdigest()
@@ -126,6 +151,33 @@ def _stratum_package() -> dict[str, Any]:
             }
         ],
     }
+
+
+def _endpoint_resolution_package(
+    name: str, namespaces: tuple[str, ...]
+) -> dict[str, Any]:
+    """Test-only package declaring an endpoint_resolution block."""
+    package = _stratum_package()
+    package["name"] = name
+    package["endpoint_resolution"] = {
+        "namespaces": list(namespaces),
+        "write_namespace": "curated_kg",
+    }
+    return package
+
+
+def _cardinality_package(max_source_endpoints: int) -> dict[str, Any]:
+    """Test-only package with a member_of_document cardinality bound."""
+    package = _stratum_package()
+    package["edge_shapes"] = [
+        {
+            "relation": "member_of_document",
+            "allowed_source_roles": ["source_document"],
+            "allowed_target_roles": ["document_group"],
+            "max_source_endpoints": max_source_endpoints,
+        }
+    ]
+    return package
 
 
 def _mini_package(name: str, class_name: str) -> dict[str, Any]:
@@ -399,6 +451,51 @@ class TestOntologyComposition:
         assert composed.verify_digest() is True
         assert "building_strata_mini" in composed.name
         assert "page_document_assembler" in composed.name
+
+    def test_endpoint_resolution_identical_members_dedupe(self) -> None:
+        """Identical endpoint_resolution declarations merge to one."""
+        first = _parse_package(
+            _endpoint_resolution_package("resolver_a", ("source", "base_kg"))
+        )
+        second = _parse_package(
+            _endpoint_resolution_package("resolver_b", ("source", "base_kg"))
+        )
+        composed = compose_ontology_packages([first, second])
+        assert composed.endpoint_resolution is not None
+        assert composed.endpoint_resolution.namespaces == ("source", "base_kg")
+        assert composed.endpoint_resolution.write_namespace == "curated_kg"
+        assert composed.verify_digest() is True
+
+    def test_endpoint_resolution_conflict_is_typed(self) -> None:
+        """Differing resolution namespaces raise the typed conflict code."""
+        first = _parse_package(
+            _endpoint_resolution_package("resolver_a", ("source", "base_kg"))
+        )
+        conflicting = _parse_package(
+            _endpoint_resolution_package("resolver_b", ("source", "curated_kg"))
+        )
+        with pytest.raises(
+            ValueError,
+            match="ontology_composition_conflict:endpoint_resolution",
+        ):
+            compose_ontology_packages([first, conflicting])
+
+    def test_edge_shape_cardinality_composition(self) -> None:
+        """Cardinality-only differences raise the typed cardinality code."""
+        binary = _parse_package(_cardinality_package(1))
+        unbounded = _parse_package(_cardinality_package(0))
+        with pytest.raises(
+            ValueError, match="edge_cardinality_conflict:member_of_document"
+        ):
+            compose_ontology_packages([binary, unbounded])
+
+        # Identical bounds dedupe like any other identical definition.
+        composed = compose_ontology_packages([binary, _parse_package(_cardinality_package(1))])
+        membership = [
+            e for e in composed.edge_shapes if e.relation == "member_of_document"
+        ]
+        assert len(membership) == 1
+        assert membership[0].max_source_endpoints == 1
 
 
 class TestComposedResolverValidation:

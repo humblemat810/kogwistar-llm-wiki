@@ -311,9 +311,16 @@ class AgentDocumentEditToolsMixin(AgentGatewayHost):
         )
         apply_requested = bool(arguments.get("apply", True))
         if validation.valid and apply_requested:
+            package = resolver.package
+            endpoint_namespaces = (
+                package.endpoint_resolution.namespaces
+                if package is not None and package.endpoint_resolution is not None
+                else None
+            )
             apply_result = apply_document_edit(
                 self.api.pipeline.engines,
                 proposal,
+                endpoint_namespaces=endpoint_namespaces,
             )
             store.write(proposal)
         elif validation.valid:

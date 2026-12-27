@@ -515,6 +515,7 @@ def _tool_specs() -> tuple[tuple[str, str, JsonObject], ...]:
                         "enum": [
                             "mark_same_document",
                             "link_next_page",
+                            "group_pages",
                             "split_document",
                             "recluster",
                             "assert_topic_link",

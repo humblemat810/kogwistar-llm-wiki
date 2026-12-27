@@ -88,6 +88,31 @@ pub struct OntologyEdgeShapeDescriptor {
     pub relation: String,
     pub allowed_source_roles: Vec<String>,
     pub allowed_target_roles: Vec<String>,
+    /// Cardinality bounds per side; 1 (default when absent from JSON) means
+    /// binary-only, 0 means unbounded, N means at most N endpoints (ADR D5).
+    pub max_source_endpoints: u32,
+    pub max_target_endpoints: u32,
+}
+
+/// Declares which graph spaces document_edit endpoints resolve in (mirrors
+/// Python `OntologyEndpointResolution`; ADR D5).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OntologyEndpointResolution {
+    pub namespaces: Vec<String>,
+    pub write_namespace: String,
+}
+
+impl Default for OntologyEndpointResolution {
+    fn default() -> Self {
+        Self {
+            namespaces: vec![
+                "source".to_owned(),
+                "base_kg".to_owned(),
+                "curated_kg".to_owned(),
+            ],
+            write_namespace: "curated_kg".to_owned(),
+        }
+    }
 }
 
 /// Self-verifying ontology package mirroring Python `OntologyPackage`.
@@ -100,6 +125,7 @@ pub struct OntologyPackage {
     pub relations: Vec<OntologyRelationDescriptor>,
     pub edge_shapes: Vec<OntologyEdgeShapeDescriptor>,
     pub content_digest: String,
+    pub endpoint_resolution: Option<OntologyEndpointResolution>,
 }
 
 impl OntologyPackage {
@@ -140,18 +166,50 @@ impl OntologyPackage {
             .edge_shapes
             .iter()
             .map(|e| {
-                format!(
-                    "{{\"allowed_source_roles\": {}, \"allowed_target_roles\": {}, \"relation\": {}}}",
-                    python_json_string_list(&e.allowed_source_roles),
-                    python_json_string_list(&e.allowed_target_roles),
-                    python_json_string(&e.relation)
-                )
+                // Sorted-key conditional fields: max_source_endpoints enters
+                // the payload only when != 1 (mirrors Python
+                // `_normalized_package_payload` ADR D5).
+                let mut parts = vec![
+                    format!(
+                        "\"allowed_source_roles\": {}",
+                        python_json_string_list(&e.allowed_source_roles)
+                    ),
+                    format!(
+                        "\"allowed_target_roles\": {}",
+                        python_json_string_list(&e.allowed_target_roles)
+                    ),
+                ];
+                if e.max_source_endpoints != 1 {
+                    parts.push(format!(
+                        "\"max_source_endpoints\": {}",
+                        e.max_source_endpoints
+                    ));
+                }
+                if e.max_target_endpoints != 1 {
+                    parts.push(format!(
+                        "\"max_target_endpoints\": {}",
+                        e.max_target_endpoints
+                    ));
+                }
+                parts.push(format!("\"relation\": {}", python_json_string(&e.relation)));
+                format!("{{{}}}", parts.join(", "))
             })
             .collect();
+        // Sorted-key rendering: endpoint_resolution sorts between
+        // edge_shapes and name (mirrors Python json.dumps(sort_keys=True)).
+        let endpoint_resolution = match &self.endpoint_resolution {
+            None => String::new(),
+            Some(resolution) => format!(
+                ", \"endpoint_resolution\": {{\"namespaces\": {}, \"write_namespace\": {}}}",
+                python_json_string_list(&resolution.namespaces),
+                python_json_string(&resolution.write_namespace)
+            ),
+        };
         format!(
-            "{{\"classes\": [{}], \"edge_shapes\": [{}], \"name\": {}, \"relations\": [{}], \"version\": {}}}",
+            "{{\"classes\": [{}], \"edge_shapes\": [{}]{}, \"name\": {}, \"relations\": [{}], \"version\": {}}}",
             classes.join(", "),
             edge_shapes.join(", "),
+            endpoint_resolution,
             python_json_string(&self.name),
             relations.join(", "),
             self.version,
@@ -217,6 +275,28 @@ struct RawOntologyPackage {
     edge_shapes: Vec<RawEdgeShape>,
     #[serde(default)]
     content_digest: String,
+    #[serde(default)]
+    endpoint_resolution: Option<RawEndpointResolution>,
+}
+
+#[derive(Deserialize)]
+struct RawEndpointResolution {
+    #[serde(default = "default_endpoint_namespaces")]
+    namespaces: Vec<String>,
+    #[serde(default = "default_write_namespace")]
+    write_namespace: String,
+}
+
+fn default_endpoint_namespaces() -> Vec<String> {
+    vec![
+        "source".to_owned(),
+        "base_kg".to_owned(),
+        "curated_kg".to_owned(),
+    ]
+}
+
+fn default_write_namespace() -> String {
+    "curated_kg".to_owned()
 }
 
 fn default_version() -> i64 {
@@ -252,6 +332,14 @@ struct RawEdgeShape {
     allowed_source_roles: Vec<String>,
     #[serde(default)]
     allowed_target_roles: Vec<String>,
+    #[serde(default = "default_max_endpoints")]
+    max_source_endpoints: u32,
+    #[serde(default = "default_max_endpoints")]
+    max_target_endpoints: u32,
+}
+
+fn default_max_endpoints() -> u32 {
+    1
 }
 
 /// A caller-supplied span citation for curated topology edits (mirrors Python
@@ -374,6 +462,19 @@ pub struct DocumentEditResolver {
 }
 
 impl DocumentEditResolver {
+    /// Read-only access to the loaded package (mirrors Python
+    /// `OntologyResolver.package`).
+    #[must_use]
+    pub fn package(&self) -> &OntologyPackage {
+        &self.package
+    }
+
+    /// Construct a resolver from an already-validated package (test seam).
+    #[must_use]
+    pub fn from_package(package: OntologyPackage) -> Self {
+        Self { package }
+    }
+
     /// Load the embedded page-document-assembler ontology (mirrors Python
     /// `OntologyResolver.load_from_file` with its default path). Returns
     /// ``None`` when the package digest does not verify (Python raises
@@ -440,6 +541,7 @@ impl DocumentEditResolver {
         let known_operations = [
             "mark_same_document",
             "link_next_page",
+            "group_pages",
             "split_document",
             "recluster",
         ];
@@ -511,6 +613,31 @@ impl DocumentEditResolver {
                     }
                 }
             }
+            "group_pages" => match &request.document_id {
+                None => errors.push("document_id_required_for_group_pages".to_owned()),
+                Some(document) => {
+                    if let Some(cardinality_error) = self.edge_cardinality_error(
+                        "member_of_document",
+                        request.page_node_ids.len(),
+                        1,
+                    ) {
+                        errors.push(cardinality_error);
+                    } else {
+                        let cluster = request
+                            .source_cluster_id
+                            .as_deref()
+                            .filter(|value| !value.is_empty())
+                            .or(request.document_id.as_deref());
+                        mutations.extend(Self::document_group_hyperedge_mutations(
+                            &request.workspace_id,
+                            document,
+                            &request.page_node_ids,
+                            cluster,
+                            &request.page_number_map,
+                        ));
+                    }
+                }
+            },
             "split_document" => match &request.document_id {
                 None => errors.push("document_id_required_for_split".to_owned()),
                 Some(document) => mutations.extend(Self::document_group_mutations(
@@ -572,6 +699,85 @@ impl DocumentEditResolver {
                 "target_role": "tgt",
                 "edge_id": document_group_edge_id(workspace_id, &group_id, page_node_id),
             }));
+        }
+        mutations.push(json!({
+            "operation": "document_group",
+            "document_id": document_id,
+            "group_id": group_id,
+            "page_node_ids": page_node_ids,
+            "source_cluster_id": source_cluster_id,
+        }));
+        mutations
+    }
+
+    /// Mirror Python `OntologyResolver._edge_cardinality_error`.
+    fn edge_cardinality_error(
+        &self,
+        relation: &str,
+        source_count: usize,
+        target_count: usize,
+    ) -> Option<String> {
+        let shape = self
+            .package
+            .edge_shapes
+            .iter()
+            .find(|shape| shape.relation == relation)?;
+        for (count, bound, side) in [
+            (source_count, shape.max_source_endpoints, "source"),
+            (target_count, shape.max_target_endpoints, "target"),
+        ] {
+            if bound > 0 && count > bound as usize {
+                return Some(format!("edge_cardinality_violation:{relation}:{side}"));
+            }
+        }
+        None
+    }
+
+    /// Mirror Python `_document_group_hyperedge_mutations`: one N-ary
+    /// `member_of_document` edge plus optional ordered `next_page` edges.
+    fn document_group_hyperedge_mutations(
+        workspace_id: &str,
+        document_id: &str,
+        page_node_ids: &[String],
+        source_cluster_id: Option<&str>,
+        page_number_map: &BTreeMap<String, i64>,
+    ) -> Vec<Value> {
+        let group_id =
+            document_group_id(workspace_id, source_cluster_id, document_id, page_node_ids);
+        let mut mutations = vec![json!({
+            "operation": "add_node",
+            "node_class": "document_group",
+            "node": {
+                "node_id": group_id,
+                "document_id": document_id,
+                "source_cluster_id": source_cluster_id,
+                "page_count": page_node_ids.len(),
+                "workspace_id": workspace_id,
+            },
+        })];
+        mutations.push(json!({
+            "operation": "add_edge",
+            "relation": "member_of_document",
+            "source_ids": page_node_ids,
+            "target_id": group_id,
+            "source_role": "src",
+            "target_role": "tgt",
+            "hyperedge": true,
+        }));
+        if !page_number_map.is_empty() {
+            let mut ordered = page_node_ids.to_vec();
+            ordered.sort_by_key(|node_id| page_number_map.get(node_id).copied().unwrap_or(0));
+            for pair in ordered.windows(2) {
+                mutations.push(json!({
+                    "operation": "add_edge",
+                    "relation": "next_page",
+                    "source_id": pair[0],
+                    "target_id": pair[1],
+                    "source_role": "src",
+                    "target_role": "tgt",
+                    "edge_id": next_page_edge_id(workspace_id, &pair[0], &pair[1]),
+                }));
+            }
         }
         mutations.push(json!({
             "operation": "document_group",
@@ -1441,6 +1647,11 @@ pub enum OntologyCompositionError {
     /// `ValueError("ontology_composition_conflict:<kind>:<name>")`.
     #[error("ontology_composition_conflict:{kind}:{name}")]
     Conflict { kind: &'static str, name: String },
+    /// Mirrors Python flat `ValueError` messages that carry no
+    /// `<kind>:<name>` suffix (endpoint_resolution merge conflict and
+    /// edge-shape cardinality conflict; ADR D5).
+    #[error("{0}")]
+    FlatConflict(String),
     /// Mirrors Python
     /// `ValueError("ontology_composition_requires_at_least_one_package")`.
     #[error("ontology_composition_requires_at_least_one_package")]
@@ -1514,9 +1725,17 @@ fn package_from_json_str(raw: &str, display: &str) -> Result<OntologyPackage, On
                 relation: e.relation,
                 allowed_source_roles: e.allowed_source_roles,
                 allowed_target_roles: e.allowed_target_roles,
+                max_source_endpoints: e.max_source_endpoints,
+                max_target_endpoints: e.max_target_endpoints,
             })
             .collect(),
         content_digest: parsed.content_digest,
+        endpoint_resolution: parsed
+            .endpoint_resolution
+            .map(|r| OntologyEndpointResolution {
+                namespaces: r.namespaces,
+                write_namespace: r.write_namespace,
+            }),
     };
     if !package.verify_digest() {
         return Err(OntologyLoadError::DigestMismatch {
@@ -1579,6 +1798,20 @@ pub fn compose_packages(
             }
         }
     }
+    let mut endpoint_resolution: Option<OntologyEndpointResolution> = None;
+    for package in packages {
+        if let Some(resolution) = &package.endpoint_resolution {
+            match &endpoint_resolution {
+                None => endpoint_resolution = Some(resolution.clone()),
+                Some(existing) if existing == resolution => {}
+                Some(_) => {
+                    return Err(OntologyCompositionError::FlatConflict(
+                        "ontology_composition_conflict:endpoint_resolution".to_owned(),
+                    ));
+                }
+            }
+        }
+    }
     let mut edge_shapes: Vec<OntologyEdgeShapeDescriptor> = Vec::new();
     for package in packages {
         for descriptor in &package.edge_shapes {
@@ -1588,7 +1821,18 @@ pub fn compose_packages(
             {
                 None => edge_shapes.push(descriptor.clone()),
                 Some(index) if edge_shapes[index] == *descriptor => {}
-                Some(_) => {
+                Some(index) => {
+                    // Same roles with differing cardinality bounds gets the
+                    // typed cardinality-conflict code (mirrors Python).
+                    if edge_shapes[index].allowed_source_roles == descriptor.allowed_source_roles
+                        && edge_shapes[index].allowed_target_roles
+                            == descriptor.allowed_target_roles
+                    {
+                        return Err(OntologyCompositionError::FlatConflict(format!(
+                            "edge_cardinality_conflict:{}",
+                            descriptor.relation
+                        )));
+                    }
                     return Err(OntologyCompositionError::Conflict {
                         kind: "edge_shape",
                         name: descriptor.relation.clone(),
@@ -1621,6 +1865,7 @@ pub fn compose_packages(
         relations,
         edge_shapes,
         content_digest: String::new(),
+        endpoint_resolution,
     };
     composed.content_digest =
         hex::encode(Sha256::digest(composed.python_digest_payload().as_bytes()));
@@ -2175,6 +2420,7 @@ mod tests {
             relations: Vec::new(),
             edge_shapes: Vec::new(),
             content_digest: String::new(),
+            endpoint_resolution: None,
         };
         assert_eq!(
             compose_packages(&[bundled.clone(), conflicting_class])
@@ -2196,6 +2442,7 @@ mod tests {
             }],
             edge_shapes: Vec::new(),
             content_digest: String::new(),
+            endpoint_resolution: None,
         };
         assert_eq!(
             compose_packages(&[bundled.clone(), conflicting_relation])
@@ -2214,8 +2461,11 @@ mod tests {
                 relation: "next_page".to_owned(),
                 allowed_source_roles: vec!["topic_node".to_owned()],
                 allowed_target_roles: vec!["src".to_owned()],
+                max_source_endpoints: 1,
+                max_target_endpoints: 1,
             }],
             content_digest: String::new(),
+            endpoint_resolution: None,
         };
         assert_eq!(
             compose_packages(&[bundled, conflicting_shape])

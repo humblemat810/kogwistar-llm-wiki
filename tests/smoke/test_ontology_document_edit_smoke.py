@@ -26,12 +26,13 @@ from pathlib import Path
 import pytest
 from types import SimpleNamespace
 
+from kogwistar_llm_wiki.agent.document_edit_apply import apply_document_edit
 from kogwistar_llm_wiki.agent.document_edit_tools import (
     AgentDocumentEditToolsMixin,
     DocumentEditStore,
     build_document_edit_proposal,
 )
-from kogwistar_llm_wiki.configuration.workspace import WorkspaceNamespaces
+from kogwistar_llm_wiki.configuration.workspace import GraphSpace, WorkspaceNamespaces
 from kogwistar_llm_wiki.maintenance.maintenance_patch_apply import (
     apply_maintenance_patch,
 )
@@ -48,8 +49,19 @@ from kogwistar_llm_wiki.ontology.config import (
     BUNDLED_ONTOLOGY_PACKAGE_PATH,
     load_ontology_resolver,
 )
-from kogwistar_llm_wiki.ontology.resolver import CitedSpan, OntologyResolver
+from kogwistar_llm_wiki.ontology.resolver import (
+    CitedSpan,
+    OntologyResolver,
+    _parse_ontology_package,
+)
+from kogwistar_llm_wiki.ontology.resolver import (
+    _package_content_digest as _resolver_package_content_digest,
+)
 from kogwistar_llm_wiki.utils import _temporary_namespace
+from kogwistar_llm_wiki.workbench.semantic_lens import (
+    SemanticLensRequest,
+    SemanticLensService,
+)
 
 # A dummy PDF simulated as extracted page text: pages joined by the
 # form-feed separator, with a short token ("MagicCube") repeated as the
@@ -581,6 +593,198 @@ def test_document_edit_applies_append_only_page_grouping(pipeline, tmp_path) -> 
     assert {
         node_id: node.model_dump() for node_id, node in pages_after.items()
     } == page_nodes_before
+
+
+def test_pending_pages_group_via_hyperedge_and_surface_in_hypergraph_search(
+    pipeline,
+) -> None:
+    """Reference: N pages -> one document_group node via ONE N-ary edge.
+
+    Downstream reference: ``group_pages`` validates a single
+    ``member_of_document`` edge carrying every page in ``source_ids`` (a
+    true multi-endpoint edge), applies it cross-namespace (page endpoints
+    resolve in ``source`` while the write lands in ``curated_kg``), and the
+    semantic lens surfaces the grouping as a hyperedge with no read-path
+    rewrite. Raw PAGE nodes stay untouched.
+    """
+    workspace_id = "smoke-cross-namespace-group"
+    artifacts, revision, source_nodes = _ingest_dummy_pdf(pipeline, workspace_id)
+    pages = _page_nodes_by_number(source_nodes)
+    page_node_ids = tuple(pages[number].id for number in (1, 2, 3))
+    page_number_map = {
+        node_id: number for number, node_id in zip((1, 2, 3), page_node_ids, strict=True)
+    }
+    document_id = revision.revision_document_id
+    source_cluster_id = f"cluster:{workspace_id}"
+    pages_before = {node_id: node.model_dump() for node_id, node in pages.items()}
+
+    resolver = OntologyResolver.load_from_file()
+    grouped = resolver.validate_edit(
+        workspace_id=workspace_id,
+        operation="group_pages",
+        document_id=document_id,
+        page_node_ids=page_node_ids,
+        source_cluster_id=source_cluster_id,
+        page_number_map=page_number_map,
+    )
+    assert grouped.valid is True, grouped.errors
+    membership = [
+        mutation
+        for mutation in grouped.proposed_mutations
+        if mutation["operation"] == "add_edge"
+        and mutation["relation"] == "member_of_document"
+    ]
+    assert len(membership) == 1
+    assert membership[0]["hyperedge"] is True
+    assert sorted(membership[0]["source_ids"]) == sorted(page_node_ids)
+    group_id = next(
+        mutation["node"]["node_id"]
+        for mutation in grouped.proposed_mutations
+        if mutation["operation"] == "add_node"
+    )
+
+    proposal = build_document_edit_proposal(
+        workspace_id=workspace_id,
+        operation="group_pages",
+        document_id=document_id,
+        page_node_ids=page_node_ids,
+        source_cluster_id=source_cluster_id,
+        validation=grouped,
+    )
+    result = apply_document_edit(pipeline.engines, proposal)
+    assert result["applied"] is True, result
+    # ADR D1: pending source-page endpoints resolve cross-namespace;
+    # nothing is reported missing.
+    assert result["endpoint_resolution"]["missing_node_ids"] == []
+
+    namespaces = WorkspaceNamespaces(workspace_id)
+    with _temporary_namespace(pipeline.engines.kg, namespaces.curated_kg_space):
+        persisted_group = pipeline.engines.kg.read.get_nodes(ids=[group_id])
+        persisted_edges = pipeline.engines.kg.read.get_edges(
+            where={"workspace_id": workspace_id}
+        )
+    assert len(persisted_group) == 1
+    assert persisted_group[0].properties["page_count"] == 3
+    assert persisted_group[0].properties["source_cluster_id"] == source_cluster_id
+
+    member_edges = [
+        edge for edge in persisted_edges if edge.relation == "member_of_document"
+    ]
+    next_edges = [edge for edge in persisted_edges if edge.relation == "next_page"]
+    assert len(member_edges) == 1
+    assert sorted(member_edges[0].source_ids) == sorted(page_node_ids)
+    assert list(member_edges[0].target_ids) == [group_id]
+    ordered_next = sorted(
+        next_edges, key=lambda edge: page_number_map[str(edge.source_ids[0])]
+    )
+    assert [(edge.source_ids[0], edge.target_ids[0]) for edge in ordered_next] == [
+        (page_node_ids[0], page_node_ids[1]),
+        (page_node_ids[1], page_node_ids[2]),
+    ]
+
+    # Raw source pages are append-only protected: unchanged after the edit.
+    with _temporary_namespace(pipeline.engines.kg, namespaces.source_space):
+        source_nodes_after = pipeline.engines.kg.read.get_nodes(
+            where={
+                "doc_id": document_id,
+                "graph_space": "source",
+            }
+        )
+    pages_after = _page_nodes_by_number(source_nodes_after)
+    assert {
+        node_id: node.model_dump() for node_id, node in pages_after.items()
+    } == pages_before
+
+    # The semantic lens surfaces the stored N-ary edge as a hyperedge.
+    snapshot = SemanticLensService(pipeline.engines).resolve(
+        SemanticLensRequest(
+            workspace_id=workspace_id,
+            graph_spaces=(GraphSpace.SOURCE, GraphSpace.CURATED_KG),
+            pinned_node_ids=(group_id, *page_node_ids),
+            max_nodes=8,
+            max_edges=16,
+            hop_limit=1,
+        )
+    )
+    surfaced = [
+        edge
+        for edge in snapshot.hyperedges
+        if edge.relation == "member_of_document"
+    ]
+    assert len(surfaced) == 1
+    assert surfaced[0].is_hyperedge is True
+    assert sorted(surfaced[0].source_ids) == sorted(page_node_ids)
+    assert list(surfaced[0].target_ids) == [group_id]
+    node_ids = {node.id for node in snapshot.nodes}
+    assert group_id in node_ids
+    assert all(page_id in node_ids for page_id in page_node_ids)
+
+
+def test_custom_json_ontology_enables_cross_namespace_resolution(
+    pipeline, tmp_path
+) -> None:
+    """Reference: a deployment JSON ontology may narrow endpoint resolution.
+
+    Downstream reference: copy the bundled page-document-assembler package,
+    narrow ``endpoint_resolution.namespaces`` to the source space only,
+    recompute the frozen content digest, and load it with
+    ``OntologyResolver.load_from_file``. ``document_edit`` then resolves
+    pending page endpoints in that narrowed set while the grouping write
+    still lands in ``curated_kg`` (ADR D1/D5).
+    """
+    workspace_id = "smoke-custom-endpoint-ontology"
+    artifacts, revision, source_nodes = _ingest_dummy_pdf(pipeline, workspace_id)
+    pages = _page_nodes_by_number(source_nodes)
+    page_node_ids = tuple(pages[number].id for number in (1, 2, 3))
+    document_id = revision.revision_document_id
+    source_cluster_id = f"cluster:{workspace_id}"
+
+    raw = json.loads(BUNDLED_ONTOLOGY_PACKAGE_PATH.read_text(encoding="utf-8"))
+    raw["endpoint_resolution"]["namespaces"] = ["source"]
+    package = _parse_ontology_package(raw)
+    raw["content_digest"] = _resolver_package_content_digest(package)
+    ontology_path = tmp_path / "source_only_endpoint_resolution.json"
+    ontology_path.write_text(json.dumps(raw, indent=2) + "\n", encoding="utf-8")
+
+    resolver = OntologyResolver.load_from_file(ontology_path)
+    assert resolver.package is not None
+    assert resolver.package.endpoint_resolution is not None
+    assert resolver.package.endpoint_resolution.namespaces == ("source",)
+
+    grouped = resolver.validate_edit(
+        workspace_id=workspace_id,
+        operation="group_pages",
+        document_id=document_id,
+        page_node_ids=page_node_ids,
+        source_cluster_id=source_cluster_id,
+    )
+    assert grouped.valid is True, grouped.errors
+    proposal = build_document_edit_proposal(
+        workspace_id=workspace_id,
+        operation="group_pages",
+        document_id=document_id,
+        page_node_ids=page_node_ids,
+        source_cluster_id=source_cluster_id,
+        validation=grouped,
+    )
+    result = apply_document_edit(
+        pipeline.engines,
+        proposal,
+        endpoint_namespaces=resolver.package.endpoint_resolution.namespaces,
+    )
+    assert result["applied"] is True, result
+    assert result["endpoint_resolution"]["missing_node_ids"] == []
+
+    group_id = next(
+        mutation["node"]["node_id"]
+        for mutation in grouped.proposed_mutations
+        if mutation["operation"] == "add_node"
+    )
+    namespaces = WorkspaceNamespaces(workspace_id)
+    with _temporary_namespace(pipeline.engines.kg, namespaces.curated_kg_space):
+        persisted_group = pipeline.engines.kg.read.get_nodes(ids=[group_id])
+    assert len(persisted_group) == 1
+    assert persisted_group[0].properties["page_count"] == 3
 
 
 if __name__ == "__main__":  # pragma: no cover - manual smoke invocation

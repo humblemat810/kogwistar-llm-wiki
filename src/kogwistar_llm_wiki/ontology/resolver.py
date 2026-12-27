@@ -78,6 +78,25 @@ class OntologyEdgeShapeDescriptor:
     relation: str
     allowed_source_roles: tuple[str, ...]
     allowed_target_roles: tuple[str, ...]
+    # Cardinality bounds per side; 1 (the default when absent from JSON)
+    # means binary-only, 0 means unbounded, N means at most N endpoints.
+    # Mirrored by the Rust port ``OntologyEdgeShapeDescriptor`` in
+    # ``rust/crates/kogwistar-llm-wiki-port/src/document_edit.rs``.
+    max_source_endpoints: int = 1
+    max_target_endpoints: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class OntologyEndpointResolution:
+    """Declares which graph spaces document_edit endpoints resolve in.
+
+    Mirrors the JSON ``endpoint_resolution`` object and the Rust port
+    ``OntologyEndpointResolution`` (ADR
+    ``doc/adr_cross_namespace_document_edit.md`` D5).
+    """
+
+    namespaces: tuple[str, ...] = ("source", "base_kg", "curated_kg")
+    write_namespace: str = "curated_kg"
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,6 +110,7 @@ class OntologyPackage:
     relations: tuple[OntologyRelationDescriptor, ...]
     edge_shapes: tuple[OntologyEdgeShapeDescriptor, ...]
     content_digest: str
+    endpoint_resolution: OntologyEndpointResolution | None = None
 
     def verify_digest(self) -> bool:
         return _package_content_digest(self) == self.content_digest
@@ -102,8 +122,10 @@ def _normalized_package_payload(package: OntologyPackage) -> dict[str, Any]:
     The normalization is a contract: the Rust port renders this exact
     payload byte-identically (see ``python_digest_payload`` in
     ``rust/crates/kogwistar-llm-wiki-port/src/document_edit.rs``).
+    Cardinality bounds and ``endpoint_resolution`` enter the digest only
+    when non-default so existing packages keep their historical digests.
     """
-    return {
+    payload: dict[str, Any] = {
         "version": package.version,
         "name": package.name,
         "classes": [
@@ -123,10 +145,18 @@ def _normalized_package_payload(package: OntologyPackage) -> dict[str, Any]:
                 "relation": e.relation,
                 "allowed_source_roles": e.allowed_source_roles,
                 "allowed_target_roles": e.allowed_target_roles,
+                **({} if e.max_source_endpoints == 1 else {"max_source_endpoints": e.max_source_endpoints}),
+                **({} if e.max_target_endpoints == 1 else {"max_target_endpoints": e.max_target_endpoints}),
             }
             for e in package.edge_shapes
         ],
     }
+    if package.endpoint_resolution is not None:
+        payload["endpoint_resolution"] = {
+            "namespaces": list(package.endpoint_resolution.namespaces),
+            "write_namespace": package.endpoint_resolution.write_namespace,
+        }
+    return payload
 
 
 def _package_content_digest(package: OntologyPackage) -> str:
@@ -415,6 +445,81 @@ def _document_group_mutations(
     return mutations
 
 
+def _document_group_hyperedge_mutations(
+    *,
+    workspace_id: str,
+    document_id: str,
+    page_node_ids: tuple[str, ...],
+    source_cluster_id: str | None,
+    page_number_map: Mapping[str, int] | None = None,
+) -> list[dict[str, Any]]:
+    """Emit the append-only grouping mutations with one N-ary membership edge.
+
+    The single ``member_of_document`` edge carries every page in
+    ``source_ids`` (one target: the ``document_group`` node). A true
+    multi-endpoint edge satisfies ``LensEdge.is_hyperedge`` on read
+    (``workbench/semantic_lens.py``), so ``hypergraph_search`` surfaces the
+    grouping as a hyperedge without any read-path rewrite.
+    """
+    group_id = _document_group_id(
+        workspace_id,
+        source_cluster_id,
+        document_id,
+        page_node_ids,
+    )
+    mutations: list[dict[str, Any]] = [
+        {
+            "operation": "add_node",
+            "node_class": "document_group",
+            "node": {
+                "node_id": group_id,
+                "document_id": document_id,
+                "source_cluster_id": source_cluster_id,
+                "page_count": len(page_node_ids),
+                "workspace_id": workspace_id,
+            },
+        }
+    ]
+    mutations.append(
+        {
+            "operation": "add_edge",
+            "relation": "member_of_document",
+            "source_ids": list(page_node_ids),
+            "target_id": group_id,
+            "source_role": "src",
+            "target_role": "tgt",
+            "hyperedge": True,
+        }
+    )
+    page_number_map = page_number_map or {}
+    if page_number_map:
+        ordered = sorted(page_node_ids, key=lambda n: page_number_map.get(n, 0))
+        for idx in range(len(ordered) - 1):
+            src = ordered[idx]
+            tgt = ordered[idx + 1]
+            mutations.append(
+                {
+                    "operation": "add_edge",
+                    "relation": "next_page",
+                    "source_id": src,
+                    "target_id": tgt,
+                    "source_role": "src",
+                    "target_role": "tgt",
+                    "edge_id": _next_page_edge_id(workspace_id, src, tgt),
+                }
+            )
+    mutations.append(
+        {
+            "operation": "document_group",
+            "document_id": document_id,
+            "group_id": group_id,
+            "page_node_ids": page_node_ids,
+            "source_cluster_id": source_cluster_id,
+        }
+    )
+    return mutations
+
+
 class OntologyResolver:
     """Resolves and validates workspace ontology for document edits."""
 
@@ -482,6 +587,7 @@ class OntologyResolver:
         if operation not in {
             "mark_same_document",
             "link_next_page",
+            "group_pages",
             "split_document",
             "recluster",
             *topology_operations,
@@ -519,6 +625,26 @@ class OntologyResolver:
                         source_cluster_id=source_cluster_id,
                     )
                 )
+
+        elif operation == "group_pages":
+            if document_id is None:
+                errors.append("document_id_required_for_group_pages")
+            else:
+                cardinality_error = self._edge_cardinality_error(
+                    "member_of_document", len(page_node_ids), 1
+                )
+                if cardinality_error is not None:
+                    errors.append(cardinality_error)
+                else:
+                    mutations.extend(
+                        _document_group_hyperedge_mutations(
+                            workspace_id=workspace_id,
+                            document_id=document_id,
+                            page_node_ids=page_node_ids,
+                            source_cluster_id=source_cluster_id or document_id,
+                            page_number_map=page_number_map,
+                        )
+                    )
 
         elif operation == "link_next_page":
             if len(page_node_ids) < 2:
@@ -746,7 +872,44 @@ class OntologyResolver:
         return None
 
 
+    def _edge_cardinality_error(
+        self, relation: str, source_count: int, target_count: int
+    ) -> str | None:
+        """Return a deterministic error code when endpoint counts exceed bounds.
+
+        Bounds come from the ontology package JSON
+        (``max_source_endpoints`` / ``max_target_endpoints``); ``1`` is the
+        binary-only default, ``0`` means unbounded. The error code is frozen
+        cross-language with the Rust port (ADR
+        ``doc/adr_cross_namespace_document_edit.md`` D5).
+        """
+        shape = next(
+            (e for e in self._package.edge_shapes if e.relation == relation), None
+        )
+        if shape is None:
+            return None
+        for count, bound, side in (
+            (source_count, shape.max_source_endpoints, "source"),
+            (target_count, shape.max_target_endpoints, "target"),
+        ):
+            if bound > 0 and count > bound:
+                return f"edge_cardinality_violation:{relation}:{side}"
+        return None
+
+
 def _parse_ontology_package(raw: Mapping[str, Any]) -> OntologyPackage:
+    endpoint_raw = raw.get("endpoint_resolution")
+    endpoint_resolution: OntologyEndpointResolution | None = None
+    if isinstance(endpoint_raw, Mapping):
+        endpoint_resolution = OntologyEndpointResolution(
+            namespaces=tuple(
+                str(name)
+                for name in endpoint_raw.get(
+                    "namespaces", ("source", "base_kg", "curated_kg")
+                )
+            ),
+            write_namespace=str(endpoint_raw.get("write_namespace") or "curated_kg"),
+        )
     classes = tuple(
         OntologyClassDescriptor(
             name=c["name"],
@@ -770,6 +933,8 @@ def _parse_ontology_package(raw: Mapping[str, Any]) -> OntologyPackage:
             relation=e["relation"],
             allowed_source_roles=tuple(e.get("allowed_source_roles", [])),
             allowed_target_roles=tuple(e.get("allowed_target_roles", [])),
+            max_source_endpoints=int(e.get("max_source_endpoints", 1)),
+            max_target_endpoints=int(e.get("max_target_endpoints", 1)),
         )
         for e in raw.get("edge_shapes", [])
     )
@@ -781,4 +946,5 @@ def _parse_ontology_package(raw: Mapping[str, Any]) -> OntologyPackage:
         relations=relations,
         edge_shapes=edge_shapes,
         content_digest=str(raw.get("content_digest", "")),
+        endpoint_resolution=endpoint_resolution,
     )
