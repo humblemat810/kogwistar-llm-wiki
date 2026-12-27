@@ -160,16 +160,38 @@ pub fn validate_maintenance_patch(
             ));
         }
         if kind == "ADD_EDGE" {
-            for field in ["from_node_id", "to_node_id"] {
-                let endpoint = operation
-                    .get(field)
-                    .and_then(Value::as_str)
-                    .unwrap_or_default();
+            let scalar_sources = operation
+                .get("from_node_id")
+                .and_then(Value::as_str)
+                .into_iter();
+            let list_sources = operation
+                .get("from_node_ids")
+                .and_then(Value::as_array)
+                .map(|values| values.iter().filter_map(Value::as_str))
+                .into_iter()
+                .flatten();
+            let scalar_targets = operation
+                .get("to_node_id")
+                .and_then(Value::as_str)
+                .into_iter();
+            let list_targets = operation
+                .get("to_node_ids")
+                .and_then(Value::as_array)
+                .map(|values| values.iter().filter_map(Value::as_str))
+                .into_iter()
+                .flatten();
+            let endpoints = scalar_sources
+                .chain(list_sources)
+                .map(|id| ("from", id))
+                .chain(scalar_targets.chain(list_targets).map(|id| ("to", id)));
+            for (role, endpoint) in endpoints {
                 if !active_or_created_nodes.contains(endpoint) {
                     issues.push(issue(
                         Some(operation_id.clone()),
                         "missing_edge_endpoint",
-                        &format!("ADD_EDGE {field} must reference an active or same-patch node"),
+                        &format!(
+                            "ADD_EDGE {role} endpoint must reference an active or same-patch node (missing: {endpoint})"
+                        ),
                     ));
                 }
             }

@@ -90,6 +90,13 @@ class MaintenancePatchOperation(BaseModel):
     edge_id: str | None = None
     from_node_id: str | None = None
     to_node_id: str | None = None
+    # Multi-endpoint forms for N-ary edges (ADR
+    # doc/adr_cross_namespace_document_edit.md D3). Exactly one of the
+    # scalar/list pair may be used per side; the scalar forms remain the
+    # canonical shape so existing artifacts and digests stay stable.
+    # Mirrored by the Rust port in document_edit.rs.
+    from_node_ids: list[str] = Field(default_factory=list)
+    to_node_ids: list[str] = Field(default_factory=list)
     relation: str | None = None
     label: str | None = None
     node_type: str | None = None
@@ -104,8 +111,18 @@ class MaintenancePatchOperation(BaseModel):
             if not self.node_id:
                 raise ValueError("ADD_NODE requires node_id")
         elif self.kind == MaintenanceOperationKind.ADD_EDGE:
-            if not self.edge_id or not self.from_node_id or not self.to_node_id or not self.relation:
-                raise ValueError("ADD_EDGE requires edge_id, from_node_id, to_node_id, and relation")
+            if not self.edge_id or not self.relation:
+                raise ValueError("ADD_EDGE requires edge_id and relation")
+            if self.from_node_id and self.from_node_ids:
+                raise ValueError("ADD_EDGE requires exactly one of from_node_id or from_node_ids")
+            if self.to_node_id and self.to_node_ids:
+                raise ValueError("ADD_EDGE requires exactly one of to_node_id or to_node_ids")
+            if not self.from_node_id and not self.from_node_ids:
+                raise ValueError("ADD_EDGE requires from_node_id or from_node_ids")
+            if not self.to_node_id and not self.to_node_ids:
+                raise ValueError("ADD_EDGE requires to_node_id or to_node_ids")
+            if any(not str(value).strip() for value in (*self.from_node_ids, *self.to_node_ids)):
+                raise ValueError("ADD_EDGE endpoint lists must not contain empty ids")
         elif self.kind == MaintenanceOperationKind.TOMBSTONE_NODE:
             if not (self.target_id or self.node_id):
                 raise ValueError("TOMBSTONE_NODE requires target_id or node_id")
@@ -119,6 +136,20 @@ class MaintenancePatchOperation(BaseModel):
     @property
     def created_node_id(self) -> str | None:
         return self.node_id if self.kind == MaintenanceOperationKind.ADD_NODE else None
+
+    @property
+    def edge_source_ids(self) -> tuple[str, ...]:
+        """Return the normalized source endpoints of an ADD_EDGE operation."""
+        if self.from_node_ids:
+            return tuple(str(value) for value in self.from_node_ids)
+        return (str(self.from_node_id),) if self.from_node_id else ()
+
+    @property
+    def edge_target_ids(self) -> tuple[str, ...]:
+        """Return the normalized target endpoints of an ADD_EDGE operation."""
+        if self.to_node_ids:
+            return tuple(str(value) for value in self.to_node_ids)
+        return (str(self.to_node_id),) if self.to_node_id else ()
 
     @property
     def created_edge_id(self) -> str | None:
@@ -311,22 +342,33 @@ def validate_maintenance_patch(
             )
 
         if operation.kind == MaintenanceOperationKind.ADD_EDGE:
-            if str(operation.from_node_id) not in active_or_created_nodes:
-                issues.append(
-                    MaintenancePatchValidationIssue(
-                        operation_id=operation.operation_id,
-                        code="missing_edge_endpoint",
-                        message="ADD_EDGE from_node_id must reference an active or same-patch node",
+            # Every endpoint of scalar or N-ary list forms must resolve
+            # (ADR doc/adr_cross_namespace_document_edit.md D3); the scalar
+            # form is the length-1 special case.
+            for endpoint_id in operation.edge_source_ids:
+                if endpoint_id not in active_or_created_nodes:
+                    issues.append(
+                        MaintenancePatchValidationIssue(
+                            operation_id=operation.operation_id,
+                            code="missing_edge_endpoint",
+                            message=(
+                                "ADD_EDGE from endpoint must reference an active "
+                                f"or same-patch node (missing: {endpoint_id})"
+                            ),
+                        )
                     )
-                )
-            if str(operation.to_node_id) not in active_or_created_nodes:
-                issues.append(
-                    MaintenancePatchValidationIssue(
-                        operation_id=operation.operation_id,
-                        code="missing_edge_endpoint",
-                        message="ADD_EDGE to_node_id must reference an active or same-patch node",
+            for endpoint_id in operation.edge_target_ids:
+                if endpoint_id not in active_or_created_nodes:
+                    issues.append(
+                        MaintenancePatchValidationIssue(
+                            operation_id=operation.operation_id,
+                            code="missing_edge_endpoint",
+                            message=(
+                                "ADD_EDGE to endpoint must reference an active "
+                                f"or same-patch node (missing: {endpoint_id})"
+                            ),
+                        )
                     )
-                )
 
             if _is_crosslink_intent(patch.intent):
                 crosslink_status = operation.properties.get("crosslink_status")

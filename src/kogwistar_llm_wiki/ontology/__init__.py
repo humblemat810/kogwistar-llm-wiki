@@ -20,6 +20,8 @@ from .config import (
 from .resolver import (
     CitedSpan,
     EditValidationResult,
+    OntologyEdgeShapeDescriptor,
+    OntologyEndpointResolution,
     OntologyPackage,
     OntologyResolver,
     ResolvedSpan,
@@ -39,6 +41,8 @@ __all__ = [
     "BUNDLED_ONTOLOGY_PACKAGE_PATH",
     "CitedSpan",
     "EditValidationResult",
+    "OntologyEdgeShapeDescriptor",
+    "OntologyEndpointResolution",
     "OntologyPackage",
     "OntologyResolver",
     "ONTOLOGY_PATHS_ENV_VAR",

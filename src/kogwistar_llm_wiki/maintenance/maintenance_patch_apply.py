@@ -327,6 +327,7 @@ def apply_maintenance_patch_for_scope(
     namespace_prefix: str | None = None,
     emit_artifact: bool = True,
     expected_revisions: Mapping[str, str | int | None] | None = None,
+    active_node_ids: set[str] | None = None,
 ) -> MaintenancePatchApplyResult:
     """Apply a patch to the graph space implied by its maintenance scope."""
 
@@ -344,6 +345,7 @@ def apply_maintenance_patch_for_scope(
                 namespace_prefix=namespace_prefix,
                 emit_artifact=emit_artifact,
                 expected_revisions=expected_revisions,
+                active_node_ids=active_node_ids,
                 protected_raw_node_ids=protected_raw_node_ids,
                 protected_raw_edge_ids=protected_raw_edge_ids,
                 acl_metadata=workspace_acl_metadata(
@@ -374,6 +376,7 @@ def apply_maintenance_patch_for_scope(
             namespace_prefix=namespace_prefix,
             emit_artifact=emit_artifact,
             expected_revisions=expected_revisions,
+            active_node_ids=active_node_ids,
             protected_raw_node_ids=protected_raw_node_ids,
             protected_raw_edge_ids=protected_raw_edge_ids,
         )
@@ -458,7 +461,7 @@ def _acl_issues_for_patch(
         if operation.kind == MaintenanceOperationKind.ADD_EDGE:
             node_ids.update(
                 value
-                for value in (operation.from_node_id, operation.to_node_id)
+                for value in (*operation.edge_source_ids, *operation.edge_target_ids)
                 if value
             )
         elif operation.kind == MaintenanceOperationKind.TOMBSTONE_NODE:
@@ -638,7 +641,7 @@ def _lock_maintenance_identities(
             identities.add(("node", str(operation.node_id)))
         elif operation.kind == MaintenanceOperationKind.ADD_EDGE and operation.edge_id:
             identities.add(("edge", str(operation.edge_id)))
-            for endpoint_id in (operation.from_node_id, operation.to_node_id):
+            for endpoint_id in (*operation.edge_source_ids, *operation.edge_target_ids):
                 if endpoint_id:
                     identities.add(("node", str(endpoint_id)))
         elif operation.kind == MaintenanceOperationKind.TOMBSTONE_NODE and operation.tombstone_target_id:
@@ -805,7 +808,7 @@ def _non_workspace_scope_issues(
         if operation.kind == MaintenanceOperationKind.ADD_EDGE:
             referenced_node_ids.update(
                 entity_id
-                for entity_id in (operation.from_node_id, operation.to_node_id)
+                for entity_id in (*operation.edge_source_ids, *operation.edge_target_ids)
                 if entity_id
             )
         elif operation.kind == MaintenanceOperationKind.TOMBSTONE_NODE and operation.tombstone_target_id:
@@ -1088,8 +1091,11 @@ def _edge_from_operation(
         canonical_entity_id=None,
         doc_id=_source_document_id(operation),
         embedding=None,
-        source_ids=[str(operation.from_node_id)],
-        target_ids=[str(operation.to_node_id)],
+        # N-ary list forms map straight onto the core multi-endpoint lists
+        # (ADR doc/adr_cross_namespace_document_edit.md D3); the scalar form
+        # is the length-1 case and keeps historical behavior.
+        source_ids=[str(value) for value in operation.edge_source_ids],
+        target_ids=[str(value) for value in operation.edge_target_ids],
         relation=str(operation.relation),
         source_edge_ids=[],
         target_edge_ids=[],
@@ -1137,6 +1143,9 @@ def _operation_metadata(patch: MaintenancePatch, operation: MaintenancePatchOper
         "promoted_from_scope",
         "source_conversation_id",
         "source_thread_id",
+        # Space-scoped readers (semantic lens, hypergraph_search) filter
+        # nodes by this metadata key; the promotion path stamps it too.
+        "graph_space",
     ):
         value = operation.properties.get(key)
         if isinstance(value, (str, int, float, bool)) or value is None:

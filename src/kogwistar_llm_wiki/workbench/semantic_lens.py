@@ -56,6 +56,11 @@ class SemanticLensRequest:
     pinned_node_ids: tuple[str, ...] = ()
     source_watermark: str | int | None = None
     include_tombstones: bool = False
+    # Coalesce bundles of N>=2 binary edges sharing (relation, target_id)
+    # into implied hyperedge entries (ADR
+    # doc/adr_cross_namespace_document_edit.md D4). Opt-out for callers that
+    # need the exact stored edge shape. Mirrored by the Rust lens port.
+    coalesce_binary_edges: bool = True
 
     def __post_init__(self) -> None:
         if not str(self.workspace_id).strip():
@@ -307,7 +312,16 @@ class SemanticLensService:
             if set(edge.source_ids + edge.target_ids) & retained_ids
             and set(edge.source_ids + edge.target_ids) <= retained_ids
         )[: request.max_edges]
-        hyperedges = tuple(edge for edge in visible_edges if edge.is_hyperedge)[: request.max_hyperedges]
+        real_hyperedges = tuple(
+            edge for edge in visible_edges if edge.is_hyperedge
+        )
+        implied_budget = max(0, request.max_hyperedges - len(real_hyperedges))
+        implied_hyperedges = (
+            _implied_hyperedges(visible_edges)[:implied_budget]
+            if request.coalesce_binary_edges
+            else ()
+        )
+        hyperedges = (*real_hyperedges, *implied_hyperedges)
         participations = tuple(
             participation
             for edge in hyperedges
@@ -757,6 +771,62 @@ def _lens_edge(edge: Edge, graph_space: str, namespace: str) -> LensEdge:
         grounding=_grounding(edge),
         payload=cast(dict[str, object], payload),
     )
+
+
+def _implied_hyperedges(edges: Sequence[LensEdge]) -> tuple[LensEdge, ...]:
+    """Coalesce binary-edge bundles into implied hyperedge entries (ADR D4).
+
+    Groups visible binary edges by ``(graph_space, namespace, relation,
+    target_id)``; bundles of two or more distinct sources emit one implied
+    hyperedge whose ``source_ids`` are the sorted constituent sources. The
+    entry is marked ``implied_hyperedge`` and carries
+    ``constituent_edge_ids`` so readers can distinguish it from a stored
+    multi-endpoint edge. Deterministic ordering: bundles sorted by key,
+    members sorted by edge id.
+    """
+    bundles: dict[tuple[str, str, str, str], list[LensEdge]] = {}
+    for edge in edges:
+        if len(edge.source_ids) != 1 or len(edge.target_ids) != 1:
+            continue
+        key = (edge.graph_space, edge.namespace, edge.relation, edge.target_ids[0])
+        bundles.setdefault(key, []).append(edge)
+    implied: list[LensEdge] = []
+    for key in sorted(bundles):
+        members = sorted(bundles[key], key=lambda item: item.id)
+        source_ids = tuple(sorted(member.source_ids[0] for member in members))
+        if len(set(source_ids)) < 2:
+            continue
+        graph_space, namespace, relation, target_id = key
+        bundle_identity = _stable_json(
+            {
+                "graph_space": graph_space,
+                "namespace": namespace,
+                "relation": relation,
+                "target_id": target_id,
+                "source_ids": list(source_ids),
+            }
+        )
+        implied_id = "lens:implied:" + hashlib.sha256(
+            bundle_identity.encode()
+        ).hexdigest()[:24]
+        implied.append(
+            LensEdge(
+                id=implied_id,
+                graph_space=graph_space,
+                namespace=namespace,
+                source_ids=source_ids,
+                target_ids=(target_id,),
+                relation=relation,
+                entity_revision=None,
+                metadata={
+                    "implied_hyperedge": True,
+                    "constituent_edge_ids": [member.id for member in members],
+                },
+                grounding=(),
+                payload={},
+            )
+        )
+    return tuple(implied)
 
 
 def _grounding(node: GraphEntity) -> tuple[dict[str, object], ...]:

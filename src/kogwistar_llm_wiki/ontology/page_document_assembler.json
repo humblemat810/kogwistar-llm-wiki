@@ -2,7 +2,7 @@
   "version": 1,
   "name": "page_document_assembler",
   "description": "Ontology for grouping source-document pages into one logical document via document_edit",
-  "content_digest": "587ee234b31179f88a3af5d6c470baefba2271a4d4017e813800bf54ca5b90e2",
+  "content_digest": "8ca541b40086826551efe78906d13e4a6a8c255d1ecb1cf411fece91f0a07513",
   "classes": [
     {
       "name": "source_document",
@@ -114,7 +114,8 @@
       ],
       "allowed_target_roles": [
         "tgt"
-      ]
+      ],
+      "max_source_endpoints": 0
     },
     {
       "relation": "next_page",
@@ -165,5 +166,13 @@
         "analytic_claim"
       ]
     }
-  ]
+  ],
+  "endpoint_resolution": {
+    "namespaces": [
+      "source",
+      "base_kg",
+      "curated_kg"
+    ],
+    "write_namespace": "curated_kg"
+  }
 }

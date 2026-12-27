@@ -298,6 +298,10 @@ impl SemanticLensRequest {
                 "include_tombstones".to_owned(),
                 Value::Bool(self.include_tombstones),
             ),
+            (
+                "coalesce_binary_edges".to_owned(),
+                Value::Bool(self.coalesce_binary_edges),
+            ),
         ]))
     }
 }

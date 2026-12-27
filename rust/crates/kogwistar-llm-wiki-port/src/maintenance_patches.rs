@@ -80,7 +80,9 @@ pub struct MaintenancePatchOperation {
     pub node_id: Option<String>,
     pub edge_id: Option<String>,
     pub from_node_id: Option<String>,
+    pub from_node_ids: Vec<String>,
     pub to_node_id: Option<String>,
+    pub to_node_ids: Vec<String>,
     pub relation: Option<String>,
     pub label: Option<String>,
     pub node_type: Option<String>,
@@ -104,11 +106,30 @@ impl MaintenancePatchOperation {
                 if self.edge_id.is_none() {
                     errors.push("ADD_EDGE requires edge_id".to_owned());
                 }
-                if self.from_node_id.is_none() {
-                    errors.push("ADD_EDGE requires from_node_id".to_owned());
+                if self.from_node_id.is_some() && !self.from_node_ids.is_empty() {
+                    errors.push(
+                        "ADD_EDGE requires exactly one of from_node_id or from_node_ids".to_owned(),
+                    );
                 }
-                if self.to_node_id.is_none() {
-                    errors.push("ADD_EDGE requires to_node_id".to_owned());
+                if self.to_node_id.is_some() && !self.to_node_ids.is_empty() {
+                    errors.push(
+                        "ADD_EDGE requires exactly one of to_node_id or to_node_ids".to_owned(),
+                    );
+                }
+                if self.from_node_id.is_none() && self.from_node_ids.is_empty() {
+                    errors.push(
+                        "ADD_EDGE requires exactly one of from_node_id or from_node_ids".to_owned(),
+                    );
+                }
+                if self.to_node_id.is_none() && self.to_node_ids.is_empty() {
+                    errors.push(
+                        "ADD_EDGE requires exactly one of to_node_id or to_node_ids".to_owned(),
+                    );
+                }
+                for endpoint_id in self.from_node_ids.iter().chain(self.to_node_ids.iter()) {
+                    if endpoint_id.trim().is_empty() {
+                        errors.push("ADD_EDGE endpoint ids must be non-empty".to_owned());
+                    }
                 }
                 if self.relation.is_none() {
                     errors.push("ADD_EDGE requires relation".to_owned());
@@ -149,6 +170,28 @@ impl MaintenancePatchOperation {
             self.edge_id.as_deref()
         } else {
             None
+        }
+    }
+
+    /// Normalized source endpoint list: scalar becomes a single-element
+    /// vector (mirrors Python `MaintenancePatchOperation.edge_source_ids`).
+    #[must_use]
+    pub fn edge_source_ids(&self) -> Vec<&str> {
+        if !self.from_node_ids.is_empty() {
+            self.from_node_ids.iter().map(String::as_str).collect()
+        } else {
+            self.from_node_id.as_deref().into_iter().collect()
+        }
+    }
+
+    /// Normalized target endpoint list (mirrors Python
+    /// `MaintenancePatchOperation.edge_target_ids`).
+    #[must_use]
+    pub fn edge_target_ids(&self) -> Vec<&str> {
+        if !self.to_node_ids.is_empty() {
+            self.to_node_ids.iter().map(String::as_str).collect()
+        } else {
+            self.to_node_id.as_deref().into_iter().collect()
         }
     }
 
@@ -276,19 +319,19 @@ pub fn validate_maintenance_patch(
         }
 
         if operation.kind == MaintenanceOperationKind::AddEdge {
-            for value in [
-                operation.from_node_id.as_deref(),
-                operation.to_node_id.as_deref(),
-            ] {
-                if value
-                    .filter(|node_id| !active_or_created_nodes.contains(node_id))
-                    .is_some()
-                {
+            for (role, endpoint_id) in operation
+                .edge_source_ids()
+                .into_iter()
+                .map(|id| ("from", id))
+                .chain(operation.edge_target_ids().into_iter().map(|id| ("to", id)))
+            {
+                if !active_or_created_nodes.contains(endpoint_id) {
                     issues.push(MaintenancePatchValidationIssue {
                         operation_id: Some(operation.operation_id.clone()),
                         code: "missing_edge_endpoint".to_owned(),
-                        message: "ADD_EDGE endpoint must reference an active or same-patch node"
-                            .to_owned(),
+                        message: format!(
+                            "ADD_EDGE {role} endpoint must reference an active or same-patch node (missing: {endpoint_id})"
+                        ),
                     });
                 }
             }

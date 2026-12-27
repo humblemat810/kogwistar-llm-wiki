@@ -43,6 +43,7 @@ from .resolver import (
     _parse_ontology_package,
     OntologyClassDescriptor,
     OntologyEdgeShapeDescriptor,
+    OntologyEndpointResolution,
     OntologyPackage,
     OntologyRelationDescriptor,
     OntologyResolver,
@@ -139,7 +140,15 @@ def compose_ontology_packages(
     relation_index: dict[str, OntologyRelationDescriptor] = {}
     edge_shapes: list[OntologyEdgeShapeDescriptor] = []
     edge_shape_index: dict[str, OntologyEdgeShapeDescriptor] = {}
+    endpoint_resolution: OntologyEndpointResolution | None = None
     for package in packages:
+        if package.endpoint_resolution is not None:
+            if endpoint_resolution is None:
+                endpoint_resolution = package.endpoint_resolution
+            elif endpoint_resolution != package.endpoint_resolution:
+                raise ValueError(
+                    "ontology_composition_conflict:endpoint_resolution"
+                )
         for descriptor in package.classes:
             existing = class_index.get(descriptor.name)
             if existing is None:
@@ -164,6 +173,18 @@ def compose_ontology_packages(
                 edge_shape_index[descriptor.relation] = descriptor
                 edge_shapes.append(descriptor)
             elif existing != descriptor:
+                if (
+                    existing.allowed_source_roles == descriptor.allowed_source_roles
+                    and existing.allowed_target_roles == descriptor.allowed_target_roles
+                ):
+                    # Same roles, differing endpoint cardinality bounds: the
+                    # typed code from ADR
+                    # doc/adr_cross_namespace_document_edit.md D5 so callers
+                    # can distinguish cardinality conflicts from role
+                    # conflicts. Mirrored by the Rust port ``compose_packages``.
+                    raise ValueError(
+                        f"edge_cardinality_conflict:{descriptor.relation}"
+                    )
                 raise ValueError(
                     f"ontology_composition_conflict:edge_shape:{descriptor.relation}"
                 )
@@ -179,6 +200,7 @@ def compose_ontology_packages(
         "classes": tuple(classes),
         "relations": tuple(relations),
         "edge_shapes": tuple(edge_shapes),
+        "endpoint_resolution": endpoint_resolution,
     }
     draft = OntologyPackage(**kwargs, content_digest="")
     return OntologyPackage(**kwargs, content_digest=_package_content_digest(draft))

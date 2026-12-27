@@ -4,6 +4,8 @@
 //! graph truth. Only the request validation, projection bounds, and proposal
 //! validation are ported.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -46,6 +48,9 @@ pub struct SemanticLensRequest {
     pub pinned_node_ids: Vec<String>,
     pub source_watermark: Value,
     pub include_tombstones: bool,
+    /// Coalesce visible binary edges into implied hyperedges (mirrors Python
+    /// `SemanticLensRequest.coalesce_binary_edges`; ADR D4).
+    pub coalesce_binary_edges: bool,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -123,6 +128,7 @@ impl SemanticLensRequest {
             pinned_node_ids,
             source_watermark,
             include_tombstones: false,
+            coalesce_binary_edges: true,
         })
     }
 }
@@ -170,6 +176,76 @@ pub struct LensEdge {
 #[must_use]
 pub fn is_hyperedge(edge: &LensEdge) -> bool {
     edge.source_ids.len() + edge.target_ids.len() > 2
+}
+
+/// Coalesce binary-edge bundles into implied hyperedge entries (mirrors
+/// Python `semantic_lens._implied_hyperedges`; ADR D4). Groups visible
+/// binary edges by `(graph_space, namespace, relation, target_id)`;
+/// bundles of two or more distinct sources emit one implied hyperedge
+/// whose `source_ids` are the sorted constituent sources.
+#[must_use]
+pub fn implied_hyperedges(edges: &[LensEdge]) -> Vec<LensEdge> {
+    let mut bundles: BTreeMap<(String, String, String, String), Vec<&LensEdge>> = BTreeMap::new();
+    for edge in edges {
+        if edge.source_ids.len() != 1 || edge.target_ids.len() != 1 {
+            continue;
+        }
+        let key = (
+            edge.graph_space.clone(),
+            edge.namespace.clone(),
+            edge.relation.clone(),
+            edge.target_ids[0].clone(),
+        );
+        bundles.entry(key).or_default().push(edge);
+    }
+    let mut implied = Vec::new();
+    for ((graph_space, namespace, relation, target_id), members) in &bundles {
+        let mut members = members.clone();
+        members.sort_by(|a, b| a.id.cmp(&b.id));
+        let mut source_ids: Vec<String> = members
+            .iter()
+            .map(|member| member.source_ids[0].clone())
+            .collect();
+        source_ids.sort();
+        source_ids.dedup();
+        if source_ids.len() < 2 {
+            continue;
+        }
+        let bundle_identity = format!(
+            "{{\"graph_space\": \"{}\", \"namespace\": \"{}\", \"relation\": \"{}\", \"source_ids\": [{}], \"target_id\": \"{}\"}}",
+            graph_space,
+            namespace,
+            relation,
+            source_ids
+                .iter()
+                .map(|id| format!("\"{id}\""))
+                .collect::<Vec<_>>()
+                .join(", "),
+            target_id,
+        );
+        let digest = Sha256::digest(bundle_identity.as_bytes());
+        let implied_id: String = digest
+            .iter()
+            .take(12)
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        implied.push(LensEdge {
+            id: format!("lens:implied:{implied_id}"),
+            graph_space: graph_space.clone(),
+            namespace: namespace.clone(),
+            source_ids,
+            target_ids: vec![target_id.clone()],
+            relation: relation.clone(),
+            entity_revision: None,
+            metadata: serde_json::json!({
+                "implied_hyperedge": true,
+                "constituent_edge_ids": members.iter().map(|m| m.id.clone()).collect::<Vec<_>>(),
+            }),
+            grounding: Vec::new(),
+            payload: serde_json::json!({}),
+        });
+    }
+    implied
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -363,8 +439,14 @@ pub fn project_bounded(
     nodes.truncate(request.max_nodes);
     let mut edges = edges;
     edges.truncate(request.max_edges);
-    let hyperedges: Vec<LensEdge> = edges.iter().filter(|e| is_hyperedge(e)).cloned().collect();
+    let mut hyperedges: Vec<LensEdge> = edges.iter().filter(|e| is_hyperedge(e)).cloned().collect();
     let edges: Vec<LensEdge> = edges.into_iter().filter(|e| !is_hyperedge(e)).collect();
+    if request.coalesce_binary_edges {
+        let implied = implied_hyperedges(&edges);
+        let real_count = hyperedges.len();
+        let budget = request.max_hyperedges.saturating_sub(real_count);
+        hyperedges.extend(implied.into_iter().take(budget));
+    }
     let completeness = if nodes_omitted == 0 && edges_omitted == 0 {
         "complete".to_owned()
     } else {
