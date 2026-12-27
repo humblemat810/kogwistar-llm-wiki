@@ -139,6 +139,81 @@ def test_mcp_dispatch_enforces_end_user_tool_policy(
     assert api.lens_calls == 1
 
 
+def test_mcp_dispatch_pins_end_user_search_to_curated_graph(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _StubApi:
+        def __init__(self) -> None:
+            self.lens_payload: object = None
+
+        def get_lens(self, payload: object) -> dict[str, object]:
+            self.lens_payload = payload
+            return {"hits": []}
+
+    monkeypatch.setenv("LLM_WIKI_AUTH_MODE", "kogwistar_jwt")
+    monkeypatch.setenv("JWT_SECRET", "test-secret")
+    api = _StubApi()
+    mcp = build_agent_mcp(AgentGateway(cast("WorkbenchApi", api)))
+    identity = _identity(role="end_user")
+    assert identity is not None
+    mcp._dispatch(
+        "search",
+        {"workspace_id": "team-a", "graph_spaces": ["source", "base_kg"]},
+        identity=identity,
+    )
+    assert api.lens_payload["graph_spaces"] == ["curated_kg"]
+
+
+def test_mcp_dispatch_pins_end_user_hypergraph_search_to_curated_graph(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _StubApi:
+        def __init__(self) -> None:
+            self.lens_payload: object = None
+
+        def get_lens(self, payload: object) -> dict[str, object]:
+            self.lens_payload = payload
+            return {"nodes": [], "edges": [], "hyperedges": []}
+
+    monkeypatch.setenv("LLM_WIKI_AUTH_MODE", "kogwistar_jwt")
+    monkeypatch.setenv("JWT_SECRET", "test-secret")
+    api = _StubApi()
+    mcp = build_agent_mcp(AgentGateway(cast("WorkbenchApi", api)))
+    identity = _identity(role="end_user")
+    assert identity is not None
+    mcp._dispatch(
+        "hypergraph_search",
+        {"workspace_id": "team-a", "graph_spaces": ["source", "wisdom"]},
+        identity=identity,
+    )
+    assert api.lens_payload["graph_spaces"] == ["curated_kg"]
+
+
+def test_mcp_dispatch_pins_end_user_query_to_curated_graph(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class _StubApi:
+        def __init__(self) -> None:
+            self.query_payload: object = None
+
+        def ask(self, payload: object) -> dict[str, object]:
+            self.query_payload = payload
+            return {"status": "completed", "response": "ok"}
+
+    monkeypatch.setenv("LLM_WIKI_AUTH_MODE", "kogwistar_jwt")
+    monkeypatch.setenv("JWT_SECRET", "test-secret")
+    api = _StubApi()
+    mcp = build_agent_mcp(AgentGateway(cast("WorkbenchApi", api)))
+    identity = _identity(role="end_user")
+    assert identity is not None
+    mcp._dispatch(
+        "query",
+        {"workspace_id": "team-a", "graph_spaces": ["source", "base_kg"]},
+        identity=identity,
+    )
+    assert api.query_payload["graph_spaces"] == ["curated_kg"]
+
+
 def test_personal_write_requires_storage_ns_claim(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

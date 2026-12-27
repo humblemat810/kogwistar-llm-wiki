@@ -38,7 +38,7 @@ from ..configuration.identity import (
 )
 from ..memory import MemoryRecord
 from .gateway import AgentGateway
-from .tool_policy import authorize_tool
+from .tool_policy import authorize_tool, curated_only_lens_arguments
 from .w3c_trace import parse_trace_context_headers
 
 JsonObject = dict[str, JsonValue]
@@ -877,7 +877,13 @@ class AgentMcpServer:
         authorize_tool(identity, name)
         authorize(identity, workspace_id=workspace, scope=scope)
         with claims_context(identity):
-            return cast(JsonObject, self.gateway.call_mcp_tool(name, arguments))
+            return cast(
+                JsonObject,
+                self.gateway.call_mcp_tool(
+                    name,
+                    curated_only_lens_arguments(identity, name, arguments),
+                ),
+            )
 
     async def call_tool(
         self, name: str, arguments: dict[str, object] | None = None

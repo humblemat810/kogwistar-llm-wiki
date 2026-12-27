@@ -88,7 +88,7 @@ group/private records at write time.
 |---|---|---|
 | 1 | Role/group/storage-ns parsing, `GraphSpace.PERSONAL`, end-user tool gate | this ADR |
 | 2 | Personal-write MCP tool + `private` ACL stamping | complete |
-| 3 | Curated-only lens pinning for `end_user` | planned |
+| 3 | Curated-only lens pinning for `end_user` | complete |
 | 4 | Group ACL stamping on curated/source writes | planned |
 | 5 | Optional core `decide_acl_write()` engine enforcement | planned |
 
@@ -98,5 +98,5 @@ group/private records at write time.
 - With ACL disabled, behavior is unchanged.
 - Static-token deployments remain single-identity until the per-user static
   token map lands; JWT deployments get per-user RBAC immediately.
-- Frozen test batches for slices 1-2 live in
-  `tests/unit/test_rbac_acl_layering.py` (13 tests).
+- Frozen test batches for slices 1-3 live in
+  `tests/unit/test_rbac_acl_layering.py` (16 tests).
