@@ -1395,17 +1395,21 @@ class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
         ns = WorkspaceNamespaces(ctx.workspace_id)
         with _temporary_namespace(self.engines.kg, ns.source_space):
             document = self.engines.kg.read.get_document(revision_document_id)
-            revision_nodes = list(
-                self.engines.kg.read.get_nodes(
-                    where={
-                        "$and": [
-                            {"artifact_kind": "source_revision"},
-                            {"revision_document_id": revision_document_id},
-                        ]
-                    },
-                    limit=2,
+            get_nodes = getattr(self.engines.kg.read, "get_nodes", None)
+            if get_nodes is None:
+                revision_nodes: list[object] = []
+            else:
+                revision_nodes = list(
+                    get_nodes(
+                        where={
+                            "$and": [
+                                {"artifact_kind": "source_revision"},
+                                {"revision_document_id": revision_document_id},
+                            ]
+                        },
+                        limit=2,
+                    )
                 )
-            )
         metadata: dict[str, object] = dict(document.metadata or {})
         revision_metadata = next(
             (dict(node.metadata or {}) for node in revision_nodes if isinstance(node.metadata, dict)),
