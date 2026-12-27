@@ -192,7 +192,7 @@ class TestDocumentEditToolWithResolver:
     def test_resolver_document_group_creation(
         self, resolver: OntologyResolver
     ) -> None:
-        """mark_same_document creates valid mutations."""
+        """mark_same_document creates an append-only document-group topology."""
         result = resolver.validate_edit(
             workspace_id="ws-test",
             operation="mark_same_document",
@@ -203,6 +203,73 @@ class TestDocumentEditToolWithResolver:
 
         assert result.valid is True
         assert result.source_cluster_id == "cluster-new"
+        operations = {
+            str(mutation.get("operation"))
+            for mutation in result.proposed_mutations
+        }
+        assert operations == {"add_node", "add_edge", "document_group"}
+        assert not any(
+            mutation.get("operation") == "set_source_cluster_id"
+            for mutation in result.proposed_mutations
+        )
+        group_nodes = [
+            mutation["node"]
+            for mutation in result.proposed_mutations
+            if mutation.get("operation") == "add_node"
+            and mutation.get("node_class") == "document_group"
+        ]
+        assert len(group_nodes) == 1
+        assert group_nodes[0]["node_id"].startswith("ws:ws-test:node:document_group:")
+        membership_edges = [
+            mutation
+            for mutation in result.proposed_mutations
+            if mutation.get("operation") == "add_edge"
+            and mutation.get("relation") == "member_of_document"
+        ]
+        assert [edge["source_id"] for edge in membership_edges] == ["node-x", "node-y"]
+        assert all(
+            edge["target_id"] == group_nodes[0]["node_id"]
+            for edge in membership_edges
+        )
+
+    def test_resolver_split_and_recluster_do_not_mutate_pages(
+        self, resolver: OntologyResolver
+    ) -> None:
+        """Split/recluster use append-only groups instead of page edits."""
+        for operation, source_cluster_id in (
+            ("split_document", None),
+            ("recluster", "cluster-next"),
+        ):
+            result = resolver.validate_edit(
+                workspace_id="ws-test",
+                operation=operation,
+                document_id="doc-split",
+                page_node_ids=("page-1", "page-2"),
+                source_cluster_id=source_cluster_id,
+            )
+
+            assert result.valid is True
+            assert not any(
+                mutation.get("operation")
+                in {"set_source_cluster_id", "clear_source_cluster_id"}
+                for mutation in result.proposed_mutations
+            )
+            assert any(
+                mutation.get("operation") == "add_node"
+                and mutation.get("node_class") == "document_group"
+                for mutation in result.proposed_mutations
+            )
+
+    def test_server_wiring_passes_document_edit_dependencies(self) -> None:
+        """Both MCP server constructors wire the store and ontology resolver."""
+        import inspect
+
+        from kogwistar_llm_wiki.cli import server_commands
+
+        for function_name in ("serve_combined", "mcp"):
+            source = inspect.getsource(getattr(server_commands, function_name))
+            assert "document_edit_store=DocumentEditStore(" in source
+            assert "ontology_resolver=OntologyResolver.load_from_file()" in source
 
 
 _TOPOLOGY_CONTENT = (
@@ -447,6 +514,7 @@ class TestDocumentEditMixinSpanForwarding:
                     }
                 },
                 "source_texts": {"page-1": _TOPOLOGY_CONTENT},
+                "apply": False,
             },
         )
 

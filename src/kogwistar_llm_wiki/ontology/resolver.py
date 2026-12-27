@@ -27,8 +27,10 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
+from uuid import UUID
 
 from kogwistar.fuzzy_offsets import find_best_fuzzy_span
+from kogwistar.id_provider import stable_id
 
 logger = logging.getLogger(__name__)
 
@@ -314,6 +316,92 @@ def _count_exact_occurrences(content: str, excerpt: str) -> int:
     return count
 
 
+def _document_group_id(
+    workspace_id: str,
+    source_cluster_id: str | None,
+    document_id: str | None,
+    page_node_ids: tuple[str, ...],
+) -> str:
+    if source_cluster_id is not None:
+        key = stable_id("document_group", workspace_id, source_cluster_id)
+    else:
+        key = stable_id(
+            "document_group",
+            workspace_id,
+            document_id or "",
+            *page_node_ids,
+        )
+    return f"ws:{workspace_id}:node:document_group:{UUID(str(key))}"
+
+
+def _document_group_edge_id(
+    workspace_id: str,
+    group_id: str,
+    page_node_id: str,
+) -> str:
+    key = stable_id("document_group_member", workspace_id, group_id, page_node_id)
+    return f"ws:{workspace_id}:edge:member_of_document:{UUID(str(key))}"
+
+
+def _next_page_edge_id(workspace_id: str, source_node_id: str, target_node_id: str) -> str:
+    key = stable_id("next_page_edge", workspace_id, source_node_id, target_node_id)
+    return f"ws:{workspace_id}:edge:next_page:{UUID(str(key))}"
+
+
+def _document_group_mutations(
+    *,
+    workspace_id: str,
+    document_id: str,
+    page_node_ids: tuple[str, ...],
+    source_cluster_id: str | None,
+) -> list[dict[str, Any]]:
+    group_id = _document_group_id(
+        workspace_id,
+        source_cluster_id,
+        document_id,
+        page_node_ids,
+    )
+    mutations: list[dict[str, Any]] = [
+        {
+            "operation": "add_node",
+            "node_class": "document_group",
+            "node": {
+                "node_id": group_id,
+                "document_id": document_id,
+                "source_cluster_id": source_cluster_id,
+                "page_count": len(page_node_ids),
+                "workspace_id": workspace_id,
+            },
+        }
+    ]
+    for page_node_id in page_node_ids:
+        mutations.append(
+            {
+                "operation": "add_edge",
+                "relation": "member_of_document",
+                "source_id": page_node_id,
+                "target_id": group_id,
+                "source_role": "src",
+                "target_role": "tgt",
+                "edge_id": _document_group_edge_id(
+                    workspace_id,
+                    group_id,
+                    page_node_id,
+                ),
+            }
+        )
+    mutations.append(
+        {
+            "operation": "document_group",
+            "document_id": document_id,
+            "group_id": group_id,
+            "page_node_ids": page_node_ids,
+            "source_cluster_id": source_cluster_id,
+        }
+    )
+    return mutations
+
+
 class OntologyResolver:
     """Resolves and validates workspace ontology for document edits."""
 
@@ -407,14 +495,16 @@ class OntologyResolver:
         if operation == "mark_same_document":
             if source_cluster_id is None:
                 errors.append("source_cluster_id_required_for_same_document")
+            elif document_id is None:
+                errors.append("document_id_required_for_same_document")
             else:
-                mutations.append(
-                    {
-                        "operation": "set_source_cluster_id",
-                        "document_id": document_id,
-                        "page_node_ids": page_node_ids,
-                        "source_cluster_id": source_cluster_id,
-                    }
+                mutations.extend(
+                    _document_group_mutations(
+                        workspace_id=workspace_id,
+                        document_id=document_id,
+                        page_node_ids=page_node_ids,
+                        source_cluster_id=source_cluster_id,
+                    )
                 )
 
         elif operation == "link_next_page":
@@ -435,6 +525,7 @@ class OntologyResolver:
                             "target_id": tgt,
                             "source_role": "src",
                             "target_role": "tgt",
+                            "edge_id": _next_page_edge_id(workspace_id, src, tgt),
                         }
                     )
 
@@ -442,25 +533,28 @@ class OntologyResolver:
             if not document_id:
                 errors.append("document_id_required_for_split")
             else:
-                mutations.append(
-                    {
-                        "operation": "clear_source_cluster_id",
-                        "document_id": document_id,
-                        "page_node_ids": page_node_ids,
-                    }
+                mutations.extend(
+                    _document_group_mutations(
+                        workspace_id=workspace_id,
+                        document_id=document_id,
+                        page_node_ids=page_node_ids,
+                        source_cluster_id=source_cluster_id,
+                    )
                 )
 
         elif operation == "recluster":
             if source_cluster_id is None:
                 errors.append("source_cluster_id_required_for_recluster")
+            elif document_id is None:
+                errors.append("document_id_required_for_recluster")
             else:
-                mutations.append(
-                    {
-                        "operation": "set_source_cluster_id",
-                        "document_id": document_id,
-                        "page_node_ids": page_node_ids,
-                        "source_cluster_id": source_cluster_id,
-                    }
+                mutations.extend(
+                    _document_group_mutations(
+                        workspace_id=workspace_id,
+                        document_id=document_id,
+                        page_node_ids=page_node_ids,
+                        source_cluster_id=source_cluster_id,
+                    )
                 )
 
         elif operation in topology_operations:

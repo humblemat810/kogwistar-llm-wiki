@@ -26,6 +26,7 @@ from ..ontology.resolver import (
     OntologyResolver,
     CitedSpan,
 )
+from .document_edit_apply import apply_document_edit
 from .host import AgentGatewayHost, JsonObject, ToolArguments
 
 __all__ = [
@@ -308,8 +309,25 @@ class AgentDocumentEditToolsMixin(AgentGatewayHost):
             topic_node_id=topic_node_id,
             claim_node_id=claim_node_id,
         )
-        if validation.valid:
+        apply_requested = bool(arguments.get("apply", True))
+        if validation.valid and apply_requested:
+            apply_result = apply_document_edit(
+                self.api.pipeline.engines,
+                proposal,
+            )
             store.write(proposal)
+        elif validation.valid:
+            apply_result = {
+                "applied": False,
+                "apply_errors": [],
+                "proposal_only": True,
+            }
+            store.write(proposal)
+        else:
+            apply_result = {
+                "applied": False,
+                "apply_errors": list(validation.errors),
+            }
         return {
             "operation": operation,
             "workspace_id": workspace_id,
@@ -319,6 +337,7 @@ class AgentDocumentEditToolsMixin(AgentGatewayHost):
             "proposed_mutations": list(validation.proposed_mutations),
             "source_cluster_id": validation.source_cluster_id,
             "digest": proposal.digest,
+            "apply": apply_result,
         }
 
 
