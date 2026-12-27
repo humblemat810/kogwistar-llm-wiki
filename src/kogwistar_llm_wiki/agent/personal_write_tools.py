@@ -7,12 +7,14 @@ from typing import TYPE_CHECKING
 from kogwistar.engine_core.models import Document, Grounding, Node, Span
 from kogwistar.id_provider import stable_id
 
+from ..configuration.workspace import GraphSpace
 from ..configuration.identity import (
     IdentityError,
     durable_claims_snapshot,
     identity_from_durable_claims,
 )
 from ..diagnostics.debug_helpers import now_ms
+from ..security.namespace_acl import workspace_acl_metadata
 from ..utils import _temporary_namespace
 from .host import AgentGatewayHost, JsonObject, ToolArguments
 from .personal_write import authorize_personal_write_target
@@ -49,6 +51,9 @@ class AgentPersonalWriteToolsMixin(AgentGatewayHost):
             resolved = identity_from_durable_claims(snapshot)
         namespace = authorize_personal_write_target(resolved, workspace_id)
         principal = resolved.principal_id
+        personal_acl = workspace_acl_metadata(
+            workspace_id, GraphSpace.PERSONAL, principal_id=principal
+        )
         title = str(arguments.get("title") or "").strip() or "Personal Knowledge"
         note_document_id = str(
             stable_id("kogwistar_llm_wiki.personal_note", workspace_id, principal, content)
@@ -67,8 +72,7 @@ class AgentPersonalWriteToolsMixin(AgentGatewayHost):
                         metadata={
                             "workspace_id": workspace_id,
                             "artifact_kind": "personal_note",
-                            "visibility": "private",
-                            "owner_id": principal,
+                            **personal_acl,
                             "title": title,
                             "created_at_ms": now_ms(),
                         },
@@ -90,8 +94,7 @@ class AgentPersonalWriteToolsMixin(AgentGatewayHost):
                     metadata={
                         "workspace_id": workspace_id,
                         "artifact_kind": "personal_knowledge",
-                        "visibility": "private",
-                        "owner_id": principal,
+                        **personal_acl,
                         "title": title,
                         "personal_note_document_id": note_document_id,
                         "created_at_ms": now_ms(),

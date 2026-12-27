@@ -584,6 +584,8 @@ impl InMemoryMcpGateway {
         request_identity: Option<&LlmWikiIdentity>,
     ) -> Result<Value, McpServerError> {
         // Authorization gate: classify tool scope and enforce identity + workspace ACL.
+        // The role tool policy runs first, mirroring Python
+        // `agent/mcp_server.py::_dispatch` (authorize_tool before authorize).
         let scope = tool_scope(name);
         let workspace_id = arguments
             .get("workspace_id")
@@ -591,6 +593,18 @@ impl InMemoryMcpGateway {
             .unwrap_or_default()
             .trim()
             .to_owned();
+        let stored_identity = self
+            .identity
+            .lock()
+            .expect("identity lock poisoned")
+            .clone();
+        let identity_ref: Option<&LlmWikiIdentity> =
+            request_identity.or(stored_identity.as_ref());
+        crate::tool_policy::authorize_tool(identity_ref, name)
+            .map_err(|error| McpServerError::Gateway(error.message))?;
+        let pinned_arguments =
+            crate::tool_policy::curated_only_lens_arguments(identity_ref, name, arguments);
+        let arguments = &pinned_arguments;
         if scope != "none" {
             let auth = self
                 .authorize_request(&workspace_id, scope, request_identity)

@@ -40,13 +40,27 @@ extension. Session keys are not credentials; short-lived JWTs cover that need.
 | `rw`/`admin`| `read,write`  | Full MCP tool access (edit all) |
 | `ro`        | `read`        | Read tools; no writes |
 | `end_user`  | `read`        | Curated read tools only + (future) personal write tool |
-| `curator`   | `read,write`  | Reserved for curated-graph-only editing (later slice) |
+| `curator`   | `read,write`  | Editor-class role; full tool access, curated-graph mutations apply through the curated-only write path |
 
 Role values are additive: unknown roles still normalize to read-only behavior,
 `admin` grants the same write capability as `rw`, and `end_user` is a distinct
-read-only principal class used for tool gating.
+read-only principal class used for tool gating. `curator` is recognized since
+slice 4: it grants the same `write` capability as `rw`/`admin` (its
+curated-graph-only guarantee comes from the write paths, not a tool-name
+restriction), and `identity_from_durable_claims` preserves `end_user`,
+`admin`, and `curator` roles plus `groups`/`storage_ns` so queued jobs
+re-authorize as the job creator instead of degrading to `ro`.
 
 ### 2. Namespaces and ACL records (core layer)
+
+The projection from graph space to ACL record shape lives in
+`src/kogwistar_llm_wiki/security/namespace_acl.py`
+(`workspace_acl_metadata`, mirrored by
+`rust/crates/kogwistar-llm-wiki-port/src/namespace_acl.rs`). The core write
+subsystem records the default ACL from item metadata
+(`ACLAwareWriteSubsystem._metadata_acl_defaults` reads `visibility`/`acl_mode`
+and `shared_with_groups`), so stamping metadata at write time is sufficient;
+no parallel RBAC graph and no core change is required for slice 4.
 
 Graph spaces (`src/kogwistar_llm_wiki/configuration/workspace.py`) stay the
 boundary of visibility. New `GraphSpace.PERSONAL` yields
@@ -89,8 +103,26 @@ group/private records at write time.
 | 1 | Role/group/storage-ns parsing, `GraphSpace.PERSONAL`, end-user tool gate | this ADR |
 | 2 | Personal-write MCP tool + `private` ACL stamping | complete |
 | 3 | Curated-only lens pinning for `end_user` | complete |
-| 4 | Group ACL stamping on curated/source writes | planned |
+| 4 | Group ACL stamping on curated/source writes + curator role recognition + durable-claims preservation | complete |
 | 5 | Optional core `decide_acl_write()` engine enforcement | planned |
+
+Slice 4 wiring:
+
+- Curated writes: `apply_maintenance_patch_for_scope` stamps every
+  workspace-scoped maintenance patch (including `document_edit` applies)
+  with the `curated_kg` group shape via the new `acl_metadata` parameter on
+  `apply_maintenance_patch`.
+- Source writes: `ingest/graph_persistence.py::_source_graph_extraction`
+  stamps every persisted source graph with the editors-only shape.
+- Personal writes: `agent/personal_write_tools.py` now routes its metadata
+  through the same helper (same `visibility: private` + `owner_id` keys).
+- Rust parity: `identity_can` grants `write` for `admin`/`curator` (it
+  previously mapped only `rw`), JWT role recognition includes
+  `admin`/`curator`, and the new `tool_policy.rs` mirror of
+  `agent/tool_policy.py` is wired into `InMemoryMcpGateway::call_mcp_tool_impl`
+  ahead of the scope gate (mirroring the Python dispatcher order).
+- Follow-ups (helper shape exists, wiring not yet landed): approved-wisdom
+  promotion stamping and `base_kg` reference-projection stamping.
 
 ## Consequences
 
@@ -99,8 +131,13 @@ group/private records at write time.
 - Static-token deployments remain single-identity until the per-user static
   token map lands; JWT deployments get per-user RBAC immediately.
 - Frozen test batches for slices 1-3 live in
-  `tests/unit/test_rbac_acl_layering.py` (16 tests).
+  `tests/unit/test_rbac_acl_layering.py` (26 tests: 16 from slices 1-3 plus
+  10 for slice 4 covering curator role/tool policy, the namespace ACL
+  projection, durable-claims preservation, curated-write stamping, and
+  source-write stamping).
 - The Rust MCP port mirrors slice 2's `personal_write` tool surface,
   including storage-namespace authorization and deterministic private-node
   payloads; its focused parity batch is
-  `rust/crates/kogwistar-llm-wiki-port/tests/rbac_acl_layering.rs` (3 tests).
+  `rust/crates/kogwistar-llm-wiki-port/tests/rbac_acl_layering.rs` (8 tests:
+  the slice 1-3 personal-write mirrors plus slice 4 role/tool-policy/namespace-
+  ACL parity and end-user dispatch denial).

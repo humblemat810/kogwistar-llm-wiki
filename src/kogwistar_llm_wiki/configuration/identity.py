@@ -30,6 +30,12 @@ class IdentityError(ValueError):
         self.status = status
 
 
+# Roles the identity layer recognizes. Unknown roles normalize to read-only
+# behavior; ``curator`` is an editor-class role whose curated-graph-only
+# guarantee comes from the write paths, not from a tool-name restriction.
+_RECOGNIZED_ROLES = frozenset({"ro", "rw", "admin", "end_user", "curator"})
+
+
 @dataclass(frozen=True, slots=True)
 class LlmWikiIdentity:
     principal_id: str
@@ -46,7 +52,7 @@ class LlmWikiIdentity:
         return (
             scope in self.scopes
             or "admin" in self.scopes
-            or self.role in {"rw", "admin"} and scope == "write"
+            or self.role in {"rw", "admin", "curator"} and scope == "write"
         )
 
 
@@ -186,7 +192,7 @@ def authenticate_bearer(value: str | None) -> LlmWikiIdentity | None:
         raise IdentityError("JWT must contain sub or client_id", status=401)
     scopes = _claim_scopes(claims)
     role = str(claims.get("role") or "ro").strip().lower()
-    if role not in {"ro", "rw", "admin", "end_user"}:
+    if role not in _RECOGNIZED_ROLES:
         role = "ro"
     groups = frozenset(
         _items(claims.get("groups")) | _items(claims.get("principal_groups"))
@@ -288,7 +294,7 @@ def identity_from_durable_claims(claims: Mapping[str, object]) -> LlmWikiIdentit
         raise IdentityError("durable authority claims have no principal", status=401)
     scopes = _claim_scopes(claims)
     role = str(claims.get("role") or "ro").strip().lower()
-    if role not in {"ro", "rw"}:
+    if role not in _RECOGNIZED_ROLES:
         role = "ro"
     workspaces = frozenset(
         _workspace_items(
@@ -300,6 +306,10 @@ def identity_from_durable_claims(claims: Mapping[str, object]) -> LlmWikiIdentit
     security_scope = str(
         claims.get("security_scope") or claims.get("tenant") or principal
     ).strip().lower()
+    groups = frozenset(
+        _items(claims.get("groups")) | _items(claims.get("principal_groups"))
+    )
+    storage_ns = str(claims.get("storage_ns") or "").strip()
     return LlmWikiIdentity(
         principal,
         scopes,
@@ -308,6 +318,8 @@ def identity_from_durable_claims(claims: Mapping[str, object]) -> LlmWikiIdentit
         workspaces,
         dict(claims),
         "durable",
+        groups,
+        storage_ns,
     )
 
 

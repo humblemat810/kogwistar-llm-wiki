@@ -23,8 +23,9 @@ from kogwistar.typing_interfaces import ReadLike, WriteLike
 from kogwistar.utils import source_pointer_has_character_span, validate_source_pointer
 from pydantic import BaseModel, ConfigDict, Field
 
-from ..configuration.workspace import WorkspaceNamespaces
+from ..configuration.workspace import GraphSpace, WorkspaceNamespaces
 from ..models import NamespaceEngines
+from ..security.namespace_acl import workspace_acl_metadata
 from ..utils import _background_namespace, _temporary_namespace
 from .maintenance_patches import (
     MaintenanceIntent,
@@ -144,6 +145,7 @@ def apply_maintenance_patch(
     expected_revisions: Mapping[str, str | int | None] | None = None,
     protected_raw_node_ids: set[str] | None = None,
     protected_raw_edge_ids: set[str] | None = None,
+    acl_metadata: Mapping[str, str | list[str]] | None = None,
 ) -> MaintenancePatchApplyResult:
     """Validate and apply a maintenance patch through kogwistar graph primitives.
 
@@ -238,7 +240,7 @@ def apply_maintenance_patch(
             if stale_issues:
                 raise _StaleMaintenancePatch(stale_issues)
             for operation in patch.operations:
-                result = _apply_operation(engine, patch, operation)
+                result = _apply_operation(engine, patch, operation, acl_metadata)
                 operation_results.append(result)
                 if result.status == "failed":
                     if patch.requires_atomic_replacement:
@@ -344,6 +346,9 @@ def apply_maintenance_patch_for_scope(
                 expected_revisions=expected_revisions,
                 protected_raw_node_ids=protected_raw_node_ids,
                 protected_raw_edge_ids=protected_raw_edge_ids,
+                acl_metadata=workspace_acl_metadata(
+                    patch.scope.workspace_id, GraphSpace.CURATED_KG
+                ),
             )
 
     with _background_namespace(engines.conversation, ns.conv_bg):
@@ -948,6 +953,7 @@ def _apply_operation(
     engine: _MaintenanceEngineLike,
     patch: MaintenancePatch,
     operation: MaintenancePatchOperation,
+    acl_metadata: Mapping[str, str | list[str]] | None = None,
 ) -> MaintenancePatchOperationApplyResult:
     if operation.kind == MaintenanceOperationKind.NOOP:
         return MaintenancePatchOperationApplyResult(operation_id=operation.operation_id, kind=operation.kind, status="skipped")
@@ -962,7 +968,7 @@ def _apply_operation(
         node_id = str(operation.node_id)
         creator = getattr(_write(engine), "create_node_if_absent", None)
         if callable(creator):
-            outcome = creator(_node_from_operation(patch, operation))
+            outcome = creator(_node_from_operation(patch, operation, acl_metadata))
             outcome_status = str(getattr(outcome, "status", ""))
             if outcome_status == "created":
                 return MaintenancePatchOperationApplyResult(
@@ -988,13 +994,13 @@ def _apply_operation(
             )
         if _exists(engine, "node", node_id, include_tombstones=True):
             return MaintenancePatchOperationApplyResult(operation_id=operation.operation_id, kind=operation.kind, status="skipped", entity_id=node_id)
-        _write(engine).add_node(_node_from_operation(patch, operation))
+        _write(engine).add_node(_node_from_operation(patch, operation, acl_metadata))
         return MaintenancePatchOperationApplyResult(operation_id=operation.operation_id, kind=operation.kind, status="applied", entity_id=node_id)
     if operation.kind == MaintenanceOperationKind.ADD_EDGE:
         edge_id = str(operation.edge_id)
         if _exists(engine, "edge", edge_id, include_tombstones=True):
             return MaintenancePatchOperationApplyResult(operation_id=operation.operation_id, kind=operation.kind, status="skipped", entity_id=edge_id)
-        acl_metadata, acl_issues = _crosslink_acl_metadata(engine, operation)
+        crosslink_acl, acl_issues = _crosslink_acl_metadata(engine, operation)
         if acl_issues:
             return MaintenancePatchOperationApplyResult(
                 operation_id=operation.operation_id,
@@ -1003,7 +1009,14 @@ def _apply_operation(
                 entity_id=edge_id,
                 message=acl_issues[0].code,
             )
-        _write(engine).add_edge(_edge_from_operation(patch, operation, acl_metadata))
+        _write(engine).add_edge(
+            _edge_from_operation(
+                patch,
+                operation,
+                namespace_acl=acl_metadata,
+                crosslink_acl=crosslink_acl,
+            )
+        )
         return MaintenancePatchOperationApplyResult(operation_id=operation.operation_id, kind=operation.kind, status="applied", entity_id=edge_id)
     if operation.kind == MaintenanceOperationKind.TOMBSTONE_NODE:
         target_id = str(operation.tombstone_target_id)
@@ -1024,8 +1037,12 @@ def _write(engine: _MaintenanceEngineLike) -> WriteLike:
     return cast(WriteLike, getattr(engine, "write", engine))
 
 
-def _node_from_operation(patch: MaintenancePatch, operation: MaintenancePatchOperation) -> Node:
-    metadata = _operation_metadata(patch, operation)
+def _node_from_operation(
+    patch: MaintenancePatch,
+    operation: MaintenancePatchOperation,
+    acl_metadata: Mapping[str, str | list[str]] | None = None,
+) -> Node:
+    metadata = _with_namespace_acl(_operation_metadata(patch, operation), acl_metadata)
     return Node(
         id=operation.node_id,
         label=str(operation.label or operation.node_id),
@@ -1045,11 +1062,14 @@ def _node_from_operation(patch: MaintenancePatch, operation: MaintenancePatchOpe
 def _edge_from_operation(
     patch: MaintenancePatch,
     operation: MaintenancePatchOperation,
-    acl_metadata: Mapping[str, JsonValue] | None = None,
+    namespace_acl: Mapping[str, str | list[str]] | None = None,
+    crosslink_acl: Mapping[str, JsonValue] | None = None,
 ) -> Edge:
-    metadata = _operation_metadata(patch, operation)
-    if acl_metadata:
-        metadata.update(acl_metadata)
+    metadata: dict[str, JsonScalar | list[str]] = _with_namespace_acl(
+        _operation_metadata(patch, operation), namespace_acl
+    )
+    if crosslink_acl:
+        metadata.update(crosslink_acl)
     spans = (
         _spans_from_operation(operation)
         if patch.intent
@@ -1077,6 +1097,18 @@ def _edge_from_operation(
         mentions=[Grounding(spans=spans)],
         metadata=cast(JsonObject, metadata),
     )
+
+
+def _with_namespace_acl(
+    metadata: dict[str, JsonScalar],
+    acl_metadata: Mapping[str, str | list[str]] | None,
+) -> dict[str, JsonScalar | list[str]]:
+    """Overlay the namespace ACL projection onto operation metadata."""
+
+    merged: dict[str, JsonScalar | list[str]] = dict(metadata)
+    if acl_metadata:
+        merged.update(acl_metadata)
+    return merged
 
 
 def _operation_metadata(patch: MaintenancePatch, operation: MaintenancePatchOperation) -> dict[str, JsonScalar]:

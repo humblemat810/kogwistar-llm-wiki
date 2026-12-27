@@ -6,6 +6,14 @@ from typing import cast
 import pytest
 from jose import jwt
 
+from kogwistar.engine_core.models import (
+    Edge,
+    GraphExtractionWithIDs,
+    Grounding,
+    Node,
+    Span,
+)
+
 from kogwistar_llm_wiki.agent.gateway import AgentGateway
 from kogwistar_llm_wiki.agent.mcp_server import build_agent_mcp
 from kogwistar_llm_wiki.agent.tool_policy import (
@@ -17,11 +25,26 @@ from kogwistar_llm_wiki.configuration.identity import (
     IdentityError,
     authenticate_bearer,
     authorize,
+    identity_from_durable_claims,
 )
 from kogwistar_llm_wiki.configuration.workspace import (
     GraphSpace,
     WorkspaceNamespaces,
 )
+from kogwistar_llm_wiki.ingest.graph_persistence import GraphPersistenceMixin
+from kogwistar_llm_wiki.maintenance.maintenance_patch_apply import (
+    apply_maintenance_patch_for_scope,
+)
+from kogwistar_llm_wiki.maintenance.maintenance_patches import (
+    MaintenanceIntent,
+    MaintenanceOperationKind,
+    MaintenancePatch,
+    MaintenancePatchOperation,
+    MaintenanceProvenance,
+    MaintenanceScope,
+)
+from kogwistar_llm_wiki.models import IngestPipelineRequest
+from kogwistar_llm_wiki.security.namespace_acl import workspace_acl_metadata
 from kogwistar_llm_wiki.workbench.workbench_api import WorkbenchApi
 from kogwistar_llm_wiki.utils import _temporary_namespace
 
@@ -305,3 +328,245 @@ def test_personal_write_is_idempotent_for_same_content(
     second = gateway.personal_write(dict(arguments), identity=identity)
     assert first["node_id"] == second["node_id"]
     assert second["already_present"] is True
+
+
+def test_curator_role_is_recognized_and_can_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLM_WIKI_AUTH_MODE", "kogwistar_jwt")
+    monkeypatch.setenv("JWT_SECRET", "test-secret")
+    monkeypatch.setenv(
+        "LLM_WIKI_WORKSPACE_ACL_JSON",
+        json.dumps({"*": {"team-a": ["admin"]}}),
+    )
+    identity = _identity(role="curator", scope="read")
+    assert identity is not None
+    assert identity.role == "curator"
+    assert identity.can("read") is True
+    assert identity.can("write") is True
+    authorize(identity, workspace_id="team-a", scope="write")
+
+
+def test_curator_tool_policy_allows_editor_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("LLM_WIKI_AUTH_MODE", "kogwistar_jwt")
+    monkeypatch.setenv("JWT_SECRET", "test-secret")
+    identity = _identity(role="curator")
+    for tool in (
+        "source",
+        "reingest",
+        "maintain",
+        "ingest",
+        "document_edit",
+        "curation_guideline",
+        "propose",
+        "confirm",
+    ):
+        authorize_tool(identity, tool)
+
+
+def test_workspace_acl_metadata_curated_space_shares_with_readers_and_editors() -> None:
+    metadata = workspace_acl_metadata("team-a", GraphSpace.CURATED_KG)
+    assert metadata == {
+        "visibility": "group",
+        "shared_with_groups": [
+            "workspace:team-a:readers",
+            "workspace:team-a:editors",
+        ],
+    }
+
+
+def test_workspace_acl_metadata_source_space_is_editors_only() -> None:
+    for space in (
+        GraphSpace.SOURCE,
+        GraphSpace.BASE_KG,
+        GraphSpace.REVIEW,
+        GraphSpace.POLICY,
+    ):
+        metadata = workspace_acl_metadata("team-a", space)
+        assert metadata["visibility"] == "group"
+        assert metadata["shared_with_groups"] == ["workspace:team-a:editors"]
+
+
+def test_workspace_acl_metadata_personal_space_is_private_and_never_group_shared() -> None:
+    metadata = workspace_acl_metadata("team-a", GraphSpace.PERSONAL, principal_id="alice")
+    assert metadata == {"visibility": "private", "owner_id": "alice"}
+    assert "shared_with_groups" not in metadata
+
+
+def test_workspace_acl_metadata_wisdom_requires_approval_for_reader_access() -> None:
+    unapproved = workspace_acl_metadata("team-a", GraphSpace.WISDOM)
+    assert unapproved["shared_with_groups"] == ["workspace:team-a:editors"]
+    approved = workspace_acl_metadata("team-a", GraphSpace.WISDOM, approved=True)
+    assert approved["shared_with_groups"] == [
+        "workspace:team-a:readers",
+        "workspace:team-a:editors",
+    ]
+
+
+def test_durable_claims_preserve_end_user_role_groups_and_storage_ns() -> None:
+    identity = identity_from_durable_claims(
+        {
+            "sub": "alice",
+            "role": "end_user",
+            "scope": "read",
+            "groups": ["personal:alice"],
+            "principal_groups": ["personal:alice"],
+            "storage_ns": "ws:team-a:personal:alice",
+            "workspaces": ["team-a"],
+        }
+    )
+    assert identity.role == "end_user"
+    assert identity.groups == frozenset({"personal:alice"})
+    assert identity.storage_ns == "ws:team-a:personal:alice"
+    assert identity.can("write") is False
+
+
+def test_durable_claims_preserve_admin_and_curator_roles() -> None:
+    for role in ("admin", "curator"):
+        identity = identity_from_durable_claims(
+            {"sub": "bob", "role": role, "scope": "read write"}
+        )
+        assert identity.role == role
+        assert identity.can("write") is True
+
+
+def _acl_provenance() -> MaintenanceProvenance:
+    return MaintenanceProvenance(
+        source_document_id="doc-1",
+        source_pointers=[{"doc_id": "doc-1", "start_char": 0, "end_char": 8}],
+        maintenance_run_id="run-acl-1",
+        confidence=0.9,
+    )
+
+
+def test_maintenance_patch_apply_stamps_curated_acl_on_nodes_and_edges(
+    namespace_engines,
+) -> None:
+    patch = MaintenancePatch(
+        patch_id="patch-acl-curated",
+        intent=MaintenanceIntent.DERIVE_ENTITY,
+        scope=MaintenanceScope(workspace_id="team-a"),
+        operations=[
+            MaintenancePatchOperation(
+                operation_id="op-acl-node-1",
+                kind=MaintenanceOperationKind.ADD_NODE,
+                node_id="ws:team-a:node:topic:page-one",
+                label="Page one topic",
+                node_type="entity",
+                properties={"topic": "acl"},
+                provenance=_acl_provenance(),
+            ),
+            MaintenancePatchOperation(
+                operation_id="op-acl-node-2",
+                kind=MaintenanceOperationKind.ADD_NODE,
+                node_id="ws:team-a:node:topic:page-two",
+                label="Page two topic",
+                node_type="entity",
+                properties={"topic": "acl"},
+                provenance=_acl_provenance(),
+            ),
+            MaintenancePatchOperation(
+                operation_id="op-acl-edge",
+                kind=MaintenanceOperationKind.ADD_EDGE,
+                edge_id="ws:team-a:edge:next_page:page-one",
+                from_node_id="ws:team-a:node:topic:page-one",
+                to_node_id="ws:team-a:node:topic:page-two",
+                relation="next_page",
+                provenance=_acl_provenance(),
+            ),
+        ],
+    )
+    result = apply_maintenance_patch_for_scope(namespace_engines, patch)
+    assert result.status.value == "applied"
+    namespaces = WorkspaceNamespaces(workspace_id="team-a")
+    engine = namespace_engines.kg
+    with _temporary_namespace(engine, namespaces.curated_kg_space):
+        nodes = engine.read.get_nodes(
+            ids=["ws:team-a:node:topic:page-one", "ws:team-a:node:topic:page-two"]
+        )
+        edges = engine.read.get_edges(ids=["ws:team-a:edge:next_page:page-one"])
+    expected_groups = ["workspace:team-a:readers", "workspace:team-a:editors"]
+    assert len(nodes) == 2
+    for node in nodes:
+        assert node.metadata["visibility"] == "group"
+        assert list(node.metadata["shared_with_groups"]) == expected_groups
+    assert len(edges) == 1
+    assert edges[0].metadata["visibility"] == "group"
+    assert list(edges[0].metadata["shared_with_groups"]) == expected_groups
+
+
+def test_source_graph_extraction_stamps_editors_only_acl() -> None:
+    class _Host:
+        def _source_document_id(self, request: IngestPipelineRequest) -> str:
+            return "ws:team-a:source:doc-1"
+
+    request = IngestPipelineRequest(
+        workspace_id="team-a",
+        source_uri="https://example.test/doc.md",
+        title="Doc",
+        raw_text="hello",
+    )
+    span = Span.from_dummy_for_conversation("ws:team-a:source:node:1")
+    node = Node(
+        id="ws:team-a:source:node:1",
+        label="One",
+        type="entity",
+        summary="first",
+        domain_id=None,
+        canonical_entity_id=None,
+        doc_id="ws:team-a:source:doc-1",
+        embedding=None,
+        level_from_root=None,
+        properties={},
+        mentions=[Grounding(spans=[span])],
+        metadata={},
+    )
+    second_span = Span.from_dummy_for_conversation("ws:team-a:source:node:2")
+    second_node = Node(
+        id="ws:team-a:source:node:2",
+        label="Two",
+        type="entity",
+        summary="second",
+        domain_id=None,
+        canonical_entity_id=None,
+        doc_id="ws:team-a:source:doc-1",
+        embedding=None,
+        level_from_root=None,
+        properties={},
+        mentions=[Grounding(spans=[second_span])],
+        metadata={},
+    )
+    edge = Edge(
+        id="ws:team-a:edge:related:1-2",
+        label="related",
+        type="relationship",
+        summary="related",
+        domain_id=None,
+        canonical_entity_id=None,
+        doc_id="ws:team-a:source:doc-1",
+        embedding=None,
+        source_ids=["ws:team-a:source:node:1"],
+        target_ids=["ws:team-a:source:node:2"],
+        relation="related",
+        source_edge_ids=[],
+        target_edge_ids=[],
+        properties={},
+        mentions=[Grounding(spans=[span])],
+        metadata={},
+    )
+    extraction = GraphExtractionWithIDs(nodes=[node, second_node], edges=[edge])
+    result = cast(
+        GraphExtractionWithIDs,
+        GraphPersistenceMixin._source_graph_extraction(  # type: ignore[arg-type]
+            _Host(),
+            request=request,
+            source_document_id="ws:team-a:source:doc-1",
+            graph_extraction=extraction,
+        ),
+    )
+    expected = ["workspace:team-a:editors"]
+    for stamped in (*result.nodes, *result.edges):
+        assert stamped.metadata["visibility"] == "group"
+        assert list(stamped.metadata["shared_with_groups"]) == expected

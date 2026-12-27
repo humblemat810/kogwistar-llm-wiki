@@ -290,7 +290,7 @@ async fn authenticate_jwt(token: &str) -> Result<Option<LlmWikiIdentity>, Identi
         .and_then(Value::as_str)
         .map(str::trim)
         .map(str::to_lowercase)
-        .filter(|r| matches!(r.as_str(), "ro" | "rw" | "end_user"))
+        .filter(|r| matches!(r.as_str(), "ro" | "rw" | "admin" | "end_user" | "curator"))
         .unwrap_or_else(|| "ro".to_string());
     let workspaces = workspace_items(
         &claims

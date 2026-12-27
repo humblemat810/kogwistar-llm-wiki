@@ -56,17 +56,19 @@ fn every_declared_tool_has_scope_classification() {
 #[test]
 fn every_supported_tool_dispatches_without_python() {
     // The curation_guideline tool requires a guideline store, so this
-    // dispatch sweep runs against a temp-dir-backed store.
+    // dispatch sweep runs against a temp-dir-backed store. The identity is
+    // an editor-class role: end-user tool gating is verified separately in
+    // tests/rbac_acl_layering.rs.
     let curation_dir = tempfile::TempDir::new().expect("tempdir");
     let gateway = InMemoryMcpGateway::new(InMemoryCliRuntime::default())
         .with_identity(
             LlmWikiIdentity::new(
                 "alice",
                 ["read", "write"],
-                "end_user",
+                "rw",
                 "tenant-a",
                 &["ws"],
-                json!({"sub": "alice", "role": "end_user"}),
+                json!({"sub": "alice", "role": "rw"}),
                 "kogwistar_jwt",
             )
             .with_personal_context(["personal:alice"], "ws:ws:personal:alice"),
