@@ -598,8 +598,7 @@ impl InMemoryMcpGateway {
             .lock()
             .expect("identity lock poisoned")
             .clone();
-        let identity_ref: Option<&LlmWikiIdentity> =
-            request_identity.or(stored_identity.as_ref());
+        let identity_ref: Option<&LlmWikiIdentity> = request_identity.or(stored_identity.as_ref());
         crate::tool_policy::authorize_tool(identity_ref, name)
             .map_err(|error| McpServerError::Gateway(error.message))?;
         let pinned_arguments =

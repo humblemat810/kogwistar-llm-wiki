@@ -172,9 +172,15 @@ fn workspace_acl_metadata_mirror_python() {
         json!(["workspace:team-a:readers", "workspace:team-a:editors"])
     );
     let source = workspace_acl_metadata("team-a", "source", "", false);
-    assert_eq!(source["shared_with_groups"], json!(["workspace:team-a:editors"]));
+    assert_eq!(
+        source["shared_with_groups"],
+        json!(["workspace:team-a:editors"])
+    );
     let unapproved = workspace_acl_metadata("team-a", "wisdom", "", false);
-    assert_eq!(unapproved["shared_with_groups"], json!(["workspace:team-a:editors"]));
+    assert_eq!(
+        unapproved["shared_with_groups"],
+        json!(["workspace:team-a:editors"])
+    );
     let approved = workspace_acl_metadata("team-a", "wisdom", "", true);
     assert_eq!(
         approved["shared_with_groups"],
@@ -201,12 +207,8 @@ fn mcp_dispatch_denies_end_user_editor_tools_and_allows_personal_write() {
         "kogwistar_jwt",
     )
     .with_personal_context(["personal:alice"], "ws:team-a:personal:alice");
-    let gateway = InMemoryMcpGateway::new(InMemoryCliRuntime::default())
-        .with_identity(scoped);
-    let denied = gateway.call_mcp_tool(
-        "document_edit",
-        &json!({"workspace_id": "team-a"}),
-    );
+    let gateway = InMemoryMcpGateway::new(InMemoryCliRuntime::default()).with_identity(scoped);
+    let denied = gateway.call_mcp_tool("document_edit", &json!({"workspace_id": "team-a"}));
     let message = format!("{:?}", denied.unwrap_err());
     assert!(message.contains("end_user"), "unexpected denial: {message}");
     let allowed = gateway.call_mcp_tool(

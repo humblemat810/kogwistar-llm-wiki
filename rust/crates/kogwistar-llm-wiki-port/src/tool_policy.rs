@@ -14,8 +14,7 @@ pub const END_USER_ALLOWED_TOOLS: &[&str] =
 
 /// Lens tools whose read scope is pinned to the curated graph for `end_user`.
 /// Mirrors Python `agent/tool_policy.py::END_USER_CURATED_ONLY_LENS_TOOLS`.
-pub const END_USER_CURATED_ONLY_LENS_TOOLS: &[&str] =
-    &["query", "search", "hypergraph_search"];
+pub const END_USER_CURATED_ONLY_LENS_TOOLS: &[&str] = &["query", "search", "hypergraph_search"];
 
 /// The curated graph space name. Mirrors Python
 /// `configuration/workspace.py::GraphSpace.CURATED_KG`.
@@ -37,9 +36,7 @@ pub fn authorize_tool(
         return Ok(());
     }
     Err(IdentityError {
-        message: format!(
-            "forbidden: tool '{tool_name}' is not available to end_user role"
-        ),
+        message: format!("forbidden: tool '{tool_name}' is not available to end_user role"),
         status: 403,
     })
 }
@@ -115,8 +112,7 @@ mod tests {
         let arguments = json!({"workspace_id": "team-a", "graph_spaces": ["source"]});
         let pinned = curated_only_lens_arguments(Some(&end_user), "search", &arguments);
         assert_eq!(pinned["graph_spaces"], json!(["curated_kg"]));
-        let untouched =
-            curated_only_lens_arguments(Some(&end_user), "personal_write", &arguments);
+        let untouched = curated_only_lens_arguments(Some(&end_user), "personal_write", &arguments);
         assert_eq!(untouched["graph_spaces"], json!(["source"]));
         let curator = identity("curator");
         let unpinned = curated_only_lens_arguments(Some(&curator), "search", &arguments);

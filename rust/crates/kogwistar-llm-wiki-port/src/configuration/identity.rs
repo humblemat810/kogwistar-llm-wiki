@@ -101,8 +101,7 @@ fn string_items(value: &Value) -> BTreeSet<String> {
 pub fn identity_can(identity: &LlmWikiIdentity, scope: &str) -> bool {
     identity.scopes.contains(scope)
         || identity.scopes.contains("admin")
-        || (matches!(identity.role.as_str(), "rw" | "admin" | "curator")
-            && scope == "write")
+        || (matches!(identity.role.as_str(), "rw" | "admin" | "curator") && scope == "write")
 }
 
 pub fn workspace_permissions(

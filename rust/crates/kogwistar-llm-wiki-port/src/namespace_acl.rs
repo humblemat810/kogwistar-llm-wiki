@@ -90,7 +90,10 @@ mod tests {
     #[test]
     fn personal_space_is_private_and_never_group_shared() {
         let metadata = workspace_acl_metadata("team-a", "personal", "alice", false);
-        assert_eq!(metadata, json!({"visibility": "private", "owner_id": "alice"}));
+        assert_eq!(
+            metadata,
+            json!({"visibility": "private", "owner_id": "alice"})
+        );
         assert!(metadata.get("shared_with_groups").is_none());
     }
 }
