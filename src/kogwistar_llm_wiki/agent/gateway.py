@@ -67,6 +67,7 @@ from .protocol import (
     request_payload as _request_payload,
 )
 from .protocol_adapters import AgentProtocolMixin
+from .personal_write_tools import AgentPersonalWriteToolsMixin
 from .read_tools import AgentReadToolsMixin
 from .source_tools import AgentSourceMixin
 from .tool_catalog import AgentToolCatalogMixin
@@ -90,6 +91,7 @@ class AgentGateway(
     AgentSourceMixin,
     AgentCurationToolsMixin,
     AgentDocumentEditToolsMixin,
+    AgentPersonalWriteToolsMixin,
 ):
     """Normalizes agent protocols without bypassing WorkbenchApi safeguards."""
 

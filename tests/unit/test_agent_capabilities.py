@@ -333,6 +333,7 @@ def test_agent_gateway_exposes_only_semantic_capability_names(pipeline):
             "memory_capture", "memory_review", "multimodal_capture",
             "multimodal_index", "multimodal_search", "multimodal_status",
             "propose", "confirm", "curation_guideline", "document_edit",
+            "personal_write",
     )
     assert set(gateway.mcp_tool_names()) == set(gateway.mcp_tool_descriptions())
     gateway.api.close()

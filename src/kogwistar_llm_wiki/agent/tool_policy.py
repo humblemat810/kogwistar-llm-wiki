@@ -5,7 +5,9 @@ from __future__ import annotations
 from ..configuration.identity import IdentityError, LlmWikiIdentity
 
 
-END_USER_ALLOWED_TOOLS = frozenset({"query", "search", "hypergraph_search"})
+END_USER_ALLOWED_TOOLS = frozenset(
+    {"query", "search", "hypergraph_search", "personal_write"}
+)
 
 
 def authorize_tool(

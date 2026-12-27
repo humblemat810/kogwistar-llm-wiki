@@ -84,6 +84,8 @@ READ_TOOL_NAMES = frozenset(
     }
 )
 
+PERSONAL_WRITE_TOOL_NAMES = frozenset({"personal_write"})
+
 
 @dataclass(frozen=True, slots=True)
 class McpAuthSettings:
@@ -576,6 +578,20 @@ def _tool_specs() -> tuple[tuple[str, str, JsonObject], ...]:
                 required=("workspace_id", "operation"),
             ),
         ),
+        (
+            "personal_write",
+            "Write personal knowledge into the caller's private personal "
+            "namespace. The namespace comes from the authenticated identity's "
+            "storage_ns claim; caller-supplied namespaces are never honored.",
+            _object_schema(
+                {
+                    "workspace_id": string(),
+                    "content": string(),
+                    "title": nullable_string,
+                },
+                required=("workspace_id", "content"),
+            ),
+        ),
     )
 
 
@@ -853,7 +869,11 @@ class AgentMcpServer:
                 }
                 if len(workspaces) == 1:
                     workspace = next(iter(workspaces))
-        scope = "read" if name in READ_TOOL_NAMES else "write"
+        scope = (
+            "read"
+            if name in READ_TOOL_NAMES or name in PERSONAL_WRITE_TOOL_NAMES
+            else "write"
+        )
         authorize_tool(identity, name)
         authorize(identity, workspace_id=workspace, scope=scope)
         with claims_context(identity):

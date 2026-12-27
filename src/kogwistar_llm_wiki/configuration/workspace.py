@@ -161,6 +161,18 @@ class WorkspaceNamespaces:
         return f"ws:{self.workspace_id}:usage_projection"
 
 
+def parse_personal_namespace(namespace: str) -> tuple[str, str] | None:
+    """Return ``(workspace_id, principal_id)`` for a personal namespace."""
+
+    parts = namespace.strip().split(":")
+    if len(parts) != 4 or parts[0] != "ws" or parts[2] != "personal":
+        return None
+    workspace_id, principal_id = parts[1], parts[3]
+    if not workspace_id or not principal_id:
+        return None
+    return workspace_id, principal_id
+
+
 def namespace_matches_graph_space_metadata(namespace: str, metadata: Mapping[str, object]) -> bool:
     parts = str(namespace or "").split(":")
     if len(parts) < 4 or parts[0] != "ws" or parts[2] != "g":
