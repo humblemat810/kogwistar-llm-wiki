@@ -11,6 +11,7 @@ class GraphSpace(str, Enum):
     SOURCE = "source"
     BASE_KG = "base_kg"
     CURATED_KG = "curated_kg"
+    PERSONAL = "personal"
     CONVERSATION = "conversation"
     WORKFLOW = "workflow"
     REVIEW = "review"
@@ -88,6 +89,12 @@ class WorkspaceNamespaces:
     @property
     def curated_kg_space(self) -> str:
         return self.space(GraphSpace.CURATED_KG)
+
+    def personal_space(self, principal_id: str) -> str:
+        principal = principal_id.strip()
+        if not principal:
+            raise ValueError("personal namespace requires a principal id")
+        return f"ws:{self.workspace_id}:personal:{principal}"
 
     @property
     def source_space(self) -> str:

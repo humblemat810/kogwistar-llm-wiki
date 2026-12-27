@@ -38,6 +38,7 @@ from ..configuration.identity import (
 )
 from ..memory import MemoryRecord
 from .gateway import AgentGateway
+from .tool_policy import authorize_tool
 from .w3c_trace import parse_trace_context_headers
 
 JsonObject = dict[str, JsonValue]
@@ -853,6 +854,7 @@ class AgentMcpServer:
                 if len(workspaces) == 1:
                     workspace = next(iter(workspaces))
         scope = "read" if name in READ_TOOL_NAMES else "write"
+        authorize_tool(identity, name)
         authorize(identity, workspace_id=workspace, scope=scope)
         with claims_context(identity):
             return cast(JsonObject, self.gateway.call_mcp_tool(name, arguments))

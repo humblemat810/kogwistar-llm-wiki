@@ -39,9 +39,15 @@ class LlmWikiIdentity:
     workspaces: frozenset[str]
     claims: Mapping[str, object]
     auth_mode: str
+    groups: frozenset[str] = frozenset()
+    storage_ns: str = ""
 
     def can(self, scope: str) -> bool:
-        return scope in self.scopes or "admin" in self.scopes or self.role == "rw" and scope == "write"
+        return (
+            scope in self.scopes
+            or "admin" in self.scopes
+            or self.role in {"rw", "admin"} and scope == "write"
+        )
 
 
 def _truthy(value: str) -> bool:
@@ -180,8 +186,12 @@ def authenticate_bearer(value: str | None) -> LlmWikiIdentity | None:
         raise IdentityError("JWT must contain sub or client_id", status=401)
     scopes = _claim_scopes(claims)
     role = str(claims.get("role") or "ro").strip().lower()
-    if role not in {"ro", "rw"}:
+    if role not in {"ro", "rw", "admin", "end_user"}:
         role = "ro"
+    groups = frozenset(
+        _items(claims.get("groups")) | _items(claims.get("principal_groups"))
+    )
+    storage_ns = str(claims.get("storage_ns") or "").strip()
     workspaces = frozenset(
         _workspace_items(
             claims.get("workspaces")
@@ -206,6 +216,8 @@ def authenticate_bearer(value: str | None) -> LlmWikiIdentity | None:
         workspaces,
         normalized_claims,
         mode,
+        groups,
+        storage_ns,
     )
 
 
