@@ -7,7 +7,14 @@ from types import SimpleNamespace
 import pytest
 from kogwistar.engine_core import AtomicMutationCapability, GraphKnowledgeEngine
 from kogwistar.engine_core.in_memory_backend import build_in_memory_backend
-from kogwistar.engine_core.models import Document, Grounding, Node, Span
+from kogwistar.engine_core.models import (
+    Document,
+    Edge,
+    Grounding,
+    MentionVerification,
+    Node,
+    Span,
+)
 from kogwistar.server.auth_middleware import reset_claims_ctx, set_claims_ctx
 from pydantic import ValidationError
 
@@ -495,7 +502,7 @@ def _fake_proposal_worker(
     approval_mode: str = "automatic",
     parse_quality: str | None = None,
 ) -> tuple[object, dict[str, list[object]]]:
-    class Worker(MaintenanceExecutionWorkerMixin):
+    class Worker(MaintenanceExecutionWorkerMixin, MaintenanceSelectionWorkerMixin):
         pass
 
     worker = object.__new__(Worker)
@@ -1217,7 +1224,7 @@ def test_real_provider_path_persists_call_and_token_usage_before_retry(
         lambda *_args: ChatModel(),
     )
 
-    class Worker(MaintenanceExecutionWorkerMixin):
+    class Worker(MaintenanceExecutionWorkerMixin, MaintenanceSelectionWorkerMixin):
         pass
 
     worker = object.__new__(Worker)
@@ -1276,3 +1283,111 @@ def test_real_provider_path_persists_call_and_token_usage_before_retry(
     )
     assert usage["call_used"] == 1
     assert usage["token_used"] == 5
+
+
+def test_collect_crosslink_evidence_falls_back_to_incident_edge(pipeline) -> None:
+    """Existing curated stub nodes can use verified incident-edge evidence."""
+    workspace_id = "crosslink-edge-fallback"
+    ns = WorkspaceNamespaces(workspace_id)
+    content = "Retrieval evidence supports the system."
+    revision_document_id = "revision-doc-fallback"
+    digest = source_digest(content)
+    document = Document(
+        id=revision_document_id,
+        content=content,
+        type="text",
+        metadata={
+            "workspace_id": workspace_id,
+            "logical_source_document_id": "logical-fallback",
+            "source_revision_id": "revision-fallback",
+            "source_digest": digest,
+            "revision_document_id": revision_document_id,
+        },
+    )
+    stub_node_id = "ws:crosslink-edge-fallback:node:topic-stub"
+    target_node_id = "ws:crosslink-edge-fallback:node:source-target"
+    stub_node = Node(
+        id=stub_node_id,
+        label="Curated topic",
+        type="entity",
+        summary="Curated topic with legacy stub grounding",
+        mentions=[Grounding(spans=[Span(
+            doc_id="logical-fallback",
+            start_char=0,
+            end_char=1,
+            excerpt="",
+            document_page_url="",
+            collection_page_url="",
+            insertion_method="test",
+        )])],
+        metadata={"workspace_id": workspace_id},
+    )
+    target_node = Node(
+        id=target_node_id,
+        label="Source target",
+        type="entity",
+        summary="Source target",
+        mentions=[Grounding(spans=[Span(
+            doc_id=revision_document_id,
+            start_char=0,
+            end_char=1,
+            excerpt="R",
+            document_page_url="",
+            collection_page_url="",
+            insertion_method="test",
+        )])],
+        metadata={"workspace_id": workspace_id},
+    )
+    incident_edge = Edge(
+        id="ws:crosslink-edge-fallback:edge:cites-stub",
+        label="cites_span",
+        type="relationship",
+        summary="cited source",
+        source_ids=[stub_node_id],
+        target_ids=[target_node_id],
+        source_edge_ids=[],
+        target_edge_ids=[],
+        relation="cites_span",
+        mentions=[Grounding(spans=[Span(
+            doc_id=revision_document_id,
+            start_char=0,
+            end_char=len(content),
+            excerpt=content,
+            document_page_url="",
+            collection_page_url="",
+            insertion_method="test",
+            verification=MentionVerification(method="system", is_verified=True, score=1.0),
+        )])],
+        metadata={"workspace_id": workspace_id},
+    )
+    with _temporary_namespace(pipeline.engines.kg, ns.source_space):
+        pipeline.engines.kg.write.add_document(document)
+    with _temporary_namespace(pipeline.engines.kg, ns.curated_kg_space):
+        pipeline.engines.kg.write.add_node(stub_node)
+        pipeline.engines.kg.write.add_node(target_node)
+        pipeline.engines.kg.write.add_edge(incident_edge)
+
+    class Worker(MaintenanceExecutionWorkerMixin, MaintenanceSelectionWorkerMixin):
+        pass
+
+    worker = object.__new__(Worker)
+    worker.engines = pipeline.engines
+    worker._emit_trace = lambda *_args, **_kwargs: None
+    ctx = MaintenanceJobExecutionContext(
+        workspace_id=workspace_id,
+        job=None,
+        job_id="edge-fallback-job",
+        payload={"maintenance_candidates": [{"candidate_id": stub_node_id}]},
+        request_node=None,
+        request_node_id="edge-fallback-request",
+        lane_message_id="",
+        maintenance_kind="document_propose_crosslinks",
+    )
+
+    with _temporary_namespace(pipeline.engines.kg, ns.source_space):
+        evidence = worker._collect_crosslink_evidence(ctx)
+
+    assert len(evidence) == 1
+    assert evidence[0].node_id == stub_node_id
+    assert evidence[0].revision_document_id == revision_document_id
+    assert evidence[0].excerpt == content

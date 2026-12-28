@@ -10,11 +10,15 @@ from pathlib import Path
 
 import pytest
 
+from kogwistar.engine_core.models import Grounding, Node, Span
+from kogwistar_llm_wiki.agent.document_edit_apply import apply_document_edit
 from kogwistar_llm_wiki.ontology.resolver import (
     EditValidationResult,
     OntologyResolver,
     CitedSpan,
 )
+from kogwistar_llm_wiki.configuration.workspace import WorkspaceNamespaces
+from kogwistar_llm_wiki.utils import _temporary_namespace
 from kogwistar_llm_wiki.agent.document_edit_tools import (
     AgentDocumentEditToolsMixin,
     DocumentEditStore,
@@ -314,6 +318,55 @@ class TestTopologyOntologySpanResolution:
         kwargs.update(overrides)
         return resolver.validate_edit(**kwargs)  # type: ignore[arg-type]
 
+    def test_apply_topic_link_grounds_created_node(
+        self, resolver: OntologyResolver, pipeline
+    ) -> None:
+        """Canonical apply writes the cited span onto the created node."""
+        workspace_id = "ws-apply-topic"
+        topic_node_id = f"ws:{workspace_id}:node:topic-1"
+        result = self._topic_link(resolver, topic_node_id=topic_node_id)
+        proposal = build_document_edit_proposal(
+            workspace_id=workspace_id,
+            operation="assert_topic_link",
+            document_id="doc-1",
+            page_node_ids=("page-1",),
+            source_cluster_id="cluster-topology",
+            topic_node_id=topic_node_id,
+            validation=result,
+        )
+        namespaces = WorkspaceNamespaces(workspace_id)
+        page_node = Node(
+            id="page-1",
+            label="Page 1",
+            type="entity",
+            summary="source page",
+            mentions=[Grounding(spans=[Span(
+                doc_id="doc-1",
+                start_char=0,
+                end_char=1,
+                excerpt="<",
+                document_page_url="",
+                collection_page_url="",
+                insertion_method="test",
+            )])],
+            metadata={"workspace_id": workspace_id},
+        )
+        with _temporary_namespace(pipeline.engines.kg, namespaces.source_space):
+            pipeline.engines.kg.write.add_node(page_node)
+
+        apply_result = apply_document_edit(pipeline.engines, proposal)
+        assert apply_result["applied"] is True, apply_result
+        with _temporary_namespace(pipeline.engines.kg, namespaces.curated_kg_space):
+            persisted = pipeline.engines.kg.read.get_nodes(ids=[topic_node_id], limit=1)
+        assert len(persisted) == 1
+        span = persisted[0].mentions[0].spans[0]
+        assert span.doc_id == "doc-1"
+        assert span.start_char == _TOPOLOGY_START
+        assert span.end_char == _TOPOLOGY_START + len(_TOPOLOGY_EXCERPT)
+        assert span.excerpt == _TOPOLOGY_EXCERPT
+        assert span.verification is not None
+        assert span.verification.is_verified is True
+
     def test_topic_link_resolves_exact_span(self, resolver: OntologyResolver) -> None:
         """A unique exact excerpt resolves without offsets and rehydrates."""
         result = self._topic_link(resolver)
@@ -338,6 +391,56 @@ class TestTopologyOntologySpanResolution:
         assert span["doc_id"] == "doc-1"
         assert span["pointer_scope"] == "aggregate"
         assert span["repair_method"] == "exact"
+
+    def test_topic_node_mutation_carries_resolved_span(
+        self, resolver: OntologyResolver
+    ) -> None:
+        """A created topic node has its own real grounding span."""
+        result = self._topic_link(resolver)
+
+        assert result.valid is True, result.errors
+        node_mutation = next(
+            mutation
+            for mutation in result.proposed_mutations
+            if mutation["operation"] == "add_node"
+        )
+        assert node_mutation["spans"][0]["doc_id"] == "doc-1"
+        assert node_mutation["spans"][0]["excerpt"] == _TOPOLOGY_EXCERPT
+        assert node_mutation["spans"][0]["start_char"] == _TOPOLOGY_START
+        assert node_mutation["spans"][0]["end_char"] == _TOPOLOGY_START + len(
+            _TOPOLOGY_EXCERPT
+        )
+
+    def test_claim_node_mutation_carries_multiple_resolved_spans(
+        self, resolver: OntologyResolver
+    ) -> None:
+        """A contradiction claim preserves every cited evidence span."""
+        first = "The first unique claim is present here."
+        second = "The second unique claim is present here."
+        content = f"{first}\n{second}"
+        result = self._topic_link(
+            resolver,
+            operation="assert_contradiction",
+            topic_node_id=None,
+            topic=None,
+            claim_node_id="claim-1",
+            claim_type="contradiction",
+            cited_spans={
+                "page-1": CitedSpan(doc_id="doc-1", excerpt=first),
+                "page-2": CitedSpan(doc_id="doc-1", excerpt=second),
+            },
+            source_texts={"page-1": content, "page-2": content},
+        )
+
+        assert result.valid is True, result.errors
+        node_mutation = next(
+            mutation
+            for mutation in result.proposed_mutations
+            if mutation["operation"] == "add_node"
+        )
+        spans = node_mutation["spans"]
+        assert [span["excerpt"] for span in spans] == [first, second]
+        assert [span["start_char"] for span in spans] == [0, len(first) + 1]
 
     def test_topic_link_accepts_authoritative_offsets(
         self, resolver: OntologyResolver
