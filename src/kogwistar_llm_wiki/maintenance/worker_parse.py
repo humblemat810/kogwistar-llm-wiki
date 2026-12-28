@@ -91,7 +91,15 @@ def _build_maintenance_parse_request(
     parser_settings = provider_settings.parser if provider_settings is not None else None
     provider = normalize_provider_name(parser_settings.provider) if parser_settings else None
     model = str(parser_settings.model or "").strip() if parser_settings else ""
-    if provider and model:
+    # Raw text ingested explicitly as heuristic/page-index is provider-free by
+    # contract. Other legacy metadata without a durable source-format policy
+    # remains provider-precedent so configured maintenance parsers still work.
+    provider_free_raw_page = (
+        str(metadata.get("source_format") or "").strip().lower() == "text"
+        and str(metadata.get("parser_mode") or "").strip().lower() == "heuristic"
+        and str(metadata.get("parser_lane") or "").strip().lower() == "page_index"
+    )
+    if provider and model and not provider_free_raw_page:
         return (
             IngestPipelineRequest(
                 workspace_id=workspace_id,
@@ -1388,7 +1396,27 @@ class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
         ns = WorkspaceNamespaces(ctx.workspace_id)
         with _temporary_namespace(self.engines.kg, ns.source_space):
             document = self.engines.kg.read.get_document(revision_document_id)
-        metadata = dict(document.metadata or {})
+            get_nodes = getattr(self.engines.kg.read, "get_nodes", None)
+            if get_nodes is None:
+                revision_nodes: list[object] = []
+            else:
+                revision_nodes = list(
+                    get_nodes(
+                        where={
+                            "$and": [
+                                {"artifact_kind": "source_revision"},
+                                {"revision_document_id": revision_document_id},
+                            ]
+                        },
+                        limit=2,
+                    )
+                )
+        metadata: dict[str, object] = dict(document.metadata or {})
+        revision_metadata = next(
+            (dict(node.metadata or {}) for node in revision_nodes if isinstance(node.metadata, dict)),
+            {},
+        )
+        metadata.update(revision_metadata)
         request, parser_provider_settings = _build_maintenance_parse_request(
             workspace_id=ctx.workspace_id,
             source_document_id=source_document_id,
@@ -1436,7 +1464,7 @@ class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
                 candidate = {
                     "kind": "document_parse",
                     "source_document_id": source_document_id,
-                    "extraction": extraction.model_dump(mode="json"),
+                    "extraction": extraction.model_dump(dump_format="json"),
                 }
                 decision = self.engines.conversation.jobs.accept_candidate(ctx.job, candidate)
                 if decision.get("status") == "rejected":

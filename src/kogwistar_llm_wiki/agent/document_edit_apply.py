@@ -107,6 +107,14 @@ def resolve_document_edit_endpoints(
             if node_id not in union:
                 owners[node_id] = name
             union.add(node_id)
+        unresolved = tuple(node_id for node_id in node_ids if node_id not in union)
+        if unresolved:
+            with _temporary_namespace(engines.kg, space):
+                direct = _read_active_ids(engines.kg, "node", ids=unresolved)
+            for node_id in direct:
+                if node_id not in union:
+                    owners[node_id] = name
+                    union.add(node_id)
     missing = tuple(node_id for node_id in node_ids if node_id not in union)
     return DocumentEditEndpointResolution(
         active_node_ids=union,

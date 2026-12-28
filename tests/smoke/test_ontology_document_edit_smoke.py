@@ -32,6 +32,7 @@ from kogwistar_llm_wiki.agent.document_edit_tools import (
     DocumentEditStore,
     build_document_edit_proposal,
 )
+from kogwistar_llm_wiki.agent.gateway import AgentGateway
 from kogwistar_llm_wiki.configuration.workspace import GraphSpace, WorkspaceNamespaces
 from kogwistar_llm_wiki.maintenance.maintenance_patch_apply import (
     apply_maintenance_patch,
@@ -62,6 +63,8 @@ from kogwistar_llm_wiki.workbench.semantic_lens import (
     SemanticLensRequest,
     SemanticLensService,
 )
+from kogwistar_llm_wiki.workbench.workbench_api import WorkbenchApi
+from kogwistar_llm_wiki.worker import MaintenanceWorker
 
 # A dummy PDF simulated as extracted page text: pages joined by the
 # form-feed separator, with a short token ("MagicCube") repeated as the
@@ -785,6 +788,160 @@ def test_custom_json_ontology_enables_cross_namespace_resolution(
         persisted_group = pipeline.engines.kg.read.get_nodes(ids=[group_id])
     assert len(persisted_group) == 1
     assert persisted_group[0].properties["page_count"] == 3
+
+
+def test_raw_maintenance_first_mcp_ingest_then_document_edit_curates(
+    pipeline,
+    tmp_path,
+) -> None:
+    """Reference: provider-free raw pages become curatable graph nodes.
+
+    Downstream reference: inject form-feed page text through the real
+    MCP ``ingest`` contract with ``maintenance_first`` and the heuristic
+    ``page_index`` lane. Let the default maintenance worker parse that
+    pending revision, then use the real ``document_edit`` contract to
+    group the pending pages and add ordered ``next_page`` links. No LLM
+    provider or direct graph write is involved.
+    """
+    workspace_id = "smoke-raw-maintenance-mcp"
+    gateway = AgentGateway(
+        WorkbenchApi(pipeline),
+        document_edit_store=DocumentEditStore(tmp_path),
+        ontology_resolver=OntologyResolver.load_from_file(),
+    )
+    ingest = gateway.call_mcp_tool(
+        "ingest",
+        {
+            "workspace_id": workspace_id,
+            "source_uri": f"https://smoke.invalid/{workspace_id}/raw-pages.md",
+            "title": "Raw Maintenance Pages",
+            "raw_text": _DUMMY_PDF_RAW_TEXT,
+            "source_format": "text",
+            "operation_mode": "maintenance_first",
+            "parser_mode": "heuristic",
+            "parser_lane": "page_index",
+            "promotion_mode": "pending",
+        },
+    )
+    assert ingest["status"] == "ingested"
+    assert ingest["artifacts"]["operation_mode"] == "maintenance_first"
+    assert ingest["artifacts"]["graph_status"] == "seeded"
+
+    source_document_id = ingest["artifacts"]["source_document_id"]
+    source = gateway.call_mcp_tool(
+        "source",
+        {
+            "workspace_id": workspace_id,
+            "source_document_id": source_document_id,
+        },
+    )
+    document_id = str(source["metadata"]["revision_document_id"])
+
+    worker = MaintenanceWorker(
+        pipeline.engines,
+        fair_scheduling=True,
+    )
+    worker_traces: list[dict[str, object]] = []
+    worker.trace_sink = worker_traces.append
+    for _ in range(8):
+        worker.process_pending_jobs(workspace_id)
+        source = gateway.call_mcp_tool(
+            "source",
+            {
+                "workspace_id": workspace_id,
+                "source_document_id": source_document_id,
+            },
+        )
+        if any(
+            row["metadata"].get("readiness_stage") == "parsed_graph_persisted"
+            for row in source.get("readiness", [])
+        ):
+            break
+    else:
+        pytest.fail(
+            "maintenance worker never persisted the provider-free parse: "
+            + json.dumps(
+                [
+                    {
+                        key: value
+                        for key, value in event.items()
+                        if key in {"event", "maintenance_kind", "reason", "error", "source_document_id", "next_kind"}
+                    }
+                    for event in worker_traces
+                ],
+                default=str,
+            )
+        )
+
+    namespaces = WorkspaceNamespaces(workspace_id)
+    with _temporary_namespace(pipeline.engines.kg, namespaces.source_space):
+        source_nodes = pipeline.engines.kg.read.get_nodes(
+            where={
+                "doc_id": document_id,
+                "graph_space": "source",
+            }
+        )
+    pages = _page_nodes_by_number(source_nodes)
+    assert sorted(pages) == [1, 2, 3]
+    page_node_ids = tuple(pages[number].id for number in (1, 2, 3))
+    page_number_map = {
+        node_id: number for number, node_id in zip((1, 2, 3), page_node_ids, strict=True)
+    }
+    source_cluster_id = f"cluster:{workspace_id}"
+
+    grouped = gateway.call_mcp_tool(
+        "document_edit",
+        {
+            "workspace_id": workspace_id,
+            "operation": "group_pages",
+            "document_id": document_id,
+            "page_node_ids": page_node_ids,
+            "source_cluster_id": source_cluster_id,
+            "page_number_map": page_number_map,
+        },
+    )
+    assert grouped["valid"] is True, grouped["errors"]
+    assert grouped["apply"]["applied"] is True, grouped["apply"]
+    assert grouped["apply"]["endpoint_resolution"]["missing_node_ids"] == []
+
+    chained = gateway.call_mcp_tool(
+        "document_edit",
+        {
+            "workspace_id": workspace_id,
+            "operation": "link_next_page",
+            "document_id": document_id,
+            "page_node_ids": page_node_ids,
+            "page_number_map": page_number_map,
+        },
+    )
+    assert chained["valid"] is True, chained["errors"]
+    assert chained["apply"]["applied"] is True, chained["apply"]
+
+    group_id = next(
+        mutation["node"]["node_id"]
+        for mutation in grouped["proposed_mutations"]
+        if mutation.get("operation") == "add_node"
+    )
+    with _temporary_namespace(pipeline.engines.kg, namespaces.curated_kg_space):
+        persisted_group = pipeline.engines.kg.read.get_nodes(ids=[group_id])
+        persisted_edges = pipeline.engines.kg.read.get_edges(
+            where={"workspace_id": workspace_id}
+        )
+    assert persisted_group[0].properties["page_count"] == 3
+    member_edges = [
+        edge for edge in persisted_edges if edge.relation == "member_of_document"
+    ]
+    next_edges = [edge for edge in persisted_edges if edge.relation == "next_page"]
+    assert len(member_edges) == 1
+    assert sorted(member_edges[0].source_ids) == sorted(page_node_ids)
+    assert list(member_edges[0].target_ids) == [group_id]
+    assert sorted(next_edges, key=lambda edge: page_number_map[str(edge.source_ids[0])]) and [
+        (edge.source_ids[0], edge.target_ids[0])
+        for edge in sorted(next_edges, key=lambda edge: page_number_map[str(edge.source_ids[0])])
+    ] == [
+        (page_node_ids[0], page_node_ids[1]),
+        (page_node_ids[1], page_node_ids[2]),
+    ]
 
 
 if __name__ == "__main__":  # pragma: no cover - manual smoke invocation

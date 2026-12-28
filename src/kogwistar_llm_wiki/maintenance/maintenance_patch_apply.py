@@ -901,7 +901,12 @@ def _atomic_mutation_capability(engine: _MaintenanceEngineLike) -> AtomicMutatio
     return get_atomic_mutation_capability(getattr(engine, "backend", None))
 
 
-def _read_active_ids(engine: _MaintenanceEngineLike, kind: str) -> set[str]:
+def _read_active_ids(
+    engine: _MaintenanceEngineLike,
+    kind: str,
+    *,
+    ids: Sequence[str] | None = None,
+) -> set[str]:
     read = getattr(engine, "read", engine)
     if kind == "node":
         getter = cast(EntityGetter | None, getattr(read, "get_nodes", None))
@@ -911,9 +916,12 @@ def _read_active_ids(engine: _MaintenanceEngineLike, kind: str) -> set[str]:
         return set()
     items: Sequence[MaintenanceEntity]
     try:
-        items = getter(resolve_mode="active_only")
+        items = getter(ids=ids, resolve_mode="active_only")
     except TypeError:
-        items = getter()
+        if ids is None:
+            items = getter()
+        else:
+            items = getter(ids=ids)
     return {str(item.id) for item in items if getattr(item, "id", None)}
 
 

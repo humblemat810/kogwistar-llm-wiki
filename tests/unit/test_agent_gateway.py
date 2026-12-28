@@ -348,6 +348,21 @@ def test_retrieval_controls_are_exposed_on_query_search_and_hypergraph_tools():
         assert properties["source_evidence_required"]["type"] == "boolean"
 
 
+def test_raw_maintenance_ingest_policy_fields_are_exposed_by_mcp():
+    schemas = {name: schema for name, _description, schema in _tool_specs()}
+    for name in ("ingest", "reingest"):
+        properties = schemas[name]["properties"]
+        assert properties["source_format"]["type"] == "string"
+        assert properties["operation_mode"]["enum"] == [
+            "parse_first", "maintenance_first", "hybrid"
+        ]
+        assert "page_index" in properties["parser_lane"]["enum"]
+        assert properties["parser_mode"]["enum"] == [
+            "heuristic", "ollama", "gemini", "openai", "azure_openai"
+        ]
+        assert properties["promotion_mode"]["enum"] == ["pending", "sync"]
+
+
 def test_multimodal_capture_schema_describes_host_validated_units():
     schemas = {name: schema for name, _description, schema in _tool_specs()}
     unit_schema = schemas["multimodal_capture"]["properties"]["units"]["items"]

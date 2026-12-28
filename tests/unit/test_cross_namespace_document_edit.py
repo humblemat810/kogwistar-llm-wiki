@@ -19,6 +19,7 @@ Contract under test (``doc/adr_cross_namespace_document_edit.md`` D1):
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -64,10 +65,20 @@ class _FakeNamespaceRead:
     def __init__(self, engine: "_FakeNamespaceEngine") -> None:
         self._e = engine
 
-    def get_nodes(self, resolve_mode: str = "active_only") -> list[_FakeNode]:
+    def get_nodes(
+        self,
+        *,
+        ids: Sequence[str] | None = None,
+        resolve_mode: str = "active_only",
+    ) -> list[_FakeNode]:
+        """Return only projected active ids, plus exact-ID recovery records."""
+        if ids is not None:
+            node_ids = [node_id for node_id in ids if node_id in self._e._direct]
+        else:
+            node_ids = self._e._data.get(self._e.namespace, ())
         return [
             _FakeNode(node_id)
-            for node_id in self._e._data.get(self._e.namespace, ())
+            for node_id in node_ids
         ]
 
 
@@ -76,6 +87,12 @@ class _FakeNamespaceEngine:
         self.namespace = "unscoped"
         self.read = _FakeNamespaceRead(self)
         self._data = data
+        self._direct: set[str] = set()
+
+    def add_direct(self, namespace: str, node_id: str) -> None:
+        self._direct.add(node_id)
+        self._data.setdefault(namespace, ())
+        self._data[namespace] = (*self._data[namespace], node_id)
 
 
 def _resolution_engines(data: dict[str, tuple[str, ...]]):
@@ -213,6 +230,27 @@ def test_endpoint_resolution_filtered_by_caller_readable_namespaces() -> None:
     assert "page-base" not in resolution.active_node_ids
     assert "page-curated" not in resolution.active_node_ids
     assert resolution.missing_node_ids == ("page-base", "page-curated")
+
+
+def test_endpoint_resolution_recovers_uncapped_ids_from_exact_lookup() -> None:
+    """Exact-ID reads can recover nodes omitted from a capped projection scan."""
+    ns = WorkspaceNamespaces(_WORKSPACE)
+    engine = _FakeNamespaceEngine({
+        ns.source_space: (),
+        ns.base_kg_space: (),
+        ns.curated_kg_space: (),
+    })
+    engine.add_direct(ns.source_space, "page-uncapped")
+    engines = SimpleNamespace(kg=engine)
+
+    resolution = resolve_document_edit_endpoints(
+        engines,
+        _WORKSPACE,
+        ("page-uncapped",),
+    )
+
+    assert resolution.owner_namespaces == {"page-uncapped": "source"}
+    assert resolution.missing_node_ids == ()
 
 
 def test_apply_groups_pending_pages_into_curated_document_group() -> None:
