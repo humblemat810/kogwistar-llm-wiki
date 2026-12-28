@@ -931,6 +931,19 @@ impl DocumentEditResolver {
                         errors.push(shape_error);
                         continue;
                     }
+                    if let Some(node_mutation) = mutations
+                        .iter_mut()
+                        .find(|mutation| mutation["operation"] == "add_node")
+                    {
+                        if let Some(node_object) = node_mutation.as_object_mut() {
+                            node_object
+                                .entry("spans")
+                                .or_insert_with(|| json!([]))
+                                .as_array_mut()
+                                .expect("spans is an array")
+                                .push(resolved.to_payload());
+                        }
+                    }
                     mutations.push(json!({
                         "operation": "add_edge",
                         "relation": relation,
@@ -2062,6 +2075,23 @@ mod tests {
             START + EXCERPT.chars().count() as i64
         );
         assert_eq!(edges[0]["span"]["pointer_scope"], "aggregate");
+    }
+
+    #[test]
+    fn topic_node_mutation_carries_resolved_spans() {
+        let resolver = DocumentEditResolver::load_default().unwrap();
+        let result = resolver.validate_edit(&topic_request());
+        assert!(result.valid, "{:?}", result.errors);
+        let node = result
+            .proposed_mutations
+            .iter()
+            .find(|m| m["operation"] == "add_node")
+            .expect("topic node emitted");
+        let spans = node["spans"].as_array().expect("node spans emitted");
+        assert_eq!(spans.len(), 1);
+        assert_eq!(spans[0]["doc_id"], "doc-1");
+        assert_eq!(spans[0]["start_char"], START);
+        assert_eq!(spans[0]["excerpt"], EXCERPT);
     }
 
     #[test]

@@ -1065,7 +1065,7 @@ def _node_from_operation(
         embedding=None,
         level_from_root=None,
         properties=operation.properties or None,
-        mentions=[Grounding(spans=[_span_from_operation(operation)])],
+        mentions=[Grounding(spans=_spans_from_operation(operation))],
         metadata=cast(JsonObject, metadata),
     )
 

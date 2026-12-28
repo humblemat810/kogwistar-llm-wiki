@@ -224,6 +224,23 @@ def _model_dump_mapping(value: object) -> Mapping[str, object] | None:
     return result if isinstance(result, Mapping) else None
 
 
+def _is_valid_evidence_span(span: object) -> bool:
+    """Return true when a Span has usable, non-placeholder grounding."""
+
+    start = getattr(span, "start_char", None)
+    end = getattr(span, "end_char", None)
+    return (
+        bool(str(getattr(span, "doc_id", "") or "").strip())
+        and type(start) is int
+        and type(end) is int
+        and end > start
+        and (
+            bool(str(getattr(span, "excerpt", "") or "").strip())
+            or getattr(getattr(span, "verification", None), "is_verified", None) is True
+        )
+    )
+
+
 def materialize_maintenance_designs(workflow_engine: GraphKnowledgeEngine) -> None:
     """Resolve the legacy worker hook so existing monkeypatches remain effective."""
     from .. import worker as worker_module
@@ -1912,6 +1929,14 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
         namespace = WorkspaceNamespaces(ctx.workspace_id)
         with _temporary_namespace(self.engines.kg, namespace.curated_kg_space):
             nodes = self.engines.kg.read.get_nodes(ids=sorted(candidate_ids), limit=min(24, len(candidate_ids)))
+        incident_edges: dict[str, list[object]] = {}
+        with _temporary_namespace(self.engines.kg, namespace.curated_kg_space):
+            for node in nodes:
+                incident_edges[str(node.id)] = list(self.engines.kg.read.get_incident_edges(
+                    str(node.id),
+                    endpoint_type="node",
+                    limit=48,
+                ))
         evidence: list[CrosslinkEvidence] = []
         with _temporary_namespace(self.engines.kg, namespace.source_space):
             for node in nodes:
@@ -1923,76 +1948,93 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
                 acl = str(node_metadata.get("acl_scope") or node_metadata.get("security_scope") or "").strip()
                 if acl and not can_access_security_scope(acl):
                     continue
-                for grounding in list(getattr(node, "mentions", None) or [])[:2]:
-                    for span in list(getattr(grounding, "spans", None) or [])[:2]:
-                        doc_id = str(getattr(span, "doc_id", "") or "").strip()
-                        start = getattr(span, "start_char", None)
-                        end = getattr(span, "end_char", None)
-                        if not doc_id or type(start) is not int or type(end) is not int:
-                            continue
-                        try:
-                            source = self.engines.kg.read.get_document(doc_id)
-                        except (KeyError, ValueError):
-                            continue
-                        source_metadata = metadata_mapping(source)
-                        if str(source_metadata.get("workspace_id") or "") != ctx.workspace_id:
-                            continue
-                        source_acl = str(source_metadata.get("acl_scope") or source_metadata.get("security_scope") or "").strip()
-                        if source_acl and not can_access_security_scope(source_acl):
-                            continue
-                        revision_id = str(source_metadata.get("source_revision_id") or source_metadata.get("revision_id") or "").strip()
-                        revision_doc = str(
-                            source_metadata.get("revision_document_id")
-                            or source_metadata.get("source_revision_document_id")
-                            or ""
-                        ).strip()
-                        if not revision_id or revision_doc != doc_id:
-                            continue
-                        raw_text = str(getattr(source, "content", None) or "")
-                        digest = source_digest(raw_text)
-                        recorded_digest = str(source_metadata.get("source_digest") or "").strip()
-                        if recorded_digest and recorded_digest != digest:
-                            continue
-                        excerpt = raw_text[start:end]
-                        if not excerpt or len(excerpt) > 1200:
-                            continue
-                        pointer = {
-                            "doc_id": doc_id,
-                            "source_cluster_id": doc_id,
-                            "source_revision_id": revision_id,
-                            "start_char": start,
-                            "end_char": end,
-                            "excerpt": excerpt,
-                        }
-                        if not source_pointer_has_character_span(pointer):
-                            continue
-                        validate_source_pointer(
-                            pointer,
-                            source_text_by_cluster={doc_id: raw_text},
-                            end_mode="exclusive",
-                            require_source_text=True,
-                            require_text_match=True,
-                        )
-                        evidence_id = str(stable_id(
-                            "crosslink_evidence", ctx.workspace_id, str(node.id), revision_id, str(start), str(end)
-                        ))
-                        evidence.append(CrosslinkEvidence(
-                            evidence_id=evidence_id,
-                            node_id=str(node.id),
-                            source_document_id=str(
-                                source_metadata.get("logical_source_document_id")
-                                or source_metadata.get("source_document_id")
-                                or doc_id
-                            ),
-                            source_revision_id=revision_id,
-                            revision_document_id=revision_doc,
-                            source_digest=digest,
-                            start_char=start,
-                            end_char=end,
-                            excerpt=excerpt,
-                        ))
-                        if len(evidence) >= 48:
-                            return evidence
+                evidence_spans = [
+                    span
+                    for grounding in list(getattr(node, "mentions", None) or [])[:2]
+                    for span in list(getattr(grounding, "spans", None) or [])[:2]
+                ]
+                if not any(_is_valid_evidence_span(span) for span in evidence_spans):
+                    edge_candidates = incident_edges.get(str(node.id), [])
+                    matching_incident_edges = [
+                        edge
+                        for edge in edge_candidates
+                        if str(metadata_mapping(edge).get("workspace_id") or "") == ctx.workspace_id
+                    ]
+                    evidence_spans.extend(
+                        span
+                        for edge in matching_incident_edges
+                        for grounding in list(getattr(edge, "mentions", None) or [])[:2]
+                        for span in list(getattr(grounding, "spans", None) or [])[:2]
+                    )
+                for span in evidence_spans:
+                    doc_id = str(getattr(span, "doc_id", "") or "").strip()
+                    start = getattr(span, "start_char", None)
+                    end = getattr(span, "end_char", None)
+                    if not doc_id or type(start) is not int or type(end) is not int:
+                        continue
+                    try:
+                        source = self.engines.kg.read.get_document(doc_id)
+                    except (KeyError, ValueError):
+                        continue
+                    source_metadata = metadata_mapping(source)
+                    if str(source_metadata.get("workspace_id") or "") != ctx.workspace_id:
+                        continue
+                    source_acl = str(source_metadata.get("acl_scope") or source_metadata.get("security_scope") or "").strip()
+                    if source_acl and not can_access_security_scope(source_acl):
+                        continue
+                    revision_id = str(source_metadata.get("source_revision_id") or source_metadata.get("revision_id") or "").strip()
+                    revision_doc = str(
+                        source_metadata.get("revision_document_id")
+                        or source_metadata.get("source_revision_document_id")
+                        or ""
+                    ).strip()
+                    if not revision_id or revision_doc != doc_id:
+                        continue
+                    raw_text = str(getattr(source, "content", None) or "")
+                    digest = source_digest(raw_text)
+                    recorded_digest = str(source_metadata.get("source_digest") or "").strip()
+                    if recorded_digest and recorded_digest != digest:
+                        continue
+                    excerpt = raw_text[start:end]
+                    if not excerpt or len(excerpt) > 1200:
+                        continue
+                    pointer = {
+                        "doc_id": doc_id,
+                        "source_cluster_id": doc_id,
+                        "source_revision_id": revision_id,
+                        "start_char": start,
+                        "end_char": end,
+                        "excerpt": excerpt,
+                    }
+                    if not source_pointer_has_character_span(pointer):
+                        continue
+                    validate_source_pointer(
+                        pointer,
+                        source_text_by_cluster={doc_id: raw_text},
+                        end_mode="exclusive",
+                        require_source_text=True,
+                        require_text_match=True,
+                    )
+                    evidence_id = str(stable_id(
+                        "crosslink_evidence", ctx.workspace_id, str(node.id), revision_id, str(start), str(end)
+                    ))
+                    evidence.append(CrosslinkEvidence(
+                        evidence_id=evidence_id,
+                        node_id=str(node.id),
+                        source_document_id=str(
+                            source_metadata.get("logical_source_document_id")
+                            or source_metadata.get("source_document_id")
+                            or doc_id
+                        ),
+                        source_revision_id=revision_id,
+                        revision_document_id=revision_doc,
+                        source_digest=digest,
+                        start_char=start,
+                        end_char=end,
+                        excerpt=excerpt,
+                    ))
+                    if len(evidence) >= 48:
+                        return evidence
         return evidence
 
     def _resolve_curation_guidance_block(self, workspace_id: str) -> str | None:

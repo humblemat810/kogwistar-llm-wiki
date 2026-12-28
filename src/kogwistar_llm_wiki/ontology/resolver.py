@@ -817,9 +817,12 @@ class OntologyResolver:
         if errors:
             return errors, mutations
 
-        mutations.append(
-            {"operation": "add_node", "node_class": class_name, "node": node}
-        )
+        node_mutation: dict[str, Any] = {
+            "operation": "add_node",
+            "node_class": class_name,
+            "node": node,
+        }
+        mutations.append(node_mutation)
 
         for node_id, citation in cited_spans.items():
             content = source_texts.get(node_id)
@@ -837,6 +840,7 @@ class OntologyResolver:
                 assert span_error is not None
                 errors.append(span_error)
                 continue
+            node_mutation.setdefault("spans", []).append(resolved.to_payload())
             shape_error = self._check_edge_shape(
                 relation=relation, source_role=source_role, target_role="src"
             )

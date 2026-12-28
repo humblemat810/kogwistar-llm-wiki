@@ -260,6 +260,20 @@ def _provenance(proposal: "DocumentEditProposal", mutation: Mapping[str, Any]) -
                 "source_cluster_id": span.get("source_cluster_id"),
             }
         )
+    raw_spans = mutation.get("spans")
+    if isinstance(raw_spans, list | tuple):
+        for item in raw_spans:
+            if not isinstance(item, Mapping):
+                continue
+            pointers.append(
+                {
+                    "doc_id": item.get("doc_id"),
+                    "start_char": item.get("start_char"),
+                    "end_char": item.get("end_char"),
+                    "excerpt": item.get("excerpt"),
+                    "source_cluster_id": item.get("source_cluster_id"),
+                }
+            )
     return MaintenanceProvenance(
         source_document_id=proposal.document_id,
         source_pointers=pointers,
