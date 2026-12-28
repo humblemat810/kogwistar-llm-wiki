@@ -91,14 +91,15 @@ def _build_maintenance_parse_request(
     parser_settings = provider_settings.parser if provider_settings is not None else None
     provider = normalize_provider_name(parser_settings.provider) if parser_settings else None
     model = str(parser_settings.model or "").strip() if parser_settings else ""
-    # An explicitly heuristic/page-index source is provider-free by contract.
-    # Maintenance provider settings may route LLM reparsing, but they must not
-    # silently convert a raw heuristic ingest into a different parser mode.
-    explicit_heuristic_lane = (
-        str(metadata.get("parser_mode") or "").strip().lower() == "heuristic"
+    # Raw text ingested explicitly as heuristic/page-index is provider-free by
+    # contract. Other legacy metadata without a durable source-format policy
+    # remains provider-precedent so configured maintenance parsers still work.
+    provider_free_raw_page = (
+        str(metadata.get("source_format") or "").strip().lower() == "text"
+        and str(metadata.get("parser_mode") or "").strip().lower() == "heuristic"
         and str(metadata.get("parser_lane") or "").strip().lower() == "page_index"
     )
-    if provider and model and not explicit_heuristic_lane:
+    if provider and model and not provider_free_raw_page:
         return (
             IngestPipelineRequest(
                 workspace_id=workspace_id,
