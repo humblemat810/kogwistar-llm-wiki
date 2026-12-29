@@ -2,15 +2,16 @@
 
 ## Status
 
-This is an experimental compatibility plan, not a declaration of production
-support.
+This is a compatibility plan and evidence ledger, not a declaration of
+production support.
 
-As of 2026-09-19, PyPy 8.0.0 includes a Python 3.12 interpreter at beta
-quality. The Python 3.12 milestone remains open, and the v8.0.0 release notes
-warn that bugs and packaging gaps remain. Experimental builds and CI probes
-can therefore start now, but PyPy 3.12 must not become a required or
-production-supported runtime until its interpreter, extension loading, and
-dependency ecosystem pass this project's promotion gates.
+As of 2026-12-30, the official PyPy v8.0.1 release provides the Python 3.12
+interpreter, and the pinned Kogwistar core revision passes the provider-free
+batch on it. The LLM-Wiki application lane
+`.github/workflows/pypy-312-ci.yml` is a gating CI lane (no
+`continue-on-error`). PyPy 3.12 still must not become a production-supported
+runtime until its interpreter, extension loading, and dependency ecosystem
+pass this project's promotion gates.
 
 Primary references:
 
@@ -399,10 +400,10 @@ For the NumPy-free profile, CI must assert that `importlib.util.find_spec("numpy
 `importlib.util.find_spec("chromadb")` both return `None`. This makes accidental
 dependency leakage a test failure rather than an undocumented profile change.
 
-## Phase 4: Add an Experimental PyPy CI Lane
+## Phase 4: Add a Gating PyPy 3.12 CI Lane
 
-The LLM-Wiki repository provides an automatic, non-blocking application probe
-at `.github/workflows/pypy-beta.yml`, with a manual dispatch option for an
+The LLM-Wiki repository provides a gating application lane at
+`.github/workflows/pypy-312-ci.yml`, with a manual dispatch option for an
 installed-wheel run. It runs on pull requests, pushes to `main`, and weekly;
 the reusable local checker is:
 
@@ -414,8 +415,9 @@ After a genuinely installed, non-editable application profile exists, run the
 checker with `--installed-only --require-import kogwistar
 --require-import kogwistar_llm_wiki`; it rejects checkout imports and requires
 both packages to resolve from the environment.
-The application workflow remains non-required by design. It records the exact
-interpreter and wheel-tag diagnostics, but does not claim production support.
+The application lane fails the workflow run on failure instead of passing as
+best effort. It records the exact interpreter and wheel-tag diagnostics, but
+does not claim production support.
 Each PyPy probe also uploads a JSON profile report plus `pip freeze` and
 `pip check` output, including when the crash-sensitive import check fails.
 The optional installed-wheel probe uploads its own profile result so resolver
@@ -431,20 +433,21 @@ evidence. A failed beta probe remains visible without blocking required CPython
 or Rust jobs. The pydantic-core and Kogwistar Rust ABI gates now pass: the
 best-effort core job (run `51390450698`, Kogwistar 0.8.10) reports both
 independent native reports and the selected provider-free tests passing
-together. The profile remains an experimental, non-gating probe under the
-promotion rules below.
-The best-effort core job uses the immutable PyPy v8.0.0 beta archive
-`pypy3.12-v8.0.0-linux64.tar.gz` and verifies its published SHA-256 before
+together. The application lane is now a gating CI signal for PyPy 3.12
+compatibility; the core-side best-effort job remains non-gating, and the
+promotion rules below still govern production claims.
+The core CI now defaults to the official PyPy v8.0.1 archive
+`pypy3.12-v8.0.1-linux64.tar.gz` and verifies its published SHA-256 before
 extraction. A manual dispatch can override both the archive URL and checksum
-when another versioned beta is deliberately evaluated; the log prints expected
+when another versioned build is deliberately evaluated; the log prints expected
 and actual hashes so checksum failures are actionable.
 Set its `installed_wheel` input to `true` for the slower non-editable wheel
 probe; that path installs into a temporary environment outside the checkout
 and runs the installed-only origin checks.
-The application lane uses the same immutable archive and checksum defaults,
-with manual URL/checksum overrides for deliberate beta refreshes. It remains a
-non-required capability probe because the interpreter and native dependency
-ecosystem are still experimental; do not promote it to a required release gate.
+The application lane uses the same official archive and checksum defaults,
+with manual URL/checksum overrides for deliberate refreshes. It is gating for
+PyPy 3.12 compatibility evidence; making it a required branch-protection check
+is a separate repository-settings decision.
 
 Start with interpreter/build/dependency probes. Enable full application tests
 after the selected upstream revisions and storage route are installable.
@@ -463,7 +466,7 @@ current evidence for each boundary is tracked in
 
 The lane should:
 
-- use a pinned PyPy beta release, checksum, and architecture;
+- use a pinned official PyPy release, checksum, and architecture;
 - print interpreter and wheel-tag diagnostics;
 - build/install Kogwistar using the selected native strategy;
 - install the bounded PostgreSQL/remote-embedding profile without NumPy,
@@ -478,15 +481,15 @@ The lane should:
 - publish durations and peak memory;
 - never consume real credentials or production data.
 
-An experimental CI base image is available through the manual
+The CI base image is available through the manual
 `.github/workflows/publish-pypy-ci-dockerhub.yml` workflow. It uses
 `Dockerfile.pypy-ci`, requires a versioned archive URL, SHA-256, and explicit
 `PYPY_VERSION` build argument, and is
-published separately as `kogwistar-llm-wiki-pypy-ci:pypy3.12-beta-<build>`.
+published separately as `kogwistar-llm-wiki-pypy-ci:pypy3.12-<build>`.
 This is deliberately not an application release image: the workflow smoke
 tests the interpreter/toolchain and does not change production tags. The
 PyPy archive checksum and exact build remain explicit workflow inputs even
-though the default is now the official v8.0.0 beta release.
+though the default is now the official v8.0.1 release.
 
 The scheduled/manual `pypy-311-ci-container.yml` workflow uses the same
 Dockerfile with `PYPY_VERSION=3.11`. It builds and smoke-tests a provider-free
@@ -573,7 +576,7 @@ A beta artifact is eligible only after its pinned interpreter and dependency
 profile install cleanly, required profile tests pass without allowed failures,
 installed-wheel checks pass, and storage/provenance/ACL contracts are verified.
 The artifact must state its exclusions and measured performance. A successful
-experimental CI job does not automatically publish or change production tags.
+CI job does not automatically publish or change production tags.
 
 For the requested NumPy-free artifact, both dependency metadata and runtime
 import checks must prove NumPy and Chroma are absent. No claimed storage or
