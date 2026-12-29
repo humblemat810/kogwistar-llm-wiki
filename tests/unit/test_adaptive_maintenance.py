@@ -5,8 +5,10 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 
 import kogwistar_llm_wiki.daemon as daemon_module
+import kogwistar_llm_wiki.maintenance.worker_derived as worker_derived_module
 import kogwistar_llm_wiki.worker as worker_module
 from kogwistar_llm_wiki.daemon import MaintenanceDaemon
+from kogwistar_llm_wiki.maintenance.worker_derived import DerivedMaintenanceWorkerMixin
 from kogwistar_llm_wiki.maintenance.maintenance_control import MaintenanceControlState
 from kogwistar_llm_wiki.maintenance.maintenance_strategies import (
     MaintenanceJobExecutionContext,
@@ -58,6 +60,97 @@ def test_request_payload_is_enriched_from_fake_graph(monkeypatch) -> None:
         "semantic",
     ]
     assert ctx.payload["selection_strategy"] == "connected_semantic_evidence_history"
+
+
+def test_request_node_load_uses_explicit_id_column(monkeypatch) -> None:
+    node = FakeNode("request-node", [1.0, 0.0], workspace_id="demo")
+    foreign_node = FakeNode("request-node", [1.0, 0.0], workspace_id="other")
+    calls: list[tuple[object, object]] = []
+
+    class FakeRead:
+        def get_nodes(self, ids=None, where=None):
+            calls.append((ids, where))
+            if ids == ["request-node"]:
+                return [foreign_node, node]
+            return []
+
+    worker = object.__new__(DerivedMaintenanceWorkerMixin)
+    worker.engines = SimpleNamespace(
+        conversation=SimpleNamespace(read=SimpleNamespace(get_nodes=FakeRead().get_nodes))
+    )
+    monkeypatch.setattr(
+        worker_derived_module,
+        "_temporary_namespace",
+        lambda *_args: nullcontext(),
+    )
+
+    assert worker._load_request_node("demo", "request-node") is node
+    assert calls == [(["request-node"], None)]
+
+
+def test_request_selection_does_not_truncate_global_projection(monkeypatch) -> None:
+    global_nodes = [
+        FakeNode(f"foreign-{index}", [1.0, 0.0], workspace_id="other")
+        for index in range(250)
+    ]
+    seed = FakeNode("seed", [1.0, 0.0], workspace_id="demo")
+    neighbor = FakeNode("neighbor", [0.0, 1.0], workspace_id="demo")
+    workspace_nodes = [seed, neighbor]
+
+    class FakeRead:
+        def get_nodes(self, where=None, limit=None):
+            rows = global_nodes + workspace_nodes
+            if where:
+                rows = [
+                    node
+                    for node in rows
+                    if node.metadata.get("workspace_id") == where.get("workspace_id")
+                ]
+            return rows[: int(limit or 200)]
+
+        def get_edges(self, where=None, limit=None):
+            rows = [
+                SimpleNamespace(
+                    source_ids=["seed"],
+                    target_ids=["neighbor"],
+                    metadata={"workspace_id": "demo"},
+                )
+            ]
+            if where:
+                rows = [
+                    edge
+                    for edge in rows
+                    if edge.metadata.get("workspace_id") == where.get("workspace_id")
+                ]
+            return rows[: int(limit or 400)]
+
+    read = FakeRead()
+    graph = SimpleNamespace(
+        read=SimpleNamespace(
+            get_nodes=read.get_nodes,
+            get_edges=read.get_edges,
+        )
+    )
+    worker = object.__new__(MaintenanceWorker)
+    worker.engines = SimpleNamespace(kg=graph)
+    worker._emit_trace = lambda *_args, **_kwargs: None
+    monkeypatch.setattr(worker_module, "_temporary_namespace", lambda *_args: nullcontext())
+    ctx = MaintenanceJobExecutionContext(
+        workspace_id="demo",
+        job=SimpleNamespace(job_id="job-1"),
+        job_id="job-1",
+        payload={"mode": "request", "seed_node_ids": ["seed"]},
+        request_node=None,
+        request_node_id="seed",
+        lane_message_id="",
+        maintenance_kind="document_propose_crosslinks",
+    )
+
+    worker._attach_request_selection(ctx)
+
+    assert [item["candidate_id"] for item in ctx.payload["maintenance_candidates"]] == [
+        "neighbor"
+    ]
 
 
 def test_request_selection_excludes_inaccessible_nodes_and_edges(monkeypatch) -> None:

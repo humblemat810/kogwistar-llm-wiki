@@ -28,6 +28,7 @@ from ..policies.rules import (
 from ..utils import _temporary_namespace
 from .maintenance_strategies import MaintenanceWorkerLike
 from .state import and_where as _and_where
+from .state import metadata_mapping as _metadata_mapping
 
 logger = logging.getLogger(__name__)
 
@@ -39,16 +40,13 @@ class DerivedMaintenanceWorkerMixin(MaintenanceWorkerLike):
         with _temporary_namespace(self.engines.conversation, ns.conv_bg):
             nodes = list(
                 self.engines.conversation.read.get_nodes(
-                    where={
-                        "$and": [
-                            {"workspace_id": workspace_id},
-                            {"id": req_node_id},
-                        ]
-                    }
+                    ids=[req_node_id]
                 )
             )
-        if nodes:
-            return nodes[0]
+        for node in nodes:
+            metadata = _metadata_mapping(node)
+            if str(metadata.get("workspace_id") or "").strip() == workspace_id:
+                return node
         return None
 
     def _step_distill(self, ctx: StepContext) -> StepRunResult:
