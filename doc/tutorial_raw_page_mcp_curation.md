@@ -121,3 +121,11 @@ page-1 -> page-2 -> page-3
 
 The smoke test for this complete path is
 `tests/smoke/test_ontology_document_edit_smoke.py::test_raw_maintenance_first_mcp_ingest_then_document_edit_curates`.
+
+## Related Tutorial
+
+For the pathway where raw pages are synced into curated knowledge and a
+maintenance worker compacts duplicate page knowledge with fake prepared
+payloads, ending in a curated summary node reachable through redirect
+passthrough, see
+[tutorial_raw_page_redirect_curation.md](tutorial_raw_page_redirect_curation.md).
