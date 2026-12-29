@@ -43,6 +43,7 @@ class MaintenanceSelectionWorkerMixin(MaintenanceWorkerLike):
         kg = getattr(self.engines, "kg", None)
         if kg is None or not callable(getattr(getattr(kg, "read", None), "get_nodes", None)):
             return
+        workspace_where = {"workspace_id": ctx.workspace_id}
         raw_seed_ids = ctx.payload.get("seed_node_ids")
         seed_ids = {
             str(item)
@@ -73,8 +74,18 @@ class MaintenanceSelectionWorkerMixin(MaintenanceWorkerLike):
             edges: list[object] = []
             for namespace in (ns.curated_kg_space, ns.source_space):
                 with _temporary_namespace(self.engines.kg, namespace):
-                    nodes.extend(self.engines.kg.read.get_nodes(limit=250))
-                    edges.extend(self.engines.kg.read.get_edges(limit=500))
+                    nodes.extend(
+                        self.engines.kg.read.get_nodes(
+                            where=workspace_where,
+                            limit=250,
+                        )
+                    )
+                    edges.extend(
+                        self.engines.kg.read.get_edges(
+                            where=workspace_where,
+                            limit=500,
+                        )
+                    )
             nodes = [node for node in nodes if _belongs_to_workspace(node, ctx.workspace_id)]
             nodes = [
                 node for node in nodes
