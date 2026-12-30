@@ -14,6 +14,8 @@ from kogwistar_llm_wiki.maintenance.maintenance_strategies import (
     MaintenanceJobExecutionContext,
 )
 from kogwistar_llm_wiki.worker import MaintenanceWorker
+from kogwistar_llm_wiki.daemons.maintenance_budget import _is_background_knowledge_candidate
+from kogwistar_llm_wiki.configuration.workspace import GraphSpace
 
 
 class FakeNode:
@@ -392,3 +394,34 @@ def test_daemon_applies_selected_ladder_provider_without_global_chain(monkeypatc
     assert decision.level is not None and decision.level.name == "fallback"
     assert calls == [{"provider": "ollama", "model": None, "include_provider_chain": False}]
     assert daemon._worker.provider_settings.parser.provider == "ollama"
+
+
+def test_is_background_knowledge_candidate_filters_to_curated_kg_only() -> None:
+    """Only curated_kg knowledge nodes pass; source fence nodes are excluded."""
+    workspace_id = "demo"
+    target = GraphSpace.CURATED_KG.value
+
+    def make_node(node_id: str, **metadata: object) -> FakeNode:
+        return FakeNode(node_id, [1.0, 0.0], workspace_id=workspace_id, **metadata)
+
+    # Curated knowledge node - eligible
+    curated = make_node("curated-topic", graph_space="curated_kg")
+    assert _is_background_knowledge_candidate(curated, workspace_id, target) is True
+
+    # Source-namespace fence node - excluded by graph_space
+    source_node = make_node("source-readiness", graph_space="source", artifact_kind="source_readiness")
+    assert _is_background_knowledge_candidate(source_node, workspace_id, target) is False
+
+    # Curated_kg space but source fence artifact kind - excluded by artifact_kind
+    fence_in_curated = make_node(
+        "fence-in-curated", graph_space="curated_kg", artifact_kind="source_map_seed"
+    )
+    assert _is_background_knowledge_candidate(fence_in_curated, workspace_id, target) is False
+
+    # Foreign workspace - excluded by workspace_id
+    foreign = FakeNode("foreign-node", [1.0, 0.0], workspace_id="other", graph_space="curated_kg")
+    assert _is_background_knowledge_candidate(foreign, workspace_id, target) is False
+
+    # Missing graph_space metadata - excluded
+    no_space = make_node("no-space")
+    assert _is_background_knowledge_candidate(no_space, workspace_id, target) is False

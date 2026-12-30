@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Protocol, cast
 
 from kogwistar.json_types import JsonValue
 
-from ..configuration.workspace import WorkspaceNamespaces
+from ..configuration.workspace import GraphSpace, WorkspaceNamespaces
 from ..maintenance import (
     MaintenanceProfileLadderDecision,
     add_usage,
@@ -63,6 +63,17 @@ _BACKGROUND_NON_KNOWLEDGE_ID_PREFIXES = (
     "wf_run|",
     "wf_step|",
 )
+_BACKGROUND_NON_KNOWLEDGE_ARTIFACT_KINDS = frozenset(
+    {
+        "source_readiness",
+        "source_map_seed",
+        "source_revision",
+        "source_node",
+        "source_document",
+        "source_page",
+        "source_fence",
+    }
+)
 
 
 class _BackgroundNode(Protocol):
@@ -74,10 +85,18 @@ class _BackgroundNode(Protocol):
     def safe_get_id(self) -> str: ...
 
 
-def _is_background_knowledge_candidate(node: _BackgroundNode, workspace_id: str) -> bool:
-    """Exclude operational history and unscoped legacy nodes from review."""
+def _is_background_knowledge_candidate(
+    node: _BackgroundNode, workspace_id: str, target_graph_space: str
+) -> bool:
+    """Exclude operational history, fence nodes, and non-target-graph-space nodes from review."""
     metadata = node.metadata
     if str(metadata.get("workspace_id") or "").strip() != workspace_id:
+        return False
+    graph_space = str(metadata.get("graph_space") or "").strip().lower()
+    if graph_space != target_graph_space.lower():
+        return False
+    artifact_kind = str(metadata.get("artifact_kind") or "").strip().lower()
+    if artifact_kind in _BACKGROUND_NON_KNOWLEDGE_ARTIFACT_KINDS:
         return False
     entity_type = str(metadata.get("entity_type") or "").strip().lower()
     if entity_type in _BACKGROUND_NON_KNOWLEDGE_ENTITY_TYPES:
@@ -400,7 +419,9 @@ class MaintenanceBudgetMixin:
             nodes = []
         nodes = [
             node for node in nodes
-            if _is_background_knowledge_candidate(node, self.workspace_id)
+            if _is_background_knowledge_candidate(
+                node, self.workspace_id, GraphSpace.CURATED_KG.value
+            )
         ]
         recent = sorted(
             (node for node in nodes if node.safe_get_id()),
