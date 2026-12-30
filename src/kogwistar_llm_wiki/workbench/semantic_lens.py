@@ -221,6 +221,18 @@ def validate_edit_proposal(
     return ProposalValidation(True, True, "ready_for_explicit_confirmation", target_ids)
 
 
+def _as_of_datetime(value: str | int | None) -> datetime:
+    """Convert a lens ``as_of`` value to an aware UTC datetime."""
+    if value is None:
+        return datetime.now(UTC)
+    if isinstance(value, int):
+        return datetime.fromtimestamp(value / 1000, tz=UTC)
+    text = value.strip()
+    if text.isdigit():
+        return datetime.fromtimestamp(int(text) / 1000, tz=UTC)
+    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    
 class SemanticLensService:
     """Resolve bounded lenses without inventing storage semantics."""
 
@@ -499,18 +511,6 @@ class SemanticLensService:
         value = getattr(profile, "similarity_metric", None)
         return str(value) if value is not None else "cosine"
 
-
-def _as_of_datetime(value: str | int | None) -> datetime:
-    """Convert a lens ``as_of`` value to an aware UTC datetime."""
-    if value is None:
-        return datetime.now(UTC)
-    if isinstance(value, int):
-        return datetime.fromtimestamp(value / 1000, tz=UTC)
-    text = value.strip()
-    if text.isdigit():
-        return datetime.fromtimestamp(int(text) / 1000, tz=UTC)
-    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
     def _graph_status(self, request: SemanticLensRequest) -> RetrievalStatus:
         return RetrievalStatus("graph", False, self._backend_name(), self._metric(), None)
