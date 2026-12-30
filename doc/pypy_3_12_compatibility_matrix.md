@@ -71,7 +71,8 @@ application image.
 | Python pgvector | NumPy-free vector storage | Blocked | The current pgvector path requires NumPy; no replacement adapter is claimed. |
 | Chroma | Optional backend | Excluded | Must not be installed or importable in this profile. |
 | Torch/vLLM/CUDA | In-process inference | Excluded | Inference remains a separate CPython/CUDA service. |
-| LLM-Wiki application | Provider-free control plane and MCP adapter | Passed; production runtime pending | The workflow installs local packages and runs the filtered CI marker with the shared official-MCP adapter. Native extension, storage, and production-image compatibility remain unclaimed. |
+| LLM-Wiki application | Provider-free control plane and MCP adapter | Passed; production runtime pending | The workflow installs local packages and runs the filtered CI marker with the shared official-MCP adapter. Storage and production-image compatibility remain unclaimed. |
+| Native extension image | Build and loader on the PyPy 3.12 ABI | Build and loader passed; storage parity unclaimed | `Dockerfile.pypy312-native` builds the Kogwistar Rust wheel with `PYO3_PYTHON` pointed at the pinned PyPy 3.12 archive interpreter, after stripping only `, "abi3-py312"` (a CPython 3.12 ABI target), installs it, and asserts `_rust` imports with `CONTRACT_VERSION == "1.0.0"`. `publish-pypy312-native-dockerhub.yml` run `52863477051` built, smoke-tested, and pushed `kogwistar-llm-wiki:pypy3.12-v0.7.25`. This is a validation image, not a production application image; storage and production-image parity remain unclaimed. |
 
 ## Promotion Rules
 

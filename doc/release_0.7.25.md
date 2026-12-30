@@ -71,9 +71,11 @@
 
 ## Known limits
 
-- `doc/pypy_3_12_compatibility_matrix.md` still records the native-extension
-  and image row as "Not claimed". That row may only be promoted once the
-  native 3.12 ABI, packaging, and storage gates each pass; publishing this
-  validation image is the first step of that gate, not its conclusion.
 - The native 3.12 publisher is triggered by `workflow_run` on a successful
-  `main` CI, so its first run is also the first measurement of that gate.
+  `main` CI, so its first run was also the first measurement of that gate.
+  That first run passed: `publish-pypy312-native-dockerhub.yml` run
+  `52863477051` built the wheel for the PyPy 3.12 ABI, smoke-tested the
+  `_rust` import, and pushed `kogwistar-llm-wiki:pypy3.12-v0.7.25`.
+- `doc/pypy_3_12_compatibility_matrix.md` now records that build-and-loader
+  result. It still records storage and production-image parity as unclaimed;
+  a validation image is not a production support declaration.
