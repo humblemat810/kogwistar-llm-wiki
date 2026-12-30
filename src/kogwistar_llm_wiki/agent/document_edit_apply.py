@@ -157,6 +157,10 @@ def apply_document_edit(
             operations.append(_node_operation(proposal, mutation))
         elif operation == "add_edge":
             operations.append(_edge_operation(proposal, index, mutation))
+        elif operation == "redirect_node":
+            operations.append(_redirect_operation(proposal, mutation))
+        elif operation == "tombstone_node":
+            operations.append(_tombstone_operation(proposal, mutation))
 
     if not operations:
         return {
@@ -339,5 +343,39 @@ def _edge_operation(
         to_node_id=str(mutation.get("target_id") or ""),
         relation=str(mutation.get("relation") or ""),
         properties={"graph_space": DOCUMENT_EDIT_WRITE_NAMESPACE},
+        provenance=_provenance(proposal, mutation),
+    )
+
+
+def _redirect_operation(
+    proposal: "DocumentEditProposal",
+    mutation: Mapping[str, Any],
+) -> MaintenancePatchOperation:
+    target_id = str(mutation.get("target_node_id") or "")
+    replacement_id = str(mutation.get("replacement_node_id") or "")
+    if not target_id or not replacement_id:
+        raise ValueError("redirect_node mutation requires target and replacement node ids")
+    return MaintenancePatchOperation(
+        operation_id=f"redirect_node:{target_id}:{replacement_id}",
+        kind=MaintenanceOperationKind.REDIRECT_NODE,
+        target_id=target_id,
+        node_id=replacement_id,
+        reason=str(mutation.get("reason") or proposal.reason or proposal.operation),
+        provenance=_provenance(proposal, mutation),
+    )
+
+
+def _tombstone_operation(
+    proposal: "DocumentEditProposal",
+    mutation: Mapping[str, Any],
+) -> MaintenancePatchOperation:
+    target_id = str(mutation.get("target_node_id") or "")
+    if not target_id:
+        raise ValueError("tombstone_node mutation requires target_node_id")
+    return MaintenancePatchOperation(
+        operation_id=f"tombstone_node:{target_id}",
+        kind=MaintenanceOperationKind.TOMBSTONE_NODE,
+        target_id=target_id,
+        reason=str(mutation.get("reason") or proposal.reason or proposal.operation),
         provenance=_provenance(proposal, mutation),
     )

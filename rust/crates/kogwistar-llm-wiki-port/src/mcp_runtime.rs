@@ -24,6 +24,9 @@ use crate::multimodal_projection::{
     embed_pending, FakeMultimodalEncoder, InMemoryMultimodalProjectionStore, MultimodalEncoder,
     MultimodalSourceUnit, SourceModality,
 };
+use crate::node_history::{
+    build_knowledge_diff_payload, build_node_history_payload, parse_as_of_ms,
+};
 use crate::personal_write::{authorize_personal_write_target, personal_write_payload};
 use crate::project_memory::{MemoryService, MemoryServiceConfig};
 
@@ -34,6 +37,8 @@ const READ_TOOLS: &[&str] = &[
     "status",
     "hypergraph_search",
     "history",
+    "node_history",
+    "knowledge_diff",
     "memory_recall",
     "memory_review",
     "multimodal_search",
@@ -380,6 +385,10 @@ pub struct InMemoryMcpGateway {
     /// ``ontology_resolver`` attribute); ``None`` makes ``document_edit``
     /// fail closed with ``no_workspace_ontology``.
     document_edit_resolver: Option<Arc<DocumentEditResolver>>,
+    /// Test/runtime seam for the core event log. This port has no native graph
+    /// engine, so callers inject the same JSON envelope shapes returned by the
+    /// Python workspace event collector helper.
+    node_events: Mutex<BTreeMap<String, Vec<Value>>>,
     llm_client: Option<Arc<dyn LlmClient>>,
     personal_nodes: Mutex<BTreeMap<String, Value>>,
 }
@@ -399,6 +408,7 @@ impl InMemoryMcpGateway {
             curation_store: None,
             document_edit_store: None,
             document_edit_resolver: None,
+            node_events: Mutex::new(BTreeMap::new()),
             llm_client: None,
             personal_nodes: Mutex::new(BTreeMap::new()),
         }
@@ -447,6 +457,16 @@ impl InMemoryMcpGateway {
     /// a resolver the ``document_edit`` tool fails closed.
     pub fn with_document_edit_resolver(mut self, resolver: DocumentEditResolver) -> Self {
         self.document_edit_resolver = Some(Arc::new(resolver));
+        self
+    }
+
+    /// Attach an in-memory event-log slice (mirrors the Python read surface's
+    /// dependency on ).
+    pub fn with_node_events(self, workspace_id: &str, events: Vec<Value>) -> Self {
+        self.node_events
+            .lock()
+            .expect("node event lock poisoned")
+            .insert(workspace_id.to_owned(), events);
         self
     }
 
@@ -518,6 +538,7 @@ impl InMemoryMcpGateway {
             curation_store: None,
             document_edit_store: None,
             document_edit_resolver: None,
+            node_events: Mutex::new(BTreeMap::new()),
             llm_client: Some(llm_client),
             personal_nodes: Mutex::new(BTreeMap::new()),
         }
@@ -540,6 +561,7 @@ impl InMemoryMcpGateway {
             curation_store: None,
             document_edit_store: None,
             document_edit_resolver: None,
+            node_events: Mutex::new(BTreeMap::new()),
             llm_client: Some(llm_client),
             personal_nodes: Mutex::new(BTreeMap::new()),
         }
@@ -1303,6 +1325,9 @@ impl InMemoryMcpGateway {
                     1,
                     request.topic_node_id.as_deref(),
                     request.claim_node_id.as_deref(),
+                    request.target_node_id.as_deref(),
+                    request.replacement_node_id.as_deref(),
+                    request.reason.as_deref(),
                 );
                 let proposal = DocumentEditProposal {
                     workspace_id: request.workspace_id.clone(),
@@ -1315,6 +1340,9 @@ impl InMemoryMcpGateway {
                     proposed_mutations: validation.proposed_mutations.clone(),
                     digest: digest.clone(),
                     updated_at_ms: now_ms(),
+                    target_node_id: request.target_node_id.clone(),
+                    replacement_node_id: request.replacement_node_id.clone(),
+                    reason: request.reason.clone(),
                 };
                 if validation.valid {
                     store.write(&proposal).map_err(|error| {
@@ -1330,7 +1358,53 @@ impl InMemoryMcpGateway {
                     "proposed_mutations": validation.proposed_mutations,
                     "source_cluster_id": validation.source_cluster_id,
                     "digest": digest,
+                    "target_node_id": request.target_node_id,
+                    "replacement_node_id": request.replacement_node_id,
+                    "reason": request.reason,
                 }))
+            }
+            // Mirrors Python AgentVersionHistoryToolsMixin.node_history.
+            "node_history" => {
+                let workspace_id = req_str(arguments, "workspace_id")?;
+                let node_id = req_str(arguments, "node_id")?;
+                let as_of_ms = parse_as_of_ms(arguments.get("as_of"))
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
+                let events = self
+                    .node_events
+                    .lock()
+                    .expect("node event lock poisoned")
+                    .get(&workspace_id)
+                    .cloned()
+                    .unwrap_or_default();
+                Ok(build_node_history_payload(
+                    &node_id, &events, as_of_ms, None,
+                ))
+            }
+            // Mirrors Python AgentVersionHistoryToolsMixin.knowledge_diff.
+            "knowledge_diff" => {
+                let workspace_id = req_str(arguments, "workspace_id")?;
+                let since_ms = parse_as_of_ms(arguments.get("since_ms"))
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
+                let until_ms = parse_as_of_ms(arguments.get("until_ms"))
+                    .map_err(|error| McpServerError::Gateway(error.to_string()))?;
+                let events: Vec<Value> = self
+                    .node_events
+                    .lock()
+                    .expect("node event lock poisoned")
+                    .get(&workspace_id)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|event| {
+                        let created_at = event
+                            .get("created_at_ms")
+                            .and_then(Value::as_i64)
+                            .unwrap_or(0);
+                        since_ms.is_none_or(|from| created_at >= from)
+                            && until_ms.is_none_or(|until| created_at <= until)
+                    })
+                    .collect();
+                Ok(build_knowledge_diff_payload(&events, since_ms, until_ms))
             }
             // Mirrors Python AgentPersonalWriteToolsMixin.personal_write
             // (src/kogwistar_llm_wiki/agent/personal_write_tools.py).

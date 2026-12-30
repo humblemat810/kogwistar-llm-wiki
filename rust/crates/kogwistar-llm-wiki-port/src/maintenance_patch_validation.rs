@@ -69,6 +69,18 @@ fn tombstone_target_id(operation: &Value) -> Option<String> {
     }
 }
 
+fn redirect_target_id(operation: &Value) -> Option<String> {
+    if operation.get("kind").and_then(Value::as_str) != Some("REDIRECT_NODE") {
+        return None;
+    }
+    operation
+        .get("target_id")
+        .or_else(|| operation.get("node_id"))
+        .and_then(Value::as_str)
+        .filter(|value| !value.is_empty())
+        .map(str::to_owned)
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn validate_maintenance_patch(
     patch: &Value,
@@ -151,7 +163,14 @@ pub fn validate_maintenance_patch(
             .and_then(Value::as_str)
             .unwrap_or_default();
         if operation.get("provenance").is_none()
-            && ["ADD_NODE", "ADD_EDGE", "TOMBSTONE_NODE", "TOMBSTONE_EDGE"].contains(&kind)
+            && [
+                "ADD_NODE",
+                "ADD_EDGE",
+                "REDIRECT_NODE",
+                "TOMBSTONE_NODE",
+                "TOMBSTONE_EDGE",
+            ]
+            .contains(&kind)
         {
             issues.push(issue(
                 Some(operation_id.clone()),
@@ -203,6 +222,16 @@ pub fn validate_maintenance_patch(
                     Some(operation_id.clone()),
                     "missing_tombstone_target",
                     "TOMBSTONE_NODE target must reference an active node",
+                ));
+            }
+        }
+        if kind == "REDIRECT_NODE" {
+            let target = redirect_target_id(operation).unwrap_or_default();
+            if !active_node_ids.contains(&target) {
+                issues.push(issue(
+                    Some(operation_id.clone()),
+                    "missing_redirect_target",
+                    "REDIRECT_NODE target must reference an active node",
                 ));
             }
         }

@@ -64,6 +64,9 @@ class DocumentEditProposal:
         validation: EditValidationResult,
         digest: str,
         updated_at_ms: int,
+        target_node_id: str | None = None,
+        replacement_node_id: str | None = None,
+        reason: str | None = None,
     ) -> None:
         self.workspace_id = workspace_id
         self.operation = operation
@@ -73,6 +76,9 @@ class DocumentEditProposal:
         self.validation = validation
         self.digest = digest
         self.updated_at_ms = updated_at_ms
+        self.target_node_id = target_node_id
+        self.replacement_node_id = replacement_node_id
+        self.reason = reason
 
     def model_dump(self) -> dict[str, object]:
         return {
@@ -86,6 +92,9 @@ class DocumentEditProposal:
             "proposed_mutations": list(self.validation.proposed_mutations),
             "digest": self.digest,
             "updated_at_ms": self.updated_at_ms,
+            "target_node_id": self.target_node_id,
+            "replacement_node_id": self.replacement_node_id,
+            "reason": self.reason,
         }
 
 
@@ -98,6 +107,9 @@ def compute_document_edit_digest(
     version: int = 1,
     topic_node_id: str | None = None,
     claim_node_id: str | None = None,
+    target_node_id: str | None = None,
+    replacement_node_id: str | None = None,
+    reason: str | None = None,
 ) -> str:
     payload: dict[str, object] = {
         "version": version,
@@ -113,6 +125,12 @@ def compute_document_edit_digest(
         payload["topic_node_id"] = topic_node_id
     if claim_node_id is not None:
         payload["claim_node_id"] = claim_node_id
+    if target_node_id is not None:
+        payload["target_node_id"] = target_node_id
+    if replacement_node_id is not None:
+        payload["replacement_node_id"] = replacement_node_id
+    if reason is not None:
+        payload["reason"] = reason
     canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return "sha256:" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
@@ -128,6 +146,9 @@ def build_document_edit_proposal(
     updated_at_ms: int | None = None,
     topic_node_id: str | None = None,
     claim_node_id: str | None = None,
+    target_node_id: str | None = None,
+    replacement_node_id: str | None = None,
+    reason: str | None = None,
 ) -> DocumentEditProposal:
     if not workspace_id:
         raise ValueError("workspace_id is required")
@@ -140,6 +161,9 @@ def build_document_edit_proposal(
         version=version,
         topic_node_id=topic_node_id,
         claim_node_id=claim_node_id,
+        target_node_id=target_node_id,
+        replacement_node_id=replacement_node_id,
+        reason=reason,
     )
     return DocumentEditProposal(
         workspace_id=workspace_id,
@@ -190,6 +214,9 @@ class DocumentEditStore:
                     validation=_restore_validation(item),
                     digest=str(item["digest"]),
                     updated_at_ms=int(item["updated_at_ms"]),
+                    target_node_id=item.get("target_node_id"),
+                    replacement_node_id=item.get("replacement_node_id"),
+                    reason=item.get("reason"),
                 )
                 result[key] = proposal
             except Exception:
@@ -281,6 +308,9 @@ class AgentDocumentEditToolsMixin(AgentGatewayHost):
         evidence_node_ids = tuple(
             str(n) for n in arguments.get("evidence_node_ids", []) or []
         )
+        target_node_id = str(arguments.get("target_node_id") or "").strip() or None
+        replacement_node_id = str(arguments.get("replacement_node_id") or "").strip() or None
+        reason = str(arguments.get("reason") or "").strip() or None
         validation = resolver.validate_edit(
             workspace_id=workspace_id,
             operation=operation,
@@ -298,6 +328,9 @@ class AgentDocumentEditToolsMixin(AgentGatewayHost):
             description=description,
             confidence=confidence,
             evidence_node_ids=evidence_node_ids,
+            target_node_id=target_node_id,
+            replacement_node_id=replacement_node_id,
+            reason=reason,
         )
         proposal = build_document_edit_proposal(
             workspace_id=workspace_id,
@@ -308,6 +341,9 @@ class AgentDocumentEditToolsMixin(AgentGatewayHost):
             validation=validation,
             topic_node_id=topic_node_id,
             claim_node_id=claim_node_id,
+            target_node_id=target_node_id,
+            replacement_node_id=replacement_node_id,
+            reason=reason,
         )
         apply_requested = bool(arguments.get("apply", True))
         if validation.valid and apply_requested:

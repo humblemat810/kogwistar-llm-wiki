@@ -362,7 +362,7 @@ fn unknown_tool_is_rejected() {
 }
 
 #[test]
-fn all_21_mcp_tools_are_dispatched_through_runtime() {
+fn all_23_mcp_tools_are_dispatched_through_runtime() {
     let runtime = InMemoryCliRuntime::default();
     // The curation_guideline tool requires a guideline store, so this
     // dispatch sweep runs against a temp-dir-backed store.
@@ -379,8 +379,8 @@ fn all_21_mcp_tools_are_dispatched_through_runtime() {
     let specs = kogwistar_llm_wiki_port::mcp_server::tool_specs().unwrap();
     assert_eq!(
         specs.len(),
-        21,
-        "MCP tool specs must define exactly 21 tools"
+        23,
+        "MCP tool specs must define exactly 23 tools"
     );
     let names: Vec<_> = specs.iter().map(|s| s.name.as_str()).collect();
     let mut interaction_id = None;
@@ -405,6 +405,8 @@ fn all_21_mcp_tools_are_dispatched_through_runtime() {
         "confirm",
         "curation_guideline",
         "document_edit",
+        "node_history",
+        "knowledge_diff",
     ] {
         assert!(names.contains(&name), "tool {name} missing from MCP specs");
         let args = if name == "memory_capture" {
@@ -425,6 +427,8 @@ fn all_21_mcp_tools_are_dispatched_through_runtime() {
             })
         } else if name == "multimodal_capture" {
             json!({"workspace_id": "ws", "units": [{"view_id": "view-1", "workspace_id": "ws", "source_id": "source-1", "source_revision_id": "source-1@rev-1", "source_namespace": "ws", "modality": "text", "locator": {"start_char": 0, "end_char": 21}, "text": "a rabbit in a lecture"}]})
+        } else if name == "node_history" {
+            json!({"workspace_id": "ws", "node_id": "node-not-found"})
         } else {
             json!({"workspace_id": "ws"})
         };

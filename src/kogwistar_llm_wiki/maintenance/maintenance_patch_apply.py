@@ -100,6 +100,7 @@ class _MaintenanceEngineLike(Protocol):
 
     def tombstone_node(self, node_id: str, **kw: JsonValue) -> bool: ...
     def tombstone_edge(self, edge_id: str, **kw: JsonValue) -> bool: ...
+    def redirect_node(self, from_id: str, to_id: str, **kw: JsonValue) -> bool: ...
 
 
 class MaintenancePatchOperationApplyResult(BaseModel):
@@ -183,6 +184,30 @@ def apply_maintenance_patch(
         validation = MaintenancePatchValidationReport(
             valid=False,
             issues=[*validation.issues, *derived_link_issues],
+        )
+    redirect_target_ids = {
+        str(operation.redirect_target_id)
+        for operation in patch.operations
+        if operation.kind == MaintenanceOperationKind.REDIRECT_NODE
+        and operation.redirect_target_id
+    }
+    missing_redirect_targets = redirect_target_ids - active_node_ids
+    if missing_redirect_targets:
+        validation = MaintenancePatchValidationReport(
+            valid=False,
+            issues=[
+                *validation.issues,
+                *(
+                    MaintenancePatchValidationIssue(
+                        operation_id=operation.operation_id,
+                        code="missing_redirect_target",
+                        message="redirect target is not an active graph node",
+                    )
+                    for operation in patch.operations
+                    if operation.kind == MaintenanceOperationKind.REDIRECT_NODE
+                    and operation.redirect_target_id in missing_redirect_targets
+                ),
+            ],
         )
     if not validation.valid:
         artifact_id = _emit_patch_artifact(engine, patch, validation, [], MaintenancePatchStatus.REJECTED) if emit_artifact else None
@@ -404,7 +429,7 @@ def _immutable_raw_fact_issues(
         if operation.kind == MaintenanceOperationKind.TOMBSTONE_EDGE and operation.tombstone_target_id
     }
     for entity in _read_entities_by_ids(engine, "node", node_targets):
-        if _is_immutable_raw_fact(entity):
+        if not _is_versioned_page_lifecycle(entity) and _is_immutable_raw_fact(entity):
             protected_nodes.add(str(entity.id))
     for entity in _read_entities_by_ids(engine, "edge", edge_targets):
         if _is_immutable_raw_fact(entity):
@@ -467,6 +492,11 @@ def _acl_issues_for_patch(
         elif operation.kind == MaintenanceOperationKind.TOMBSTONE_NODE:
             if operation.tombstone_target_id:
                 node_ids.add(operation.tombstone_target_id)
+        elif (
+            operation.kind == MaintenanceOperationKind.REDIRECT_NODE
+            and operation.redirect_target_id
+        ):
+            node_ids.add(operation.redirect_target_id)
         elif (
             operation.kind == MaintenanceOperationKind.TOMBSTONE_EDGE
             and operation.tombstone_target_id
@@ -646,6 +676,8 @@ def _lock_maintenance_identities(
                     identities.add(("node", str(endpoint_id)))
         elif operation.kind == MaintenanceOperationKind.TOMBSTONE_NODE and operation.tombstone_target_id:
             identities.add(("node", str(operation.tombstone_target_id)))
+        elif operation.kind == MaintenanceOperationKind.REDIRECT_NODE and operation.redirect_target_id:
+            identities.add(("node", str(operation.redirect_target_id)))
         elif operation.kind == MaintenanceOperationKind.TOMBSTONE_EDGE and operation.tombstone_target_id:
             identities.add(("edge", str(operation.tombstone_target_id)))
     for entity_kind, entity_id in sorted(identities):
@@ -730,7 +762,7 @@ def _raw_fact_ids_for_workspace(
     for engine, namespace in locations:
         with _temporary_namespace(engine, namespace):
             for entity in _read_entities_by_ids(engine, "node", node_targets):
-                if _is_immutable_raw_fact(entity):
+                if not _is_versioned_page_lifecycle(entity) and _is_immutable_raw_fact(entity):
                     protected_nodes.add(str(entity.id))
             for entity in _read_entities_by_ids(engine, "edge", edge_targets):
                 if _is_immutable_raw_fact(entity):
@@ -792,6 +824,13 @@ def _is_immutable_raw_fact(entity: MaintenanceEntity) -> bool:
     )
 
 
+def _is_versioned_page_lifecycle(entity: MaintenanceEntity) -> bool:
+    """Recognize page objects explicitly admitted to document_edit versioning."""
+
+    metadata = dict(getattr(entity, "metadata", None) or {})
+    return str(metadata.get("semantic_node_type") or "").strip().lower() == "page"
+
+
 def _non_workspace_scope_issues(
     engine: _MaintenanceEngineLike,
     patch: MaintenancePatch,
@@ -813,6 +852,8 @@ def _non_workspace_scope_issues(
             )
         elif operation.kind == MaintenanceOperationKind.TOMBSTONE_NODE and operation.tombstone_target_id:
             referenced_node_ids.add(operation.tombstone_target_id)
+        elif operation.kind == MaintenanceOperationKind.REDIRECT_NODE and operation.redirect_target_id:
+            referenced_node_ids.add(operation.redirect_target_id)
         elif operation.kind == MaintenanceOperationKind.TOMBSTONE_EDGE and operation.tombstone_target_id:
             referenced_edge_ids.add(operation.tombstone_target_id)
 
@@ -1029,6 +1070,27 @@ def _apply_operation(
             )
         )
         return MaintenancePatchOperationApplyResult(operation_id=operation.operation_id, kind=operation.kind, status="applied", entity_id=edge_id)
+    if operation.kind == MaintenanceOperationKind.REDIRECT_NODE:
+        target_id = str(operation.redirect_target_id)
+        replacement_id = str(operation.node_id or "")
+        if not target_id or not replacement_id:
+            return MaintenancePatchOperationApplyResult(
+                operation_id=operation.operation_id,
+                kind=operation.kind,
+                status="failed",
+                message="REDIRECT_NODE requires target and replacement node ids",
+            )
+        if _is_tombstoned(engine, "node", target_id):
+            return MaintenancePatchOperationApplyResult(operation_id=operation.operation_id, kind=operation.kind, status="skipped", entity_id=target_id)
+        ok = bool(
+            engine.redirect_node(
+                target_id,
+                replacement_id,
+                reason=operation.reason or patch.rationale or patch.intent.value,
+                deleted_by=operation.provenance.maintenance_run_id if operation.provenance else None,
+            )
+        )
+        return MaintenancePatchOperationApplyResult(operation_id=operation.operation_id, kind=operation.kind, status="applied" if ok else "failed", entity_id=target_id)
     if operation.kind == MaintenanceOperationKind.TOMBSTONE_NODE:
         target_id = str(operation.tombstone_target_id)
         if _is_tombstoned(engine, "node", target_id):

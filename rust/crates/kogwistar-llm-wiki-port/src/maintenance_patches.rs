@@ -9,6 +9,7 @@ use crate::maintenance_status::MaintenanceIntent;
 pub enum MaintenanceOperationKind {
     AddNode,
     AddEdge,
+    RedirectNode,
     TombstoneNode,
     TombstoneEdge,
     RequestReview,
@@ -21,6 +22,7 @@ impl MaintenanceOperationKind {
         match self {
             Self::AddNode => "ADD_NODE",
             Self::AddEdge => "ADD_EDGE",
+            Self::RedirectNode => "REDIRECT_NODE",
             Self::TombstoneNode => "TOMBSTONE_NODE",
             Self::TombstoneEdge => "TOMBSTONE_EDGE",
             Self::RequestReview => "REQUEST_REVIEW",
@@ -135,6 +137,11 @@ impl MaintenancePatchOperation {
                     errors.push("ADD_EDGE requires relation".to_owned());
                 }
             }
+            MaintenanceOperationKind::RedirectNode => {
+                if self.target_id.is_none() && self.node_id.is_none() {
+                    errors.push("REDIRECT_NODE requires target_id or node_id".to_owned());
+                }
+            }
             MaintenanceOperationKind::TombstoneNode => {
                 if self.target_id.is_none() && self.node_id.is_none() {
                     errors.push("TOMBSTONE_NODE requires target_id or node_id".to_owned());
@@ -205,6 +212,16 @@ impl MaintenancePatchOperation {
                 self.target_id.as_deref().or(self.edge_id.as_deref())
             }
             _ => None,
+        }
+    }
+
+    /// Mirror Python .
+    #[must_use]
+    pub fn redirect_target_id(&self) -> Option<&str> {
+        if self.kind == MaintenanceOperationKind::RedirectNode {
+            self.target_id.as_deref().or(self.node_id.as_deref())
+        } else {
+            None
         }
     }
 }
@@ -307,6 +324,7 @@ pub fn validate_maintenance_patch(
             operation.kind,
             MaintenanceOperationKind::AddNode
                 | MaintenanceOperationKind::AddEdge
+                | MaintenanceOperationKind::RedirectNode
                 | MaintenanceOperationKind::TombstoneNode
                 | MaintenanceOperationKind::TombstoneEdge
         ) && operation.provenance.is_none()

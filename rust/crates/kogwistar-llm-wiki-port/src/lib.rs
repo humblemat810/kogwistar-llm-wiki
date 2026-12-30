@@ -67,6 +67,7 @@ pub mod mcp_server;
 pub mod models;
 pub mod multimodal_projection;
 pub mod namespace_acl;
+pub mod node_history;
 pub mod observation_critic;
 pub mod observation_evidence;
 pub mod otel;

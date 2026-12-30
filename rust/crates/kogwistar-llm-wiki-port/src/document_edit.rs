@@ -416,6 +416,9 @@ pub struct DocumentEditRequest {
     pub description: Option<String>,
     pub confidence: Option<f64>,
     pub evidence_node_ids: Vec<String>,
+    pub target_node_id: Option<String>,
+    pub replacement_node_id: Option<String>,
+    pub reason: Option<String>,
 }
 
 /// Mirror Python `_document_group_id`: derive an append-only logical group ID.
@@ -452,6 +455,19 @@ fn next_page_edge_id(workspace_id: &str, source_node_id: &str, target_node_id: &
         &[workspace_id, source_node_id, target_node_id],
     );
     format!("ws:{workspace_id}:edge:next_page:{key}")
+}
+
+/// Mirror Python compacted-into edge ID helper for redirect lineage.
+pub fn compacted_into_edge_id(
+    workspace_id: &str,
+    source_node_id: &str,
+    target_node_id: &str,
+) -> String {
+    let key = stable_id(
+        "compaction_lineage",
+        &[workspace_id, source_node_id, target_node_id],
+    );
+    format!("ws:{workspace_id}:edge:compacted_into:{key}")
 }
 
 /// Resolves and validates workspace ontology for document edits (mirrors
@@ -538,12 +554,15 @@ impl DocumentEditResolver {
             "assert_contradiction",
             "assert_supports",
         ];
+        let lifecycle_operations = ["redirect_node", "tombstone_node"];
         let known_operations = [
             "mark_same_document",
             "link_next_page",
             "group_pages",
             "split_document",
             "recluster",
+            "redirect_node",
+            "tombstone_node",
         ];
         if !known_operations.contains(&request.operation.as_str())
             && !topology_operations.contains(&request.operation.as_str())
@@ -558,7 +577,10 @@ impl DocumentEditResolver {
         }
 
         let is_topology = topology_operations.contains(&request.operation.as_str());
-        if !is_topology && request.page_node_ids.is_empty() {
+        if !is_topology
+            && !lifecycle_operations.contains(&request.operation.as_str())
+            && request.page_node_ids.is_empty()
+        {
             errors.push("empty_page_node_ids".to_owned());
             return EditValidationResult {
                 valid: false,
@@ -647,6 +669,48 @@ impl DocumentEditResolver {
                     request.source_cluster_id.as_deref(),
                 )),
             },
+            "redirect_node" => {
+                let target = request.target_node_id.as_deref().unwrap_or_default();
+                let replacement = request.replacement_node_id.as_deref().unwrap_or_default();
+                if target.is_empty() {
+                    errors.push("target_node_id_required_for_redirect".to_owned());
+                }
+                if replacement.is_empty() {
+                    errors.push("replacement_node_id_required_for_redirect".to_owned());
+                }
+                if !target.is_empty() && target == replacement {
+                    errors.push("replacement_node_id_must_differ".to_owned());
+                }
+                if errors.is_empty() {
+                    mutations.push(json!({
+                        "operation": "add_edge",
+                        "relation": "compacted_into",
+                        "source_id": target,
+                        "target_id": replacement,
+                        "source_role": "src",
+                        "target_role": "tgt",
+                        "edge_id": compacted_into_edge_id(&request.workspace_id, target, replacement),
+                    }));
+                    mutations.push(json!({
+                        "operation": "redirect_node",
+                        "target_node_id": target,
+                        "replacement_node_id": replacement,
+                        "reason": request.reason,
+                    }));
+                }
+            }
+            "tombstone_node" => {
+                let target = request.target_node_id.as_deref().unwrap_or_default();
+                if target.is_empty() {
+                    errors.push("target_node_id_required_for_tombstone".to_owned());
+                } else {
+                    mutations.push(json!({
+                        "operation": "tombstone_node",
+                        "target_node_id": target,
+                        "reason": request.reason,
+                    }));
+                }
+            }
             _ => {
                 let (topology_errors, topology_mutations) = self.validate_topology_edit(request);
                 errors.extend(topology_errors);
@@ -1316,6 +1380,9 @@ pub fn compute_document_edit_digest(
     version: i64,
     topic_node_id: Option<&str>,
     claim_node_id: Option<&str>,
+    target_node_id: Option<&str>,
+    replacement_node_id: Option<&str>,
+    reason: Option<&str>,
 ) -> String {
     let mut payload = Map::new();
     payload.insert("version".to_owned(), json!(version));
@@ -1344,6 +1411,15 @@ pub fn compute_document_edit_digest(
     if let Some(value) = claim_node_id {
         payload.insert("claim_node_id".to_owned(), json!(value));
     }
+    if let Some(value) = target_node_id {
+        payload.insert("target_node_id".to_owned(), json!(value));
+    }
+    if let Some(value) = replacement_node_id {
+        payload.insert("replacement_node_id".to_owned(), json!(value));
+    }
+    if let Some(value) = reason {
+        payload.insert("reason".to_owned(), json!(value));
+    }
     // serde_json::Map is a BTreeMap (sorted keys); to_string is compact with
     // raw UTF-8, matching Python json.dumps(sort_keys=True,
     // separators=(",", ":"), ensure_ascii=False).
@@ -1365,6 +1441,9 @@ pub struct DocumentEditProposal {
     pub proposed_mutations: Vec<Value>,
     pub digest: String,
     pub updated_at_ms: i64,
+    pub target_node_id: Option<String>,
+    pub replacement_node_id: Option<String>,
+    pub reason: Option<String>,
 }
 
 impl DocumentEditProposal {
@@ -1381,6 +1460,9 @@ impl DocumentEditProposal {
             "proposed_mutations": self.proposed_mutations,
             "digest": self.digest,
             "updated_at_ms": self.updated_at_ms,
+            "target_node_id": self.target_node_id,
+            "replacement_node_id": self.replacement_node_id,
+            "reason": self.reason,
         })
     }
 
@@ -1430,6 +1512,18 @@ impl DocumentEditProposal {
                 .unwrap_or_default(),
             digest: object.get("digest")?.as_str()?.to_owned(),
             updated_at_ms: object.get("updated_at_ms")?.as_i64()?,
+            target_node_id: object
+                .get("target_node_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            replacement_node_id: object
+                .get("replacement_node_id")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            reason: object
+                .get("reason")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
         })
     }
 }
@@ -1562,6 +1656,9 @@ pub fn parse_document_edit_request(arguments: &Value, workspace_id: &str) -> Doc
     request.claim_node_id = non_empty_str(arguments, "claim_node_id");
     request.claim_type = non_empty_str(arguments, "claim_type");
     request.description = non_empty_str(arguments, "description");
+    request.target_node_id = non_empty_str(arguments, "target_node_id");
+    request.replacement_node_id = non_empty_str(arguments, "replacement_node_id");
+    request.reason = non_empty_str(arguments, "reason");
     if let Some(page_node_ids) = arguments.get("page_node_ids").and_then(Value::as_array) {
         request.page_node_ids = page_node_ids
             .iter()
@@ -2336,6 +2433,9 @@ mod tests {
             1,
             None,
             None,
+            None,
+            None,
+            None,
         );
         assert!(baseline.starts_with("sha256:"));
         let unchanged = compute_document_edit_digest(
@@ -2345,6 +2445,9 @@ mod tests {
             &["n1".to_owned()],
             Some("c-1"),
             1,
+            None,
+            None,
+            None,
             None,
             None,
         );
@@ -2362,6 +2465,9 @@ mod tests {
             &["n1".to_owned()],
             Some("c-1"),
             1,
+            None,
+            None,
+            None,
             None,
             None,
         );
@@ -2386,6 +2492,9 @@ mod tests {
             proposed_mutations: Vec::new(),
             digest: "sha256:abc".to_owned(),
             updated_at_ms: 1,
+            target_node_id: None,
+            replacement_node_id: None,
+            reason: None,
         };
         store.write(&proposal).expect("write");
         let read_back = store.read("ws-test").expect("read");

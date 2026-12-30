@@ -1,5 +1,5 @@
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use crate::configuration::identity::LlmWikiIdentity;
 
@@ -406,18 +406,52 @@ pub fn tool_specs() -> Result<Vec<McpToolSpec>, serde_json::Error> {
         include_str!("mcp_tool_specs_2.json"),
         include_str!("mcp_tool_specs_3.json"),
         include_str!("mcp_tool_specs_4.json"),
+        include_str!("mcp_tool_specs_5.json"),
     ];
     let mut specs = Vec::new();
+    let mut personal_write_specs = Vec::new();
     for raw_spec in raw_specs {
         let tuples = serde_json::from_str::<Vec<(String, String, Value)>>(raw_spec)?;
-        specs.extend(tuples);
+        for (name, description, input_schema) in tuples {
+            let spec = McpToolSpec {
+                name,
+                description,
+                input_schema,
+            };
+            if spec.name == "personal_write" {
+                personal_write_specs.push(spec);
+            } else {
+                specs.push(spec);
+            }
+        }
     }
-    Ok(specs
-        .into_iter()
-        .map(|(name, description, input_schema)| McpToolSpec {
-            name,
-            description,
-            input_schema,
-        })
-        .collect())
+    let mut specs = ensure_document_edit_lifecycle_schema(specs);
+    specs.extend(personal_write_specs);
+    Ok(specs)
+}
+
+/// The bundled document_edit schema predates lifecycle edits.
+/// Extend it here so the Rust schema mirrors the Python MCP server.
+fn ensure_document_edit_lifecycle_schema(mut specs: Vec<McpToolSpec>) -> Vec<McpToolSpec> {
+    if let Some(spec) = specs.iter_mut().find(|spec| spec.name == "document_edit") {
+        if let Some(properties) = spec
+            .input_schema
+            .get_mut("properties")
+            .and_then(Value::as_object_mut)
+        {
+            properties.insert(
+                "target_node_id".to_owned(),
+                json!({"anyOf":[{"type":"string"},{"type":"null"}],"default":null}),
+            );
+            properties.insert(
+                "replacement_node_id".to_owned(),
+                json!({"anyOf":[{"type":"string"},{"type":"null"}],"default":null}),
+            );
+            properties.insert(
+                "reason".to_owned(),
+                json!({"anyOf":[{"type":"string"},{"type":"null"}],"default":null}),
+            );
+        }
+    }
+    specs
 }

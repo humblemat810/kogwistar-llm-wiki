@@ -391,6 +391,21 @@ def _next_page_edge_id(workspace_id: str, source_node_id: str, target_node_id: s
     return f"ws:{workspace_id}:edge:next_page:{UUID(str(key))}"
 
 
+def _compacted_into_edge_id(
+    workspace_id: str,
+    source_node_id: str,
+    target_node_id: str,
+) -> str:
+    """Return the frozen redirect-lineage edge id shared with Rust parity."""
+    key = stable_id(
+        "compaction_lineage",
+        workspace_id,
+        source_node_id,
+        target_node_id,
+    )
+    return f"ws:{workspace_id}:edge:compacted_into:{UUID(str(key))}"
+
+
 def _document_group_mutations(
     *,
     workspace_id: str,
@@ -559,6 +574,9 @@ class OntologyResolver:
         description: str | None = None,
         confidence: float | None = None,
         evidence_node_ids: tuple[str, ...] = (),
+        target_node_id: str | None = None,
+        replacement_node_id: str | None = None,
+        reason: str | None = None,
     ) -> EditValidationResult:
         """Validate a document_edit proposal against the ontology.
 
@@ -590,12 +608,15 @@ class OntologyResolver:
             "group_pages",
             "split_document",
             "recluster",
+            "redirect_node",
+            "tombstone_node",
             *topology_operations,
         }:
             errors.append(f"unknown_operation:{operation}")
             return EditValidationResult(valid=False, errors=tuple(errors))
 
-        if operation not in topology_operations and not page_node_ids:
+        lifecycle_operations = {"redirect_node", "tombstone_node"}
+        if operation not in topology_operations and operation not in lifecycle_operations and not page_node_ids:
             errors.append("empty_page_node_ids")
             return EditValidationResult(valid=False, errors=tuple(errors))
 
@@ -713,6 +734,50 @@ class OntologyResolver:
                 confidence=confidence,
                 evidence_node_ids=evidence_node_ids,
             )
+
+        elif operation == "redirect_node":
+            if not target_node_id:
+                errors.append("target_node_id_required_for_redirect")
+            if not replacement_node_id:
+                errors.append("replacement_node_id_required_for_redirect")
+            if target_node_id == replacement_node_id and target_node_id is not None:
+                errors.append("replacement_node_id_must_differ")
+            if not errors:
+                mutations.append(
+                    {
+                        "operation": "add_edge",
+                        "relation": "compacted_into",
+                        "source_id": target_node_id,
+                        "target_id": replacement_node_id,
+                        "source_role": "src",
+                        "target_role": "tgt",
+                        "edge_id": _compacted_into_edge_id(
+                            workspace_id,
+                            target_node_id,
+                            replacement_node_id,
+                        ),
+                    }
+                )
+                mutations.append(
+                    {
+                        "operation": "redirect_node",
+                        "target_node_id": target_node_id,
+                        "replacement_node_id": replacement_node_id,
+                        "reason": reason,
+                    }
+                )
+
+        elif operation == "tombstone_node":
+            if not target_node_id:
+                errors.append("target_node_id_required_for_tombstone")
+            else:
+                mutations.append(
+                    {
+                        "operation": "tombstone_node",
+                        "target_node_id": target_node_id,
+                        "reason": reason,
+                    }
+                )
 
         if errors:
             return EditValidationResult(valid=False, errors=tuple(errors))
