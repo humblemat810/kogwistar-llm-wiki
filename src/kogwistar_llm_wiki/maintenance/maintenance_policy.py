@@ -8,6 +8,7 @@ MAINTENANCE_OBSERVATION_WORKFLOW_ID = "maintenance.observation.v1"
 CROSSLINK_GROUP_WORKFLOW_ID = "maintenance.crosslink_group.v1"
 MULTIMODAL_RETRIEVAL_WORKFLOW_ID = "retrieval.multimodal_sidecar.v1"
 COMPACTION_WORKFLOW_ID = "maintenance.compaction.v1"
+ORCHESTRATOR_WORKFLOW_ID = "maintenance.orchestrator_triage.v1"
 CROSSLINK_GROUP_KINDS = {
     "document_propose_crosslinks",
     "document_validate_crosslinks",
@@ -16,6 +17,9 @@ CROSSLINK_GROUP_KINDS = {
 }
 COMPACTION_MAINTENANCE_KINDS = {
     "knowledge_compaction",
+}
+ORCHESTRATOR_MAINTENANCE_KINDS = {
+    "document_orchestrator_triage",
 }
 DIRECT_MAINTENANCE_KINDS = {"entity_disambiguation_scan"}
 
@@ -65,6 +69,8 @@ def workflow_id_for_maintenance_kind(maintenance_kind: str | None) -> str:
         return CROSSLINK_GROUP_WORKFLOW_ID
     if normalized in COMPACTION_MAINTENANCE_KINDS:
         return COMPACTION_WORKFLOW_ID
+    if normalized in ORCHESTRATOR_MAINTENANCE_KINDS:
+        return ORCHESTRATOR_WORKFLOW_ID
     if normalized in DIRECT_MAINTENANCE_KINDS:
         raise ValueError(f"{normalized!r} is a direct maintenance operation, not a workflow")
     if normalized == "review_maintenance_subject":

@@ -40,6 +40,15 @@ COMPACTION_MAX_CLUSTERS_PER_CYCLE_ENV = "LLM_WIKI_MAINTENANCE_COMPACTION_MAX_CLU
 COMPACTION_SUPERSEDE_MODE_ENV = "LLM_WIKI_MAINTENANCE_COMPACTION_SUPERSEDE_MODE"
 BACKGROUND_RECENT_INTEREST_COUNT_ENV = "LLM_WIKI_MAINTENANCE_BACKGROUND_RECENT_INTEREST_COUNT"
 BACKGROUND_EXPLORATION_COUNT_ENV = "LLM_WIKI_MAINTENANCE_BACKGROUND_EXPLORATION_COUNT"
+ORCHESTRATOR_ENABLED_ENV = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_ENABLED"
+ORCHESTRATOR_INTERVAL_SECONDS_ENV = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_INTERVAL_SECONDS"
+ORCHESTRATOR_MAX_TASKS_PER_CYCLE_ENV = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_MAX_TASKS_PER_CYCLE"
+ORCHESTRATOR_MIN_PARSE_COVERAGE_ENV = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_MIN_PARSE_COVERAGE"
+ORCHESTRATOR_RETRIEVAL_LIMIT_ENV = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_RETRIEVAL_LIMIT"
+ORCHESTRATOR_RECENT_CHANGE_LIMIT_ENV = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_RECENT_CHANGE_LIMIT"
+ORCHESTRATOR_MAX_LLM_CALLS_PER_TASK_ENV = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_MAX_LLM_CALLS_PER_TASK"
+ORCHESTRATOR_TASK_TIME_LIMIT_SECONDS_ENV = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_TASK_TIME_LIMIT_SECONDS"
+ORCHESTRATOR_OPLOG_PATH_ENV = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_OPLOG_PATH"
 
 COMPACTION_SUPERSEDE_MODES = ("supersede", "tombstone")
 
@@ -179,6 +188,17 @@ class MaintenanceControlState:
     # The 6/6 defaults preserve the historical fixed split.
     background_recent_interest_count: int = 6
     background_exploration_count: int = 6
+    # Orchestrator triage knobs (ADR: doc/adr_maintenance_orchestrator_triage.md).
+    # Off by default; every knob is hot-reloadable through control.json.
+    orchestrator_enabled: bool = False
+    orchestrator_interval_seconds: float = 900.0
+    orchestrator_max_tasks_per_cycle: int = 5
+    orchestrator_min_parse_coverage: float = 0.6
+    orchestrator_retrieval_limit: int = 50
+    orchestrator_recent_change_limit: int = 200
+    orchestrator_max_llm_calls_per_task: int = 8
+    orchestrator_task_time_limit_seconds: float = 600.0
+    orchestrator_oplog_path: str | None = None
     # Live-adjustable daemon cadence overrides. ``None`` keeps the value
     # supplied to the daemon constructor.
     poll_interval_seconds: float | None = None
@@ -283,6 +303,76 @@ class MaintenanceControlState:
                 minimum=1,
                 maximum=50,
             ),
+            orchestrator_enabled=_bool_value(
+                raw.get("orchestrator_enabled"),
+                default=_configured_bool(ORCHESTRATOR_ENABLED_ENV, False),
+            ),
+            orchestrator_interval_seconds=_positive_float_value(
+                raw.get(
+                    "orchestrator_interval_seconds",
+                    _configured_float(ORCHESTRATOR_INTERVAL_SECONDS_ENV, 900.0),
+                ),
+                name="orchestrator_interval_seconds",
+            ),
+            orchestrator_max_tasks_per_cycle=_bounded_int(
+                raw.get(
+                    "orchestrator_max_tasks_per_cycle",
+                    _configured_int(ORCHESTRATOR_MAX_TASKS_PER_CYCLE_ENV, 5),
+                ),
+                name="orchestrator_max_tasks_per_cycle",
+                minimum=1,
+                maximum=50,
+            ),
+            orchestrator_min_parse_coverage=_bounded_float(
+                raw.get(
+                    "orchestrator_min_parse_coverage",
+                    _configured_float(ORCHESTRATOR_MIN_PARSE_COVERAGE_ENV, 0.6),
+                ),
+                name="orchestrator_min_parse_coverage",
+                minimum=0.0,
+                maximum=1.0,
+            ),
+            orchestrator_retrieval_limit=_bounded_int(
+                raw.get(
+                    "orchestrator_retrieval_limit",
+                    _configured_int(ORCHESTRATOR_RETRIEVAL_LIMIT_ENV, 50),
+                ),
+                name="orchestrator_retrieval_limit",
+                minimum=1,
+                maximum=500,
+            ),
+            orchestrator_recent_change_limit=_bounded_int(
+                raw.get(
+                    "orchestrator_recent_change_limit",
+                    _configured_int(ORCHESTRATOR_RECENT_CHANGE_LIMIT_ENV, 200),
+                ),
+                name="orchestrator_recent_change_limit",
+                minimum=1,
+                maximum=2000,
+            ),
+            orchestrator_max_llm_calls_per_task=_bounded_int(
+                raw.get(
+                    "orchestrator_max_llm_calls_per_task",
+                    _configured_int(ORCHESTRATOR_MAX_LLM_CALLS_PER_TASK_ENV, 8),
+                ),
+                name="orchestrator_max_llm_calls_per_task",
+                minimum=1,
+                maximum=100,
+            ),
+            orchestrator_task_time_limit_seconds=_positive_float_value(
+                raw.get(
+                    "orchestrator_task_time_limit_seconds",
+                    _configured_float(ORCHESTRATOR_TASK_TIME_LIMIT_SECONDS_ENV, 600.0),
+                ),
+                name="orchestrator_task_time_limit_seconds",
+            ),
+            orchestrator_oplog_path=(
+                str(raw["orchestrator_oplog_path"]).strip()
+                if raw.get("orchestrator_oplog_path")
+                else (
+                    _configured_str(ORCHESTRATOR_OPLOG_PATH_ENV, "").strip() or None
+                )
+            ),
             poll_interval_seconds=(
                 _positive_float_value(
                     raw["poll_interval_seconds"],
@@ -378,6 +468,15 @@ class MaintenanceControl:
         compaction_supersede_mode: object = None,
         background_recent_interest_count: object = None,
         background_exploration_count: object = None,
+        orchestrator_enabled: object = None,
+        orchestrator_interval_seconds: object = None,
+        orchestrator_max_tasks_per_cycle: object = None,
+        orchestrator_min_parse_coverage: object = None,
+        orchestrator_retrieval_limit: object = None,
+        orchestrator_recent_change_limit: object = None,
+        orchestrator_max_llm_calls_per_task: object = None,
+        orchestrator_task_time_limit_seconds: object = None,
+        orchestrator_oplog_path: object = None,
         poll_interval_seconds: object = None,
         background_interval_seconds: object = None,
         enabled: object = None,
@@ -452,6 +551,58 @@ class MaintenanceControl:
                     name="background_exploration_count",
                     minimum=1,
                     maximum=50,
+                )
+            if orchestrator_enabled is not None:
+                values["orchestrator_enabled"] = _bool_value(
+                    orchestrator_enabled, default=current.orchestrator_enabled
+                )
+            if orchestrator_interval_seconds is not None:
+                values["orchestrator_interval_seconds"] = _positive_float_value(
+                    orchestrator_interval_seconds, name="orchestrator_interval_seconds"
+                )
+            if orchestrator_max_tasks_per_cycle is not None:
+                values["orchestrator_max_tasks_per_cycle"] = _bounded_int(
+                    orchestrator_max_tasks_per_cycle,
+                    name="orchestrator_max_tasks_per_cycle",
+                    minimum=1,
+                    maximum=50,
+                )
+            if orchestrator_min_parse_coverage is not None:
+                values["orchestrator_min_parse_coverage"] = _bounded_float(
+                    orchestrator_min_parse_coverage,
+                    name="orchestrator_min_parse_coverage",
+                    minimum=0.0,
+                    maximum=1.0,
+                )
+            if orchestrator_retrieval_limit is not None:
+                values["orchestrator_retrieval_limit"] = _bounded_int(
+                    orchestrator_retrieval_limit,
+                    name="orchestrator_retrieval_limit",
+                    minimum=1,
+                    maximum=500,
+                )
+            if orchestrator_recent_change_limit is not None:
+                values["orchestrator_recent_change_limit"] = _bounded_int(
+                    orchestrator_recent_change_limit,
+                    name="orchestrator_recent_change_limit",
+                    minimum=1,
+                    maximum=2000,
+                )
+            if orchestrator_max_llm_calls_per_task is not None:
+                values["orchestrator_max_llm_calls_per_task"] = _bounded_int(
+                    orchestrator_max_llm_calls_per_task,
+                    name="orchestrator_max_llm_calls_per_task",
+                    minimum=1,
+                    maximum=100,
+                )
+            if orchestrator_task_time_limit_seconds is not None:
+                values["orchestrator_task_time_limit_seconds"] = _positive_float_value(
+                    orchestrator_task_time_limit_seconds,
+                    name="orchestrator_task_time_limit_seconds",
+                )
+            if orchestrator_oplog_path is not None:
+                values["orchestrator_oplog_path"] = (
+                    str(orchestrator_oplog_path).strip() or None
                 )
             if poll_interval_seconds is not None:
                 values["poll_interval_seconds"] = _positive_float_value(
@@ -565,6 +716,15 @@ class MaintenanceControl:
             compaction_supersede_mode=request.get("compaction_supersede_mode"),
             background_recent_interest_count=request.get("background_recent_interest_count"),
             background_exploration_count=request.get("background_exploration_count"),
+            orchestrator_enabled=request.get("orchestrator_enabled"),
+            orchestrator_interval_seconds=request.get("orchestrator_interval_seconds"),
+            orchestrator_max_tasks_per_cycle=request.get("orchestrator_max_tasks_per_cycle"),
+            orchestrator_min_parse_coverage=request.get("orchestrator_min_parse_coverage"),
+            orchestrator_retrieval_limit=request.get("orchestrator_retrieval_limit"),
+            orchestrator_recent_change_limit=request.get("orchestrator_recent_change_limit"),
+            orchestrator_max_llm_calls_per_task=request.get("orchestrator_max_llm_calls_per_task"),
+            orchestrator_task_time_limit_seconds=request.get("orchestrator_task_time_limit_seconds"),
+            orchestrator_oplog_path=request.get("orchestrator_oplog_path"),
             poll_interval_seconds=request.get("poll_interval_seconds"),
             background_interval_seconds=request.get("background_interval_seconds"),
             enabled=request.get("enabled"),
@@ -615,6 +775,15 @@ def send_control_command(data_dir: str | os.PathLike[str], **command: object) ->
             compaction_supersede_mode=payload.get("compaction_supersede_mode"),
             background_recent_interest_count=payload.get("background_recent_interest_count"),
             background_exploration_count=payload.get("background_exploration_count"),
+            orchestrator_enabled=payload.get("orchestrator_enabled"),
+            orchestrator_interval_seconds=payload.get("orchestrator_interval_seconds"),
+            orchestrator_max_tasks_per_cycle=payload.get("orchestrator_max_tasks_per_cycle"),
+            orchestrator_min_parse_coverage=payload.get("orchestrator_min_parse_coverage"),
+            orchestrator_retrieval_limit=payload.get("orchestrator_retrieval_limit"),
+            orchestrator_recent_change_limit=payload.get("orchestrator_recent_change_limit"),
+            orchestrator_max_llm_calls_per_task=payload.get("orchestrator_max_llm_calls_per_task"),
+            orchestrator_task_time_limit_seconds=payload.get("orchestrator_task_time_limit_seconds"),
+            orchestrator_oplog_path=payload.get("orchestrator_oplog_path"),
             poll_interval_seconds=payload.get("poll_interval_seconds"),
             background_interval_seconds=payload.get("background_interval_seconds"),
             enabled=payload.get("enabled"),

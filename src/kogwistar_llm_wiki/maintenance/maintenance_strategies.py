@@ -21,6 +21,7 @@ from .maintenance_policy import (
     GRAPH_PATCH_APPLY_KINDS,
     GRAPH_PATCH_PROPOSAL_KINDS,
     COMPACTION_MAINTENANCE_KINDS,
+    ORCHESTRATOR_MAINTENANCE_KINDS,
     is_execution_wisdom_kind,
     normalize_maintenance_kind,
 )
@@ -204,6 +205,8 @@ class MaintenanceWorkerLike(Protocol):
 
     def _handle_compaction_maintenance_strategy(self, ctx: MaintenanceJobExecutionContext) -> None: ...
 
+    def _handle_orchestrator_triage(self, ctx: MaintenanceJobExecutionContext) -> None: ...
+
     def _handle_document_parse_strategy(self, ctx: MaintenanceJobExecutionContext) -> None: ...
 
     def _handle_document_expand_parse_children_strategy(
@@ -346,6 +349,16 @@ class CompactionMaintenanceStrategy:
         worker._handle_compaction_maintenance_strategy(ctx)
 
 
+class OrchestratorTriageMaintenanceStrategy:
+    name = "orchestrator_triage"
+
+    def can_handle(self, maintenance_kind: str) -> bool:
+        return normalize_maintenance_kind(maintenance_kind) in ORCHESTRATOR_MAINTENANCE_KINDS
+
+    def handle(self, worker: MaintenanceWorkerLike, ctx: MaintenanceJobExecutionContext) -> None:
+        worker._handle_orchestrator_triage(ctx)
+
+
 class RuntimeWorkflowMaintenanceStrategy:
     name = "runtime_workflow"
 
@@ -388,6 +401,7 @@ def build_default_maintenance_strategy_registry() -> MaintenanceStrategyRegistry
             ContactDisambiguationScanStrategy(),
             CrosslinkMaintenanceStrategy(),
             CompactionMaintenanceStrategy(),
+            OrchestratorTriageMaintenanceStrategy(),
             DocumentParseMaintenanceStrategy(),
             DocumentExpandParseChildrenMaintenanceStrategy(),
             GraphPatchProposalMaintenanceStrategy(),

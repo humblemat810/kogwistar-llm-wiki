@@ -7,6 +7,7 @@ import os
 import time
 import threading
 import uuid
+import json
 from pathlib import Path
 from collections.abc import Mapping
 from typing import Protocol
@@ -115,6 +116,9 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
         self._cycle_number = _state_int(self._background_state.get("cycle_number"))
         self._recent_background_ids = _state_strings(
             self._background_state.get("recent_candidate_ids")
+        )
+        self._last_orchestrator_cycle_at_ms = _state_int(
+            self._background_state.get("last_orchestrator_cycle_at_ms")
         )
         self._budget_state_path = (
             Path(data_dir) / "maintenance" / "budget_state.json" if data_dir else None
@@ -311,6 +315,101 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
         )
         return job_id
 
+    def _persist_orchestrator_cycle_state(self, now_ms: int) -> None:
+        """Merge the orchestrator cadence marker into the shared background state."""
+
+        path = self._background_state_path
+        if path is None:
+            return
+        payload: dict[str, object] = {}
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                payload = loaded
+        except (OSError, json.JSONDecodeError):
+            payload = {}
+        payload["last_orchestrator_cycle_at_ms"] = int(now_ms)
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            temporary = path.with_suffix(".tmp")
+            temporary.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
+            temporary.replace(path)
+        except OSError as exc:
+            logger.warning("Orchestrator cycle state persist degraded: %s", exc)
+        self._background_state = payload
+
+    def _maybe_enqueue_orchestrator_cycle(
+        self, state: MaintenanceControlState
+    ) -> str | None:
+        """Enqueue one bounded orchestrator triage job when the knob is on.
+
+        Detection is read-only: the worker strategy performs the actual
+        inspection and decides which child jobs to issue. Returns the enqueued
+        job id, or ``None`` when the orchestrator is disabled, a triage job is
+        already queued or running, or the interval has not elapsed.
+        """
+
+        if not state.orchestrator_enabled:
+            return None
+        now_ms = int(time.time() * 1000)
+        last_cycle_at_ms = int(getattr(self, "_last_orchestrator_cycle_at_ms", 0) or 0)
+        if last_cycle_at_ms and now_ms - last_cycle_at_ms < state.orchestrator_interval_seconds * 1000:
+            return None
+        ns = WorkspaceNamespaces(self.workspace_id)
+        jobs = self.engines.conversation.jobs
+        queued = [
+            *jobs.list(namespace=ns.maintenance_jobs, status="PENDING", limit=50),
+            *jobs.list(namespace=ns.maintenance_jobs, status="DOING", limit=50),
+        ]
+        if any(
+            isinstance(getattr(job, "payload", None), Mapping)
+            and str((job.payload or {}).get("maintenance_kind") or "")
+            == "document_orchestrator_triage"
+            for job in queued
+        ):
+            return None
+        job_id = str(
+            stable_id(
+                "orchestrator_triage_job",
+                self.workspace_id,
+                str(now_ms),
+            )
+        )
+        payload: dict[str, object] = {
+            "workspace_id": self.workspace_id,
+            "maintenance_kind": "document_orchestrator_triage",
+            "mode": "background",
+            "maintenance_origin": "background",
+            "orchestrator": {
+                "max_tasks_per_cycle": int(state.orchestrator_max_tasks_per_cycle),
+                "min_parse_coverage": float(state.orchestrator_min_parse_coverage),
+                "retrieval_limit": int(state.orchestrator_retrieval_limit),
+                "recent_change_limit": int(state.orchestrator_recent_change_limit),
+                "oplog_path": state.orchestrator_oplog_path,
+                "max_llm_calls_per_task": int(state.orchestrator_max_llm_calls_per_task),
+                "task_time_limit_seconds": float(state.orchestrator_task_time_limit_seconds),
+            },
+            "budgets": {"max_steps": 1, "max_llm_calls": 0},
+        }
+        jobs.require_available(enqueue=True)
+        jobs.enqueue(
+            job_id=job_id,
+            namespace=ns.maintenance_jobs,
+            entity_kind="maintenance_job",
+            entity_id=job_id,
+            job_kind="maintenance_job:document_orchestrator_triage",
+            payload=payload,
+            max_retries=1,
+        )
+        self._persist_orchestrator_cycle_state(now_ms)
+        self._last_orchestrator_cycle_at_ms = now_ms
+        self._worker._emit_trace(
+            "maintenance_orchestrator_cycle_scheduled",
+            workspace_id=self.workspace_id,
+            job_id=job_id,
+        )
+        return job_id
+
     def run(self) -> None:
         """Block and poll until ``stop()`` is called."""
         logger.info(
@@ -339,6 +438,8 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
                     self._schedule_background_cycle(self.control_state)
                 if self.control_state.compaction_enabled:
                     self._maybe_enqueue_compaction_cycle(self.control_state)
+                if self.control_state.orchestrator_enabled:
+                    self._maybe_enqueue_orchestrator_cycle(self.control_state)
                 self._apply_control_to_worker()
                 if self.control_state.request_enabled or self.control_state.background_enabled:
                     selected_profile = self._select_profile_level(self.control_state)

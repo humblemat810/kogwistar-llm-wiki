@@ -59,6 +59,7 @@ from .maintenance.worker_contacts import ContactDisambiguationWorkerMixin
 from .maintenance.worker_derived import DerivedMaintenanceWorkerMixin
 from .maintenance.worker_execution import MaintenanceExecutionWorkerMixin
 from .maintenance.worker_observation import MaintenanceObservationWorkerMixin
+from .maintenance.worker_orchestrator import MaintenanceOrchestratorWorkerMixin
 from .maintenance.worker_parse import DurableParseMaintenanceWorkerMixin
 from .maintenance.worker_runtime import MaintenanceRuntimeWorkerMixin
 from .maintenance.worker_selection import MaintenanceSelectionWorkerMixin
@@ -100,6 +101,7 @@ class MaintenanceWorker(
     MaintenanceObservationWorkerMixin,
     MaintenanceExecutionWorkerMixin,
     ContactDisambiguationWorkerMixin,
+    MaintenanceOrchestratorWorkerMixin,
     DerivedMaintenanceWorkerMixin,
     MaintenanceRuntimeWorkerMixin,
     MaintenanceSelectionWorkerMixin,
