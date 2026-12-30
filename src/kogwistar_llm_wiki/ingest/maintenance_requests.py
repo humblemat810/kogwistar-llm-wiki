@@ -15,6 +15,7 @@ from kogwistar.policy import PromotionDecision
 from kogwistar.provenance import EvidencePackDigest, evidence_pack_digest_hash
 
 from ..configuration.identity import durable_claims_snapshot
+from ..configuration.workspace import GraphSpace
 from ..maintenance.maintenance_context import (
     bound_maintenance_context,
     maintenance_execution_active,
@@ -33,6 +34,7 @@ from ..parsing.parse_views import (
     parse_session_id,
     reparse_session_id,
 )
+from ..security.namespace_acl import workspace_acl_metadata
 from ..utils import _background_namespace, _temporary_namespace
 from .contracts import IngestPipelineHost, ParseSourceResult
 
@@ -710,6 +712,7 @@ class MaintenanceRequestMixin:
 
         projection_namespace = self.namespaces_for(request.workspace_id).projection_jobs
         promoted_common_metadata = {
+            **workspace_acl_metadata(request.workspace_id, GraphSpace.CURATED_KG),
             "graph_space": "curated_kg",
             "projection_visible": True,
             "promotion_candidate_id": promotion_candidate_id,

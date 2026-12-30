@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 from typing import cast
 
 import pytest
 from jose import jwt
-
+from kogwistar.acl.graph import ACLDecision
 from kogwistar.engine_core.models import (
     Edge,
     GraphExtractionWithIDs,
@@ -16,11 +17,11 @@ from kogwistar.engine_core.models import (
 
 from kogwistar_llm_wiki.agent.gateway import AgentGateway
 from kogwistar_llm_wiki.agent.mcp_server import build_agent_mcp
+from kogwistar_llm_wiki.agent.personal_write import authorize_personal_write_target
 from kogwistar_llm_wiki.agent.tool_policy import (
     END_USER_ALLOWED_TOOLS,
     authorize_tool,
 )
-from kogwistar_llm_wiki.agent.personal_write import authorize_personal_write_target
 from kogwistar_llm_wiki.configuration.identity import (
     IdentityError,
     authenticate_bearer,
@@ -31,6 +32,7 @@ from kogwistar_llm_wiki.configuration.workspace import (
     GraphSpace,
     WorkspaceNamespaces,
 )
+from kogwistar_llm_wiki.ingest.base_kg_projection import BaseKgProjectionMixin
 from kogwistar_llm_wiki.ingest.graph_persistence import GraphPersistenceMixin
 from kogwistar_llm_wiki.maintenance.maintenance_patch_apply import (
     apply_maintenance_patch_for_scope,
@@ -45,8 +47,9 @@ from kogwistar_llm_wiki.maintenance.maintenance_patches import (
 )
 from kogwistar_llm_wiki.models import IngestPipelineRequest
 from kogwistar_llm_wiki.security.namespace_acl import workspace_acl_metadata
-from kogwistar_llm_wiki.workbench.workbench_api import WorkbenchApi
+from kogwistar_llm_wiki.security.write_admission import ensure_acl_write_allowed
 from kogwistar_llm_wiki.utils import _temporary_namespace
+from kogwistar_llm_wiki.workbench.workbench_api import WorkbenchApi
 
 
 def _token(**claims: object) -> str:
@@ -570,3 +573,181 @@ def test_source_graph_extraction_stamps_editors_only_acl() -> None:
     for stamped in (*result.nodes, *result.edges):
         assert stamped.metadata["visibility"] == "group"
         assert list(stamped.metadata["shared_with_groups"]) == expected
+
+
+def _acl_test_node(node_id: str = "node-1") -> Node:
+    span = Span.from_dummy_for_conversation(node_id)
+    return Node(
+        id=node_id,
+        label="Test",
+        type="entity",
+        summary="test",
+        domain_id=None,
+        canonical_entity_id=None,
+        doc_id=None,
+        embedding=None,
+        level_from_root=None,
+        properties={},
+        mentions=[Grounding(spans=[span])],
+        metadata={},
+    )
+
+
+def test_acl_write_admission_uses_core_decision() -> None:
+    node = _acl_test_node()
+    decisions: list[ACLDecision] = []
+
+    def _decide(item: Node, **kwargs: object) -> ACLDecision:
+        assert item.id == "node-1"
+        assert kwargs == {
+            "principal_id": "alice",
+            "principal_write_groups": ["workspace:team-a:editors"],
+            "grain": "node",
+        }
+        decision = ACLDecision(visible=True, reason="public")
+        decisions.append(decision)
+        return decision
+
+    engine = cast(object, SimpleNamespace(decide_acl_write=_decide))
+    ensure_acl_write_allowed(
+        cast(object, engine),
+        node,
+        principal_id="alice",
+        principal_write_groups=["workspace:team-a:editors"],
+    )
+    assert decisions == [ACLDecision(visible=True, reason="public")]
+
+
+def test_acl_write_admission_fails_closed_on_deny() -> None:
+    node = _acl_test_node()
+    engine = cast(
+        object,
+        SimpleNamespace(
+            decide_acl_write=lambda *args, **kwargs: ACLDecision(
+                visible=False, reason="private"
+            )
+        ),
+    )
+    with pytest.raises(PermissionError, match="acl_write_denied:private"):
+        ensure_acl_write_allowed(
+            cast(object, engine),
+            node,
+            principal_id="bob",
+        )
+
+
+def test_personal_write_enforces_core_acl_admission(
+    monkeypatch: pytest.MonkeyPatch,
+    namespace_engines,
+) -> None:
+    monkeypatch.setenv("LLM_WIKI_AUTH_MODE", "kogwistar_jwt")
+    monkeypatch.setenv("JWT_SECRET", "test-secret")
+    identity = _identity(
+        role="end_user",
+        storage_ns="ws:team-a:personal:alice",
+    )
+    assert identity is not None
+    engine = namespace_engines.kg
+
+    def _deny(item: Node, **kwargs: object) -> ACLDecision:
+        return ACLDecision(visible=False, reason="private")
+
+    monkeypatch.setattr(engine, "decide_acl_write", _deny, raising=False)
+    api = SimpleNamespace(pipeline=SimpleNamespace(engines=namespace_engines))
+    gateway = AgentGateway(cast("WorkbenchApi", api))
+    with pytest.raises(PermissionError, match="acl_write_denied"):
+        gateway.personal_write(
+            {"workspace_id": "team-a", "content": "private"},
+            identity=identity,
+        )
+
+
+def test_base_kg_projection_stamps_editors_only_acl(
+    namespace_engines,
+) -> None:
+    request = IngestPipelineRequest(
+        workspace_id="team-a",
+        source_uri="https://example.test/doc.md",
+        title="Doc",
+        raw_text="hello",
+    )
+    span = Span.from_dummy_for_conversation("ws:team-a:source:node:1")
+    node = Node(
+        id="ws:team-a:source:node:1",
+        label="One",
+        type="entity",
+        summary="first",
+        domain_id=None,
+        canonical_entity_id=None,
+        doc_id="ws:team-a:source:doc-1",
+        embedding=None,
+        level_from_root=None,
+        properties={},
+        mentions=[Grounding(spans=[span])],
+        metadata={},
+    )
+    edge = Edge(
+        id="ws:team-a:edge:related:1-1",
+        label="related",
+        type="relationship",
+        summary="related",
+        domain_id=None,
+        canonical_entity_id=None,
+        doc_id="ws:team-a:source:doc-1",
+        embedding=None,
+        source_ids=["ws:team-a:source:node:1"],
+        target_ids=["ws:team-a:source:node:1"],
+        relation="related",
+        source_edge_ids=[],
+        target_edge_ids=[],
+        properties={},
+        mentions=[Grounding(spans=[span])],
+        metadata={},
+    )
+    host = SimpleNamespace(
+        namespaces_for=lambda workspace_id: WorkspaceNamespaces(workspace_id),
+        engines=namespace_engines,
+        _trace_step=lambda *args, **kwargs: None,
+        _base_kg_reference_span=lambda *args, **kwargs: span,
+    )
+    BaseKgProjectionMixin._project_base_kg_references(  # type: ignore[arg-type]
+        host,
+        request=request,
+        source_document_id="ws:team-a:source:doc-1",
+        source_namespace="ws:team-a:source",
+        graph_extraction=GraphExtractionWithIDs(nodes=[node], edges=[edge]),
+    )
+    namespaces = WorkspaceNamespaces(workspace_id="team-a")
+    engine = namespace_engines.kg
+    with _temporary_namespace(engine, namespaces.base_kg_space):
+        nodes = engine.read.get_nodes(limit=10)
+        edges = engine.read.get_edges(limit=10)
+    expected = ["workspace:team-a:editors"]
+    assert len(nodes) == 1
+    assert nodes[0].metadata["visibility"] == "group"
+    assert list(nodes[0].metadata["shared_with_groups"]) == expected
+    assert len(edges) == 1
+    assert edges[0].metadata["visibility"] == "group"
+    assert list(edges[0].metadata["shared_with_groups"]) == expected
+
+
+def test_promotion_stamps_curated_acl(pipeline, ingest_request) -> None:
+    request = ingest_request
+    namespaces = WorkspaceNamespaces(workspace_id=request.workspace_id)
+    source_document_id = pipeline._source_document_id(request)
+    promoted_id = pipeline.promote_to_knowledge(
+        request=request,
+        source_document_id=source_document_id,
+        promotion_candidate_id="candidate-1",
+        promotion_evidence_pack_id="pack-1",
+        namespace=namespaces.curated_kg_space,
+    )
+    engine = pipeline.engines.kg
+    with _temporary_namespace(engine, namespaces.curated_kg_space):
+        nodes = engine.read.get_nodes(ids=[promoted_id])
+    assert len(nodes) == 1
+    assert nodes[0].metadata["visibility"] == "group"
+    assert list(nodes[0].metadata["shared_with_groups"]) == [
+        "workspace:demo:readers",
+        "workspace:demo:editors",
+    ]

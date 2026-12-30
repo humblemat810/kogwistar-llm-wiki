@@ -6,6 +6,7 @@ use uuid::Uuid;
 use crate::ids::stable_id;
 use crate::ingest::source_lifecycle::DurableParseLimits;
 use crate::models::JsonObject;
+use crate::namespace_acl::workspace_acl_metadata;
 use crate::provenance::{evidence_pack_digest_hash, python_ascii_json};
 
 fn python_json_spaced(value: &Value) -> String {
@@ -147,6 +148,7 @@ pub fn promoted_knowledge_id(workspace_id: &str, source_document_id: &str) -> Uu
 
 #[must_use]
 pub fn promoted_common_metadata(
+    workspace_id: &str,
     promotion_candidate_id: &str,
     promotion_evidence_pack_id: Option<&str>,
     promotion_evidence_pack_digest: Option<&JsonObject>,
@@ -154,7 +156,13 @@ pub fn promoted_common_metadata(
     promotion_decision_metadata: Option<&JsonObject>,
 ) -> JsonObject {
     let empty = JsonObject::new();
-    [
+    let acl_metadata = workspace_acl_metadata(workspace_id, "curated_kg", "", false);
+    let acl_pairs = acl_metadata
+        .as_object()
+        .expect("workspace ACL metadata object")
+        .iter()
+        .map(|(key, value)| (key.clone(), value.clone()));
+    let curated_pairs = [
         ("graph_space", Value::from("curated_kg")),
         ("projection_visible", Value::Bool(true)),
         (
@@ -195,8 +203,8 @@ pub fn promoted_common_metadata(
         ),
     ]
     .into_iter()
-    .map(|(key, value)| (key.to_owned(), value))
-    .collect()
+    .map(|(key, value)| (key.to_owned(), value));
+    acl_pairs.chain(curated_pairs).collect()
 }
 
 #[must_use]

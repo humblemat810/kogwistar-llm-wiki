@@ -7,14 +7,15 @@ from typing import TYPE_CHECKING
 from kogwistar.engine_core.models import Document, Grounding, Node, Span
 from kogwistar.id_provider import stable_id
 
-from ..configuration.workspace import GraphSpace
 from ..configuration.identity import (
     IdentityError,
     durable_claims_snapshot,
     identity_from_durable_claims,
 )
+from ..configuration.workspace import GraphSpace
 from ..diagnostics.debug_helpers import now_ms
 from ..security.namespace_acl import workspace_acl_metadata
+from ..security.write_admission import ensure_acl_write_allowed
 from ..utils import _temporary_namespace
 from .host import AgentGatewayHost, JsonObject, ToolArguments
 from .personal_write import authorize_personal_write_target
@@ -29,10 +30,10 @@ class AgentPersonalWriteToolsMixin(AgentGatewayHost):
     """MCP tool surface for writing personal knowledge nodes."""
 
     def personal_write(
-        self: "PersonalWriteHost",
+        self: PersonalWriteHost,
         arguments: ToolArguments,
         *,
-        identity: "LlmWikiIdentity | None" = None,
+        identity: LlmWikiIdentity | None = None,
     ) -> JsonObject:
         workspace_id = str(arguments.get("workspace_id") or "").strip()
         content = str(arguments.get("content") or "").strip()
@@ -105,6 +106,7 @@ class AgentPersonalWriteToolsMixin(AgentGatewayHost):
                     embedding=None,
                     level_from_root=0,
                 )
+                ensure_acl_write_allowed(engine, node, principal_id=principal)
                 engine.write.add_node(node)
         return {
             "written": True,
