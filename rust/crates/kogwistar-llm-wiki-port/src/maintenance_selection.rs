@@ -78,6 +78,98 @@ fn edge_endpoints(edge: &SelectionEdge) -> BTreeSet<String> {
         .collect()
 }
 
+/// Mirrors Python `_is_background_knowledge_candidate` in
+/// `kogwistar_llm_wiki/daemons/maintenance_budget.py` (`_is_background_knowledge_candidate`).
+///
+/// Excludes operational history, fence nodes, and non-target-graph-space
+/// nodes from background review candidate selection.
+#[must_use]
+pub fn is_background_knowledge_candidate(
+    node: &SelectionNode,
+    workspace_id: &str,
+    target_graph_space: &str,
+) -> bool {
+    let metadata = match node.metadata.as_object() {
+        Some(m) => m,
+        None => return false,
+    };
+
+    let node_workspace = metadata
+        .get("workspace_id")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim();
+    if node_workspace != workspace_id {
+        return false;
+    }
+
+    let graph_space = metadata
+        .get("graph_space")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    if graph_space != target_graph_space.to_lowercase() {
+        return false;
+    }
+
+    let artifact_kind = metadata
+        .get("artifact_kind")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    const NON_KNOWLEDGE_ARTIFACT_KINDS: [&str; 7] = [
+        "source_readiness",
+        "source_map_seed",
+        "source_revision",
+        "source_node",
+        "source_document",
+        "source_page",
+        "source_fence",
+    ];
+    if NON_KNOWLEDGE_ARTIFACT_KINDS.contains(&artifact_kind.as_str()) {
+        return false;
+    }
+
+    let entity_type = metadata
+        .get("entity_type")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_lowercase();
+    const NON_KNOWLEDGE_ENTITY_TYPES: [&str; 10] = [
+        "maintenance_job",
+        "maintenance_assessment",
+        "service_health_event",
+        "workflow_cancelled",
+        "workflow_checkpoint",
+        "workflow_completed",
+        "workflow_failed",
+        "workflow_run",
+        "workflow_step",
+        "workflow_step_exec",
+    ];
+    if NON_KNOWLEDGE_ENTITY_TYPES.contains(&entity_type.as_str()) {
+        return false;
+    }
+
+    let node_id = node.id.trim();
+    const NON_KNOWLEDGE_ID_PREFIXES: [&str; 4] = [
+        "service_health_evt:",
+        "wf_ckpt|",
+        "wf_run|",
+        "wf_step|",
+    ];
+    if node_id.is_empty()
+        || NON_KNOWLEDGE_ID_PREFIXES.iter().any(|prefix| node_id.starts_with(*prefix))
+    {
+        return false;
+    }
+
+    true
+}
+
 #[must_use]
 pub fn select_request_candidates(
     seed_nodes: &[SelectionNode],
@@ -262,4 +354,61 @@ pub fn select_embedding_exploration(
         "embedding_probe"
     };
     (ranked, strategy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn make_node(node_id: &str, metadata: Value) -> SelectionNode {
+        SelectionNode {
+            id: node_id.to_owned(),
+            embedding: Some(vec![1.0, 0.0]),
+            metadata,
+        }
+    }
+
+    #[test]
+    fn test_is_background_knowledge_candidate_filters_to_curated_kg_only() {
+        // Mirrors Python `test_is_background_knowledge_candidate_filters_to_curated_kg_only`
+        // in `tests/unit/test_adaptive_maintenance.py`.
+        let workspace_id = "demo";
+        let target = "curated_kg";
+
+        // Curated knowledge node - eligible
+        let curated = make_node(
+            "curated-topic",
+            json!({"workspace_id": "demo", "graph_space": "curated_kg"}),
+        );
+        assert!(is_background_knowledge_candidate(&curated, workspace_id, target));
+
+        // Source-namespace fence node - excluded by graph_space
+        let source_node = make_node(
+            "source-readiness",
+            json!({"workspace_id": "demo", "graph_space": "source", "artifact_kind": "source_readiness"}),
+        );
+        assert!(!is_background_knowledge_candidate(&source_node, workspace_id, target));
+
+        // Curated_kg space but source fence artifact kind - excluded by artifact_kind
+        let fence_in_curated = make_node(
+            "fence-in-curated",
+            json!({"workspace_id": "demo", "graph_space": "curated_kg", "artifact_kind": "source_map_seed"}),
+        );
+        assert!(!is_background_knowledge_candidate(&fence_in_curated, workspace_id, target));
+
+        // Foreign workspace - excluded by workspace_id
+        let foreign = make_node(
+            "foreign-node",
+            json!({"workspace_id": "other", "graph_space": "curated_kg"}),
+        );
+        assert!(!is_background_knowledge_candidate(&foreign, workspace_id, target));
+
+        // Missing graph_space metadata - excluded
+        let no_space = make_node(
+            "no-space",
+            json!({"workspace_id": "demo"}),
+        );
+        assert!(!is_background_knowledge_candidate(&no_space, workspace_id, target));
+    }
 }
