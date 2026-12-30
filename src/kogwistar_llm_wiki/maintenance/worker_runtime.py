@@ -42,6 +42,11 @@ def _as_float(value: object) -> float:
 class MaintenanceRuntimeWorkerMixin(MaintenanceWorkerLike):
     """Shared durable runtime mechanics used by all maintenance strategies."""
 
+    def _lease_expires_at_ms(self) -> int:
+        """Return the projected expiry for the currently configured lease."""
+
+        return int(time.time() * 1000) + int(getattr(self, "lease_seconds", 150)) * 1000
+
     @staticmethod
     def _budget_exhaustion_reason(error: Exception | str) -> str | None:
         """Return a terminal budget reason without classifying transient timeouts.
@@ -98,6 +103,10 @@ class MaintenanceRuntimeWorkerMixin(MaintenanceWorkerLike):
             error_type=type(error).__name__,
             reason=reason,
             error=error_text,
+            retry_count=int(getattr(job, "retry_count", 0) or 0),
+            max_retries=int(getattr(job, "max_retries", 0) or 0),
+            claim_token_present=bool(getattr(job, "claim_token", None)),
+            lease_expires_at_ms=self._lease_expires_at_ms(),
         )
 
     @staticmethod
@@ -140,6 +149,7 @@ class MaintenanceRuntimeWorkerMixin(MaintenanceWorkerLike):
                     job_id=ctx.job_id,
                     error_type=type(exc).__name__,
                     error=str(exc),
+                    claim_token_present=bool(ctx.job.claim_token),
                 )
                 self._claim_lost.set()
                 return
@@ -148,6 +158,7 @@ class MaintenanceRuntimeWorkerMixin(MaintenanceWorkerLike):
                     "maintenance_stale_claim_rejected",
                     job_id=ctx.job_id,
                     reason="lease_ownership_lost",
+                    claim_token_present=bool(ctx.job.claim_token),
                 )
                 self._claim_lost.set()
                 return
@@ -156,6 +167,8 @@ class MaintenanceRuntimeWorkerMixin(MaintenanceWorkerLike):
                 job_id=ctx.job_id,
                 lease_seconds=self.lease_seconds,
                 idle_seconds=round(idle_seconds, 2),
+                claim_token_present=bool(ctx.job.claim_token),
+                lease_expires_at_ms=self._lease_expires_at_ms(),
             )
 
     def _persist_maintenance_usage(
@@ -184,10 +197,17 @@ class MaintenanceRuntimeWorkerMixin(MaintenanceWorkerLike):
             source_namespace=ns.usage_events,
             projection_namespace=ns.usage_projection,
         ).refresh()
+        summary = summarize_budget_events(budget_ledger.events)
+        input_tokens = _as_float(summary.get("input_tokens", 0))
+        output_tokens = _as_float(summary.get("output_tokens", 0))
+        self._emit_llm_usage_recorded(
+            ctx,
+            attempt_id=str(getattr(result, "run_id", "") or ctx.job_id or ctx.request_node_id),
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_cost=_as_float(summary.get("total_cost", 0)),
+        )
         if self.usage_sink is not None:
-            summary = summarize_budget_events(budget_ledger.events)
-            input_tokens = _as_float(summary.get("input_tokens", 0))
-            output_tokens = _as_float(summary.get("output_tokens", 0))
             self.usage_sink(
                 f"{ctx.job_id}:{getattr(result, 'run_id', '') or ctx.request_node_id}",
                 {
@@ -197,6 +217,31 @@ class MaintenanceRuntimeWorkerMixin(MaintenanceWorkerLike):
                     "money": _as_float(summary.get("total_cost", 0)),
                 },
             )
+
+    def _emit_llm_usage_recorded(
+        self,
+        ctx: MaintenanceJobExecutionContext,
+        *,
+        attempt_id: str,
+        input_tokens: float,
+        output_tokens: float,
+        total_cost: float,
+    ) -> None:
+        """Emit the durable usage summary that was just persisted."""
+
+        self._emit_trace(
+            "maintenance_llm_usage_recorded",
+            workspace_id=ctx.workspace_id,
+            job_id=ctx.job_id,
+            maintenance_kind=ctx.maintenance_kind,
+            attempt_id=attempt_id,
+            input_tokens=input_tokens,
+            output_tokens=output_tokens,
+            total_tokens=input_tokens + output_tokens,
+            money=total_cost,
+            provider=self.provider_settings.parser.provider,
+            model=self.provider_settings.parser.model,
+        )
 
     def _requeue_suspended_maintenance_job(
         self,
@@ -264,6 +309,30 @@ class MaintenanceRuntimeWorkerMixin(MaintenanceWorkerLike):
             claim_token_present=bool(ctx.job.claim_token),
         )
         return acknowledged
+
+    def _emit_runtime_attempt_failed(
+        self,
+        ctx: MaintenanceJobExecutionContext,
+        error: Exception,
+        duration_ms: int,
+    ) -> None:
+        """Emit a runtime failure with durable queue retry identity."""
+
+        self._emit_trace(
+            "maintenance_runtime_attempt_failed",
+            workspace_id=ctx.workspace_id,
+            source_document_id=str(ctx.payload.get("source_document_id") or ""),
+            request_node_id=ctx.request_node_id,
+            job_id=ctx.job_id,
+            maintenance_kind=ctx.maintenance_kind,
+            error_type=type(error).__name__,
+            error=str(error),
+            duration_ms=duration_ms,
+            retry_count=int(getattr(ctx.job, "retry_count", 0) or 0),
+            max_retries=int(getattr(ctx.job, "max_retries", 0) or 0),
+            claim_token_present=bool(ctx.job.claim_token),
+            lease_expires_at_ms=self._lease_expires_at_ms(),
+        )
 
     def _emit_trace(self, event: str, **fields: object) -> None:
         if fields.get("job_id") is not None and not event.startswith("maintenance_lease_"):

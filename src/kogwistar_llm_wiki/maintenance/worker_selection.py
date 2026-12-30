@@ -131,12 +131,49 @@ class MaintenanceSelectionWorkerMixin(MaintenanceWorkerLike):
         ctx.payload["maintenance_candidates"] = [item.as_dict() for item in selected]
         ctx.payload["selection_strategy"] = "connected_semantic_evidence_history"
         self._persist_selection_audit(ctx)
+        selected_dicts = ctx.payload["maintenance_candidates"]
+        self._emit_selection_trace(
+            ctx,
+            seed_node_ids=[
+                str(getattr(node, "safe_get_id", lambda node=node: getattr(node, "id", ""))() or "")
+                for node in seeds
+            ],
+            selected=selected_dicts,
+            namespaces_scanned=["curated_kg", "source"],
+        )
+
+    def _emit_selection_trace(
+        self,
+        ctx: MaintenanceJobExecutionContext,
+        *,
+        seed_node_ids: list[str],
+        selected: list[dict[str, object]],
+        namespaces_scanned: list[str],
+    ) -> None:
+        """Emit candidate selection without pretending numeric scores exist."""
+
         self._emit_trace(
             "maintenance_candidates_selected",
             workspace_id=ctx.workspace_id,
             job_id=ctx.job_id,
             selection_strategy=ctx.payload["selection_strategy"],
-            candidates=ctx.payload["maintenance_candidates"],
+            candidate_count=len(selected),
+            candidate_ids=[
+                str(item.get("candidate_id") or "")
+                for item in selected
+                if isinstance(item, Mapping)
+            ],
+            candidate_score_by_id={
+                str(item.get("candidate_id") or ""): item.get("score")
+                for item in selected
+                if isinstance(item, Mapping) and item.get("score") is not None
+            },
+            candidates=selected,
+            seed_node_ids=seed_node_ids[:24],
+            namespaces_scanned=namespaces_scanned,
+            near_miss_reason=None if selected else (
+                "no_seeds" if not seed_node_ids else "no_connected_candidates"
+            ),
         )
 
     def _is_active_source_derivation(self, node: object, workspace_id: str) -> bool:

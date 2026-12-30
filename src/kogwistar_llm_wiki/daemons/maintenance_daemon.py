@@ -410,6 +410,53 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
         )
         return job_id
 
+    def _emit_daemon_started(self) -> None:
+        """Emit lifecycle and configured pacing fields without changing startup."""
+
+        parser = self.provider_settings.parser
+        emit_trace = getattr(self._worker, "_emit_trace", None)
+        if not callable(emit_trace):
+            return
+        emit_trace(
+            "maintenance_daemon_started",
+            workspace_id=self.workspace_id,
+            instance_id=self._instance_id,
+            provider=getattr(parser, "provider", None),
+            model=getattr(parser, "model", None),
+            proposal_mode=getattr(self.provider_settings, "proposal_mode", None),
+            poll_interval_seconds=self.poll_interval,
+            background_interval_seconds=self.background_interval,
+            profile=getattr(self.control_state, "profile", None),
+            request_enabled=getattr(self.control_state, "request_enabled", True),
+            background_enabled=getattr(self.control_state, "background_enabled", True),
+            compaction_enabled=getattr(self.control_state, "compaction_enabled", True),
+            orchestrator_enabled=getattr(self.control_state, "orchestrator_enabled", True),
+            maintenance_call_interval_ms=int(
+                getattr(self.control_state, "maintenance_call_interval_ms", 0)
+            ),
+            maintenance_job_cooldown_ms=int(
+                getattr(self.control_state, "maintenance_job_cooldown_ms", 0)
+            ),
+            effective_maintenance_call_interval_ms=int(
+                getattr(self._worker, "maintenance_call_interval_ms", 0)
+            ),
+            effective_maintenance_job_cooldown_ms=int(
+                getattr(self._worker, "maintenance_job_cooldown_ms", 0)
+            ),
+        )
+
+    def _emit_daemon_stopped(self) -> None:
+        """Emit the daemon stop lifecycle marker."""
+
+        emit_trace = getattr(self._worker, "_emit_trace", None)
+        if not callable(emit_trace):
+            return
+        emit_trace(
+            "maintenance_daemon_stopped",
+            workspace_id=self.workspace_id,
+            instance_id=self._instance_id,
+        )
+
     def run(self) -> None:
         """Block and poll until ``stop()`` is called."""
         logger.info(
@@ -417,6 +464,7 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
             self.workspace_id,
             self.poll_interval,
         )
+        self._emit_daemon_started()
         _log_startup_recovery("MaintenanceDaemon", self.recover_startup_state())
         if self.control:
             self.control.serve(self._stop_event)
@@ -466,6 +514,7 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
                 logger.exception("MaintenanceDaemon: unhandled error in poll cycle")
             self._stop_event.wait(timeout=self._current_poll_interval())
         self._stop_service_health()
+        self._emit_daemon_stopped()
         logger.info("MaintenanceDaemon stopped - workspace=%s", self.workspace_id)
 
 
