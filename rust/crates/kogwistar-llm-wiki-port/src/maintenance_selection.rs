@@ -155,14 +155,12 @@ pub fn is_background_knowledge_candidate(
     }
 
     let node_id = node.id.trim();
-    const NON_KNOWLEDGE_ID_PREFIXES: [&str; 4] = [
-        "service_health_evt:",
-        "wf_ckpt|",
-        "wf_run|",
-        "wf_step|",
-    ];
+    const NON_KNOWLEDGE_ID_PREFIXES: [&str; 4] =
+        ["service_health_evt:", "wf_ckpt|", "wf_run|", "wf_step|"];
     if node_id.is_empty()
-        || NON_KNOWLEDGE_ID_PREFIXES.iter().any(|prefix| node_id.starts_with(*prefix))
+        || NON_KNOWLEDGE_ID_PREFIXES
+            .iter()
+            .any(|prefix| node_id.starts_with(*prefix))
     {
         return false;
     }
@@ -381,34 +379,51 @@ mod tests {
             "curated-topic",
             json!({"workspace_id": "demo", "graph_space": "curated_kg"}),
         );
-        assert!(is_background_knowledge_candidate(&curated, workspace_id, target));
+        assert!(is_background_knowledge_candidate(
+            &curated,
+            workspace_id,
+            target
+        ));
 
         // Source-namespace fence node - excluded by graph_space
         let source_node = make_node(
             "source-readiness",
             json!({"workspace_id": "demo", "graph_space": "source", "artifact_kind": "source_readiness"}),
         );
-        assert!(!is_background_knowledge_candidate(&source_node, workspace_id, target));
+        assert!(!is_background_knowledge_candidate(
+            &source_node,
+            workspace_id,
+            target
+        ));
 
         // Curated_kg space but source fence artifact kind - excluded by artifact_kind
         let fence_in_curated = make_node(
             "fence-in-curated",
             json!({"workspace_id": "demo", "graph_space": "curated_kg", "artifact_kind": "source_map_seed"}),
         );
-        assert!(!is_background_knowledge_candidate(&fence_in_curated, workspace_id, target));
+        assert!(!is_background_knowledge_candidate(
+            &fence_in_curated,
+            workspace_id,
+            target
+        ));
 
         // Foreign workspace - excluded by workspace_id
         let foreign = make_node(
             "foreign-node",
             json!({"workspace_id": "other", "graph_space": "curated_kg"}),
         );
-        assert!(!is_background_knowledge_candidate(&foreign, workspace_id, target));
+        assert!(!is_background_knowledge_candidate(
+            &foreign,
+            workspace_id,
+            target
+        ));
 
         // Missing graph_space metadata - excluded
-        let no_space = make_node(
-            "no-space",
-            json!({"workspace_id": "demo"}),
-        );
-        assert!(!is_background_knowledge_candidate(&no_space, workspace_id, target));
+        let no_space = make_node("no-space", json!({"workspace_id": "demo"}));
+        assert!(!is_background_knowledge_candidate(
+            &no_space,
+            workspace_id,
+            target
+        ));
     }
 }
