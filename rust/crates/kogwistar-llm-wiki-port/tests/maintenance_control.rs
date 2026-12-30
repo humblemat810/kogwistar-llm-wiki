@@ -1,5 +1,10 @@
 use kogwistar_llm_wiki_port::maintenance_control::{
     configured_default_request_max_rounds, corrupt_control_state, MaintenanceControlState,
+    ORCHESTRATOR_ENABLED_ENV, ORCHESTRATOR_INTERVAL_SECONDS_ENV,
+    ORCHESTRATOR_MAX_LLM_CALLS_PER_TASK_ENV, ORCHESTRATOR_MAX_TASKS_PER_CYCLE_ENV,
+    ORCHESTRATOR_MIN_PARSE_COVERAGE_ENV, ORCHESTRATOR_OPLOG_PATH_ENV,
+    ORCHESTRATOR_RECENT_CHANGE_LIMIT_ENV, ORCHESTRATOR_RETRIEVAL_LIMIT_ENV,
+    ORCHESTRATOR_TASK_TIME_LIMIT_SECONDS_ENV,
 };
 use serde_json::json;
 use serial_test::serial;
@@ -144,4 +149,104 @@ fn changed_state_updates_pacing_fields() {
     assert_eq!(next.poll_interval_seconds, Some(1.5));
     assert_eq!(next.background_interval_seconds, Some(60.0));
     assert_eq!(next.updated_at_ms, 99);
+}
+
+fn clear_orchestrator_env() {
+    std::env::remove_var(ORCHESTRATOR_ENABLED_ENV);
+    std::env::remove_var(ORCHESTRATOR_INTERVAL_SECONDS_ENV);
+    std::env::remove_var(ORCHESTRATOR_MAX_TASKS_PER_CYCLE_ENV);
+    std::env::remove_var(ORCHESTRATOR_MIN_PARSE_COVERAGE_ENV);
+    std::env::remove_var(ORCHESTRATOR_RETRIEVAL_LIMIT_ENV);
+    std::env::remove_var(ORCHESTRATOR_RECENT_CHANGE_LIMIT_ENV);
+    std::env::remove_var(ORCHESTRATOR_MAX_LLM_CALLS_PER_TASK_ENV);
+    std::env::remove_var(ORCHESTRATOR_TASK_TIME_LIMIT_SECONDS_ENV);
+    std::env::remove_var(ORCHESTRATOR_OPLOG_PATH_ENV);
+}
+
+#[test]
+#[serial]
+fn orchestrator_control_defaults_are_disabled() {
+    clear_orchestrator_env();
+    let state = MaintenanceControlState::default_state();
+    assert!(!state.orchestrator_enabled);
+    assert_eq!(state.orchestrator_max_tasks_per_cycle, 5);
+    assert_eq!(state.orchestrator_min_parse_coverage, 0.6);
+    assert_eq!(state.orchestrator_interval_seconds, 900.0);
+    assert_eq!(state.orchestrator_retrieval_limit, 50);
+    assert_eq!(state.orchestrator_recent_change_limit, 200);
+    assert_eq!(state.orchestrator_max_llm_calls_per_task, 8);
+    assert_eq!(state.orchestrator_task_time_limit_seconds, 600.0);
+    assert!(state.orchestrator_oplog_path.is_none());
+    assert!(
+        !MaintenanceControlState::from_mapping(Some(&json!({})))
+            .unwrap()
+            .orchestrator_enabled
+    );
+}
+
+#[test]
+#[serial]
+fn orchestrator_control_env_and_update_roundtrip() {
+    clear_orchestrator_env();
+    std::env::set_var(ORCHESTRATOR_ENABLED_ENV, "1");
+    std::env::set_var(ORCHESTRATOR_MAX_TASKS_PER_CYCLE_ENV, "3");
+    let state = MaintenanceControlState::from_mapping(Some(&json!({}))).unwrap();
+    assert!(state.orchestrator_enabled);
+    assert_eq!(state.orchestrator_max_tasks_per_cycle, 3);
+
+    let updated = state.changed_with_clock(
+        json!({
+            "orchestrator_enabled": true,
+            "orchestrator_max_tasks_per_cycle": 4,
+            "orchestrator_min_parse_coverage": 0.4,
+            "orchestrator_interval_seconds": 60,
+            "orchestrator_oplog_path": "/tmp/changes.jsonl"
+        }),
+        77,
+    );
+    assert!(updated.orchestrator_enabled);
+    assert_eq!(updated.orchestrator_max_tasks_per_cycle, 4);
+    assert_eq!(updated.orchestrator_min_parse_coverage, 0.4);
+    assert_eq!(updated.orchestrator_interval_seconds, 60.0);
+    assert_eq!(
+        updated.orchestrator_oplog_path.as_deref(),
+        Some("/tmp/changes.jsonl")
+    );
+    assert_eq!(updated.updated_at_ms, 77);
+
+    let reloaded = MaintenanceControlState::from_mapping(Some(&json!({
+        "orchestrator_enabled": updated.orchestrator_enabled,
+        "orchestrator_max_tasks_per_cycle": updated.orchestrator_max_tasks_per_cycle,
+        "orchestrator_oplog_path": updated.orchestrator_oplog_path
+    })))
+    .unwrap();
+    assert!(reloaded.orchestrator_enabled);
+    assert_eq!(reloaded.orchestrator_max_tasks_per_cycle, 4);
+    assert_eq!(
+        reloaded.orchestrator_oplog_path.as_deref(),
+        Some("/tmp/changes.jsonl")
+    );
+    clear_orchestrator_env();
+}
+
+#[test]
+#[serial]
+fn orchestrator_control_rejects_out_of_range_values() {
+    clear_orchestrator_env();
+    let error = MaintenanceControlState::from_mapping(Some(&json!({
+        "orchestrator_max_tasks_per_cycle": 0
+    })))
+    .unwrap_err();
+    assert!(error.contains("orchestrator_max_tasks_per_cycle must be between 1 and 50"));
+    let error = MaintenanceControlState::from_mapping(Some(&json!({
+        "orchestrator_min_parse_coverage": 1.5
+    })))
+    .unwrap_err();
+    assert!(error.contains("orchestrator_min_parse_coverage must be between 0 and 1"));
+    let error = MaintenanceControlState::from_mapping(Some(&json!({
+        "orchestrator_interval_seconds": 0
+    })))
+    .unwrap_err();
+    assert!(error.contains("orchestrator_interval_seconds must be a positive number of seconds"));
+    clear_orchestrator_env();
 }

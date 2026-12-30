@@ -109,13 +109,31 @@ changed at runtime (control socket, `control.json`, or the
 `LLM_WIKI_MAINTENANCE_ORCHESTRATOR_*` environment variables at startup)
 without restarting the container.
 
-### 6. Python-side scheduling only
+### 6. Behavior Python-owned, contract surfaces mirrored in Rust
 
-The orchestrator composes existing Python maintenance strategies and the core
-job queue. It introduces no new graph-write primitive, so no Rust port parity
-surface is required for this feature. The Rust port continues to expose the
-same job kinds it already supports; the orchestrator's child tasks are plain
-maintenance jobs the existing Rust worker strategies understand.
+The orchestrator composes existing maintenance strategies and the core job
+queue. Scheduling, daemon enqueue, and engine reads stay Python-owned
+(`worker_orchestrator.py`, `maintenance_daemon.py`). Following the repository
+convention that the Rust port mirrors the Python contract surfaces (each Rust
+item doc-comments the Python function/class/protocol it follows), the Rust
+port mirrors:
+
+- `maintenance_policy.rs`: `ORCHESTRATOR_WORKFLOW_ID`,
+  `ORCHESTRATOR_MAINTENANCE_KINDS`, and the `OrchestratorTriage` routing arm
+  of `workflow_id_for_maintenance_kind`.
+- `maintenance_strategies.rs`: `MaintenanceStrategyKind::OrchestratorTriage`
+  in the same registry position as the Python
+  `OrchestratorTriageMaintenanceStrategy`.
+- `maintenance_control.rs`: the nine `orchestrator_*` knobs on
+  `MaintenanceControlState`, including defaults, `LLM_WIKI_MAINTENANCE_ORCHESTRATOR_*`
+  environment fallbacks, bounds, and `changed_with_clock` updates.
+- `maintenance_orchestrator.rs`: the pure triage rules
+  (`triage_maintenance_work` and its snapshot/task types) mirroring
+  `maintenance/orchestrator_triage.py`, so downstream Rust consumers see the
+  same deterministic task decisions.
+
+The orchestrator's child tasks are plain maintenance jobs the existing Rust
+worker strategies understand; no new graph-write primitive is introduced.
 
 ## Non-goals
 

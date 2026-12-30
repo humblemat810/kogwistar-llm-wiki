@@ -54,9 +54,21 @@ fn default_maintenance_strategy_registry_selects_specific_strategies_first() {
             "document_correct_parse_children",
             MaintenanceStrategyKind::GraphPatchProposal,
         ),
+        (
+            "document_orchestrator_triage",
+            MaintenanceStrategyKind::OrchestratorTriage,
+        ),
         ("distill", MaintenanceStrategyKind::RuntimeWorkflow),
     ];
     for (maintenance_kind, expected) in cases {
         assert_eq!(maintenance_strategy_kind(Some(maintenance_kind)), expected);
     }
+}
+
+#[test]
+fn orchestrator_triage_strategy_keeps_python_registry_name() {
+    assert_eq!(
+        MaintenanceStrategyKind::OrchestratorTriage.name(),
+        "orchestrator_triage"
+    );
 }
