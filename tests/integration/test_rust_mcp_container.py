@@ -163,7 +163,7 @@ class TestRustMcpContainer:
                     assert server_info is not None
                     assert server_info.name == "llm-wiki"
                     tools = await client.list_tools()
-                    assert len(tools.tools) == 21
+                    assert len(tools.tools) == 23
                     result = await client.call_tool(
                         "ingest",
                         {
@@ -201,7 +201,7 @@ class TestRustMcpContainer:
                     assert server_info is not None
                     assert server_info.name == "llm-wiki"
                     tools = await client.list_tools()
-                    assert len(tools.tools) == 21
+                    assert len(tools.tools) == 23
                     result = await client.call_tool(
                         "status",
                         {"workspace_id": "rmp-rust"},
