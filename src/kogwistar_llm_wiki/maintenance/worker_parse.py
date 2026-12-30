@@ -214,6 +214,27 @@ def select_affected_parse_view_artifact_ids(
 class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
     """Methods for bounded, revision-pinned parse expansion and reparsing."""
 
+    def _emit_parse_start(self, ctx: MaintenanceJobExecutionContext) -> None:
+        """Emit parse identity and resolved provider fields without changing parsing."""
+
+        provider_settings = getattr(self, "provider_settings", None)
+        provider = getattr(provider_settings, "parser", None)
+        self._emit_trace(
+            "maintenance_parse_start",
+            workspace_id=ctx.workspace_id,
+            source_document_id=str(ctx.payload.get("source_document_id") or ""),
+            request_node_id=ctx.request_node_id,
+            job_id=ctx.job_id,
+            maintenance_kind=ctx.maintenance_kind,
+            llm_provider=getattr(provider, "provider", None) if provider else None,
+            llm_model=getattr(provider, "model", None) if provider else None,
+            provider_resolved=bool(
+                provider
+                and getattr(provider, "provider", None)
+                and getattr(provider, "model", None)
+            ),
+        )
+
     def _provider_call_gate(self) -> Callable[[], None] | None:
         """Share the worker-level provider-call throttle with layered parses."""
         if int(getattr(self, "maintenance_call_interval_ms", 0) or 0) <= 0:
@@ -238,6 +259,10 @@ class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
                     job_id=ctx.job_id,
                     error_type=type(exc).__name__,
                     error=str(exc),
+                    retry_count=int(ctx.job.retry_count),
+                    max_retries=int(ctx.job.max_retries),
+                    claim_token_present=bool(ctx.job.claim_token),
+                    lease_expires_at_ms=self._lease_expires_at_ms(),
                 )
                 self._retry_or_fail_maintenance_job(
                     ctx.job,
@@ -251,14 +276,7 @@ class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
             self._acknowledge_job(ctx)
             return
         started_ms = int(time.time() * 1000)
-        self._emit_trace(
-            "maintenance_parse_start",
-            workspace_id=ctx.workspace_id,
-            source_document_id=str(ctx.payload.get("source_document_id") or ""),
-            request_node_id=ctx.request_node_id,
-            job_id=ctx.job_id,
-            maintenance_kind=ctx.maintenance_kind,
-        )
+        self._emit_parse_start(ctx)
         try:
             result: Mapping[str, object] = self.document_parser(ctx)
             if bool(result.get("stale_claim")) or getattr(self, "_claim_lost", threading.Event()).is_set():
@@ -296,6 +314,10 @@ class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
                 error_type=type(exc).__name__,
                 error=str(exc),
                 duration_ms=int(time.time() * 1000) - started_ms,
+                retry_count=int(ctx.job.retry_count),
+                max_retries=int(ctx.job.max_retries),
+                claim_token_present=bool(ctx.job.claim_token),
+                lease_expires_at_ms=self._lease_expires_at_ms(),
             )
             self._retry_or_fail_maintenance_job(
                 ctx.job,
@@ -799,6 +821,24 @@ class DurableParseMaintenanceWorkerMixin(MaintenanceWorkerLike):
             request=request,
             source_document_id=session.source_document_id,
             stage="parsed_graph_persisted",
+        )
+        self._emit_parse_readiness_trace(ctx, session, "parsed_graph_persisted")
+
+    def _emit_parse_readiness_trace(
+        self,
+        ctx: MaintenanceJobExecutionContext,
+        session: ParseSessionState,
+        stage: str,
+    ) -> None:
+        """Emit readiness after the durable readiness record is committed."""
+
+        self._emit_trace(
+            "maintenance_parse_readiness_recorded",
+            workspace_id=ctx.workspace_id,
+            source_document_id=str(ctx.payload.get("source_document_id") or session.source_document_id),
+            source_revision_id=str(session.revision_document_id),
+            job_id=ctx.job_id,
+            stage=stage,
         )
 
     @staticmethod

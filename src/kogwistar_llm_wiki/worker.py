@@ -280,6 +280,15 @@ class MaintenanceWorker(
                 claim_limit=claim_limit,
                 claimed_count=len(jobs),
                 job_ids=[str(job.job_id) for job in jobs],
+                claim_tokens=[
+                    str(getattr(job, "claim_token", None) or "") for job in jobs
+                ],
+                claim_tokens_present=[
+                    bool(getattr(job, "claim_token", None)) for job in jobs
+                ],
+                lease_seconds=getattr(self, "lease_seconds", 150),
+                lease_expires_at_ms=int(time.time() * 1000)
+                + int(getattr(self, "lease_seconds", 150)) * 1000,
             )
             for job in jobs:
                 self._enforce_job_cooldown()

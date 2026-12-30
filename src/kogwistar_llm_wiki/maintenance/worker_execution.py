@@ -36,6 +36,7 @@ from ..maintenance import (
 from ..maintenance.compaction import (
     CompactionCritique,
     CompactionProposal,
+    CompactionCycleOutcome,
     run_compaction_cycle,
 )
 from ..maintenance.maintenance_control import COMPACTION_SUPERSEDE_MODES
@@ -302,6 +303,28 @@ def _expected_revisions_from_mapping(
 
 class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
     """Methods for bounded maintenance planning and runtime execution."""
+
+    def _emit_compaction_cycle_trace(
+        self,
+        ctx: MaintenanceJobExecutionContext,
+        outcome: CompactionCycleOutcome,
+        supersede_mode: str,
+    ) -> None:
+        """Emit one compaction outcome with bounded graph identity data."""
+
+        self._emit_trace(
+            "maintenance_compaction_cycle",
+            workspace_id=ctx.workspace_id,
+            job_id=ctx.job_id,
+            status=outcome.status,
+            summary_node_id=outcome.summary_node_id,
+            supersede_mode=supersede_mode,
+            superseded_ids=list(outcome.superseded_ids),
+            lineage_edge_ids=list(outcome.lineage_edge_ids),
+            superseded_count=len(outcome.superseded_ids),
+            lineage_edge_count=len(outcome.lineage_edge_ids),
+            reason=outcome.reason,
+        )
 
     def _maintenance_run_identity(self, ctx: MaintenanceJobExecutionContext) -> dict[str, object]:
         """Return the stable identity carried by every cross-link run record."""
@@ -1294,16 +1317,7 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
                         applied += 1
                     else:
                         rejected += 1
-                    self._emit_trace(
-                        "maintenance_compaction_cycle",
-                        workspace_id=ctx.workspace_id,
-                        job_id=ctx.job_id,
-                        status=outcome.status,
-                        summary_node_id=outcome.summary_node_id,
-                        superseded_count=len(outcome.superseded_ids),
-                        lineage_edge_count=len(outcome.lineage_edge_ids),
-                        reason=outcome.reason,
-                    )
+                    self._emit_compaction_cycle_trace(ctx, outcome, supersede_mode)
             self._emit_trace(
                 "maintenance_compaction_completed",
                 workspace_id=ctx.workspace_id,
@@ -1324,6 +1338,10 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
                 job_id=ctx.job_id,
                 error_type=type(exc).__name__,
                 error=str(exc),
+                retry_count=int(ctx.job.retry_count),
+                max_retries=int(ctx.job.max_retries),
+                claim_token_present=bool(ctx.job.claim_token),
+                lease_expires_at_ms=self._lease_expires_at_ms(),
             )
             if ctx.job_id:
                 self._retry_or_fail_maintenance_job(
@@ -3451,16 +3469,10 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
                             maintenance_kind=ctx.maintenance_kind,
                         )
                 except Exception as e:
-                    self._emit_trace(
-                        "maintenance_runtime_attempt_failed",
-                        workspace_id=ctx.workspace_id,
-                        source_document_id=str(ctx.payload.get("source_document_id") or ""),
-                        request_node_id=ctx.request_node_id,
-                        job_id=ctx.job_id,
-                        maintenance_kind=ctx.maintenance_kind,
-                        error_type=type(e).__name__,
-                        error=str(e),
-                        duration_ms=int(time.time() * 1000) - started_ms,
+                    self._emit_runtime_attempt_failed(
+                        ctx,
+                        e,
+                        int(time.time() * 1000) - started_ms,
                     )
                     logger.exception("Maintenance job %s encountered runtime error", ctx.request_node_id)
                     self._emit_lane_reply(
