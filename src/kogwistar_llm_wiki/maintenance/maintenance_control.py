@@ -677,6 +677,7 @@ class MaintenanceControl:
                         continue
                     with connection:
                         try:
+                            connection.settimeout(2.0)
                             request = json.loads(connection.recv(8192).decode("utf-8"))
                             response = self._handle_request(request)
                         except (OSError, ValueError, TypeError, json.JSONDecodeError) as exc:

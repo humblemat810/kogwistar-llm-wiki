@@ -23,6 +23,11 @@ from types import SimpleNamespace
 
 import pytest
 
+import json
+import socket
+import threading
+import time
+
 from kogwistar_llm_wiki import IngestPipeline, IngestPipelineRequest
 from kogwistar_llm_wiki.cli import server_commands
 from kogwistar_llm_wiki.cli.argument_parser import build_argument_parser
@@ -113,6 +118,52 @@ def test_send_control_command_file_fallback_forwards_interval_fields(tmp_path) -
     assert state.maintenance_job_cooldown_ms == 111
     assert state.poll_interval_seconds == pytest.approx(4.0)
     assert state.background_interval_seconds == pytest.approx(300.0)
+
+
+# --- Control socket recv timeout regression --------------------------------
+
+
+def test_control_socket_recv_timeout_recovers_from_rogue_client(tmp_path) -> None:
+    """The control socket server must not hang when a client connects and
+    never sends (or never half-closes). The accepted connection needs its own
+    recv timeout so a rogue client cannot starve the single accept/recv loop.
+    """
+    control = MaintenanceControl(tmp_path)
+    if not isinstance(getattr(socket, "AF_UNIX", None), int):
+        pytest.skip("AF_UNIX sockets are unavailable on this host")
+    stop_event = threading.Event()
+    server_thread = control.serve(stop_event)
+    try:
+        deadline = time.time() + 5.0
+        while not control.socket_path.exists():
+            if time.time() > deadline:
+                raise AssertionError("control socket never appeared")
+            time.sleep(0.05)
+
+        # Rogue client: connects and holds the connection open without sending
+        # anything. Without a recv timeout on the accepted connection, the
+        # server blocks here forever and can never accept another client.
+        rogue = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        rogue.settimeout(2.0)
+        rogue.connect(str(control.socket_path))
+        # Intentionally: no sendall, no shutdown — hold the connection open.
+
+        # Normal client: a status command. It must get a response even though
+        # the rogue connection is holding the server's recv.
+        good = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        good.settimeout(3.0)
+        good.connect(str(control.socket_path))
+        good.sendall(b'{"status": true}\n')
+        good.shutdown(socket.SHUT_WR)
+        response = good.recv(8192)
+        good.close()
+        payload = json.loads(response)
+        assert payload["ok"] is True
+
+        rogue.close()
+    finally:
+        stop_event.set()
+        server_thread.join(timeout=5.0)
 
 
 # --- Live ingest call interval -------------------------------------------
