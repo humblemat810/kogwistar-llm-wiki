@@ -150,7 +150,7 @@ def test_public_discovery_and_readiness_endpoints(monkeypatch):
             "memory_capture", "memory_review", "multimodal_capture",
             "multimodal_index", "multimodal_search", "multimodal_status",
             "propose", "confirm", "curation_guideline", "document_edit",
-            "personal_write",
+            "node_history", "knowledge_diff", "personal_write",
         ]
     finally:
         server.shutdown()
@@ -321,7 +321,7 @@ def test_native_mcp_registers_exact_semantic_tools_and_descriptions():
         "memory_capture", "memory_review", "multimodal_capture",
         "multimodal_index", "multimodal_search", "multimodal_status",
         "propose", "confirm", "curation_guideline", "document_edit",
-        "personal_write",
+        "node_history", "knowledge_diff", "personal_write",
     ]
     assert all(tool.description for tool in tools)
     query = next(tool for tool in tools if tool.name == "query")
@@ -501,7 +501,7 @@ def test_native_mcp_streamable_http_preserves_wire_contract():
                         "confirm",
                         "curation_guideline",
                         "document_edit",
-                        "personal_write",
+                        "node_history", "knowledge_diff", "personal_write",
                     }
                     result = await session.call_tool(
                         "query",
@@ -577,7 +577,7 @@ def test_agent_protocol_routes_expose_response_chat_a2a_and_mcp(monkeypatch):
             "memory_capture", "memory_review", "multimodal_capture",
             "multimodal_index", "multimodal_search", "multimodal_status",
             "propose", "confirm", "curation_guideline", "document_edit",
-            "personal_write",
+            "node_history", "knowledge_diff", "personal_write",
         }
 
         encoded = json.dumps({"message": {"parts": [{"text": "hello"}]}, "workspace_id": "w", "background": False}).encode()
