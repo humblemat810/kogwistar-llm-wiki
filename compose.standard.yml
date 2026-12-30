@@ -43,6 +43,12 @@ services:
       LLM_WIKI_MULTIMODAL_MODEL: "${LLM_WIKI_MULTIMODAL_MODEL:-Qwen/Qwen3-VL-Embedding-2B}"
       LLM_WIKI_MULTIMODAL_DIMENSION: "${LLM_WIKI_MULTIMODAL_DIMENSION:-1024}"
       LLM_WIKI_MULTIMODAL_MODEL_REVISION: "${LLM_WIKI_MULTIMODAL_MODEL_REVISION:-9f2f7e710d6d81056aa5c0a4f04764fec6bb7bda}"
+      # Provider-call pacing knobs (post-call minimum gap; 0 = disabled/unpaced).
+      LLM_WIKI_INGEST_CALL_INTERVAL_MS: ${LLM_WIKI_INGEST_CALL_INTERVAL_MS:-0}
+      LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS: ${LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS:-0}
+      LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS: ${LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS:-0}
+      # Maintenance orchestrator triage worker (read-only scheduler; fail-closed off).
+      LLM_WIKI_MAINTENANCE_ORCHESTRATOR_ENABLED: ${LLM_WIKI_MAINTENANCE_ORCHESTRATOR_ENABLED:-false}
     command: [llm-wiki, --backend, postgres, workbench, --workspace, "${LLM_WIKI_WORKSPACE:-default}", --host, 0.0.0.0, --port, '8765']
     ports: ['127.0.0.1:${LLM_WIKI_REST_PORT:-8765}:8765']
     extra_hosts: ['host.docker.internal:host-gateway']
@@ -67,6 +73,12 @@ services:
       LLM_WIKI_EMBEDDING_SERVICE_URL: "${LLM_WIKI_EMBEDDING_SERVICE_URL:-http://embedding:8790}"
       LLM_WIKI_EMBEDDING_SERVICE_TOKEN: "${LLM_WIKI_EMBEDDING_SERVICE_TOKEN:-}"
       LLM_WIKI_EMBEDDING_SERVICE_ALLOWED_HOSTS: "${LLM_WIKI_EMBEDDING_SERVICE_ALLOWED_HOSTS:-embedding}"
+      # Provider-call pacing knobs (post-call minimum gap; 0 = disabled/unpaced).
+      LLM_WIKI_INGEST_CALL_INTERVAL_MS: ${LLM_WIKI_INGEST_CALL_INTERVAL_MS:-0}
+      LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS: ${LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS:-0}
+      LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS: ${LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS:-0}
+      # Maintenance orchestrator triage worker (read-only scheduler; fail-closed off).
+      LLM_WIKI_MAINTENANCE_ORCHESTRATOR_ENABLED: ${LLM_WIKI_MAINTENANCE_ORCHESTRATOR_ENABLED:-false}
     command: [llm-wiki, --backend, postgres, mcp, --transport, streamable-http, --host, 0.0.0.0, --port, '8780', --path, /mcp]
     ports: ['127.0.0.1:${LLM_WIKI_MCP_PORT:-8780}:8780']
     extra_hosts: ['host.docker.internal:host-gateway']

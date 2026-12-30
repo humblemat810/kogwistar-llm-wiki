@@ -129,6 +129,12 @@ services:
       KG_DOC_EMBED_DIMENSION: ${KG_DOC_EMBED_DIMENSION:-}
       KG_DOC_EMBED_BASE_URL: ${KG_DOC_EMBED_BASE_URL:-}
       KG_DOC_EMBED_API_KEY_ENV: ${KG_DOC_EMBED_API_KEY_ENV:-}
+      # Provider-call pacing knobs (post-call minimum gap; 0 = disabled/unpaced).
+      LLM_WIKI_INGEST_CALL_INTERVAL_MS: ${LLM_WIKI_INGEST_CALL_INTERVAL_MS:-0}
+      LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS: ${LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS:-0}
+      LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS: ${LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS:-0}
+      # Maintenance orchestrator triage worker (read-only scheduler; fail-closed off).
+      LLM_WIKI_MAINTENANCE_ORCHESTRATOR_ENABLED: ${LLM_WIKI_MAINTENANCE_ORCHESTRATOR_ENABLED:-false}
       POSTGRES_DB: ${POSTGRES_DB:-llm_wiki}
       POSTGRES_USER: ${POSTGRES_USER:-llm_wiki}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env or the shell}
@@ -200,6 +206,37 @@ services:
       timeout: 5s
       retries: 12
       start_period: 30s
+
+  maintenance:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ${LLM_WIKI_IMAGE:-kogwistar-llm-wiki:local}
+    mem_limit: ${LLM_WIKI_MAINTENANCE_MEMORY_LIMIT:-512m}
+    cpus: ${LLM_WIKI_MAINTENANCE_CPU_LIMIT:-0.20}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      app-data-init:
+        condition: service_completed_successfully
+    environment: *app_environment
+    command:
+      - llm-wiki
+      - --data-dir
+      - /var/lib/llm-wiki
+      - --backend
+      - postgres
+      - daemon
+      - maintenance
+      - --workspace
+      - ${LLM_WIKI_WORKSPACE:-default}
+      - --interval
+      - ${LLM_WIKI_MAINTENANCE_POLL_INTERVAL:-10}
+    volumes:
+      - app_data:/var/lib/llm-wiki
+    extra_hosts:
+      - host.docker.internal:host-gateway
+    restart: unless-stopped
 
 volumes:
   postgres_data:
