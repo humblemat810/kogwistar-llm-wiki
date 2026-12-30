@@ -104,7 +104,7 @@ group/private records at write time.
 | 2 | Personal-write MCP tool + `private` ACL stamping | complete |
 | 3 | Curated-only lens pinning for `end_user` | complete |
 | 4 | Group ACL stamping on curated/source writes + curator role recognition + durable-claims preservation | complete |
-| 5 | Optional core `decide_acl_write()` engine enforcement | planned |
+| 5 | Optional core `decide_acl_write()` engine enforcement + missing ACL stamping | complete |
 
 Slice 4 wiring:
 
@@ -124,6 +124,18 @@ Slice 4 wiring:
 - Follow-ups (helper shape exists, wiring not yet landed): approved-wisdom
   promotion stamping and `base_kg` reference-projection stamping.
 
+Slice 5 wiring:
+
+- Kogwistar core `decide_acl_write()` was implemented on `engine_core/engine.py` and `core/store/graph_read_models.rs`
+  (core commit `692b394e`).
+- LLM-Wiki Python gate `security/write_admission.py::ensure_acl_write_allowed` calls `engine.decide_acl_write(...)`
+  only when the engine exposes it; otherwise it is a no-op so existing behavior is unchanged.
+- The gate is exercised in `agent/personal_write_tools.py` for personal writes.
+- The Rust mirror `rust/crates/kogwistar-llm-wiki-port/src/write_admission.rs` provides `ensure_acl_write_allowed`
+  and `AclWriteDecision`; it is not yet wired into the in-memory Rust gateway because that gateway is not backed by a
+  core `decide_acl_write` engine. It ships as an optional callback-ready admission contract pending core engine
+  integration or a core release/dependency bump.
+
 ## Consequences
 
 - Existing `ro`/`rw` tokens keep working; new roles are additive.
@@ -131,13 +143,18 @@ Slice 4 wiring:
 - Static-token deployments remain single-identity until the per-user static
   token map lands; JWT deployments get per-user RBAC immediately.
 - Frozen test batches for slices 1-3 live in
+  tests/unit/test_rbac_acl_layering.py (26 tests: 16 from slices 1-3 plus
   `tests/unit/test_rbac_acl_layering.py` (26 tests: 16 from slices 1-3 plus
-  10 for slice 4 covering curator role/tool policy, the namespace ACL
-  projection, durable-claims preservation, curated-write stamping, and
-  source-write stamping).
-- The Rust MCP port mirrors slice 2's `personal_write` tool surface,
+  durable-claims preservation, curated/write/source/promotion stamping, write admission,
+  and base-KG stamping).
+  `rust/crates/kogwistar-llm-wiki-port/tests/rbac_acl_layering.rs` (8 tests:
   including storage-namespace authorization and deterministic private-node
   payloads; its focused parity batch is
-  `rust/crates/kogwistar-llm-wiki-port/tests/rbac_acl_layering.rs` (8 tests:
+  rust/crates/kogwistar-llm-wiki-port/tests/rbac_acl_layering.rs (8 tests:
   the slice 1-3 personal-write mirrors plus slice 4 role/tool-policy/namespace-
-  ACL parity and end-user dispatch denial).
+  `rust/crates/kogwistar-llm-wiki-port/src/write_admission.rs`.
+- Rust write-admission helper parity: 2 focused tests in
+  `decide_acl_write()`; an unreleased core change or core dependency bump is required before full Rust
+- Core dependency note: LLM-Wiki Python enforcement only activates when the engine implements
+  decide_acl_write(); an unreleased core change or core dependency bump is required before full Rust
+  gateway integration can be exercised against decide_acl_write().

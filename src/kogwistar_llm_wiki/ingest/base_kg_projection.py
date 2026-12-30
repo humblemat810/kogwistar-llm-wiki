@@ -10,7 +10,9 @@ from kogwistar.logical_refs import (
     logical_ref_id,
 )
 
+from ..configuration.workspace import GraphSpace
 from ..models import IngestPipelineRequest
+from ..security.namespace_acl import workspace_acl_metadata
 from ..utils import _temporary_namespace
 from .contracts import IngestPipelineHost
 
@@ -89,6 +91,7 @@ class BaseKgProjectionMixin:
                     "verification_status": "unverified",
                 },
                 extra_metadata={
+                    **workspace_acl_metadata(request.workspace_id, GraphSpace.BASE_KG),
                     "artifact_kind": "base_kg_reference",
                     "workspace_id": request.workspace_id,
                     "source_document_id": source_document_id,
@@ -170,6 +173,7 @@ class BaseKgProjectionMixin:
                     "verification_status": "unverified",
                 },
                 extra_metadata={
+                    **workspace_acl_metadata(request.workspace_id, GraphSpace.BASE_KG),
                     "artifact_kind": "base_kg_reference",
                     "workspace_id": request.workspace_id,
                     "source_document_id": source_document_id,

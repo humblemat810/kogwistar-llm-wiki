@@ -34,6 +34,7 @@ fn promoted_knowledge_contract_matches_python() {
     .map(|(key, value)| (key.clone(), value.clone()))
     .collect();
     let metadata = promoted_common_metadata(
+        "demo",
         "candidate:1",
         Some("pack:1"),
         Some(&Default::default()),
@@ -44,6 +45,11 @@ fn promoted_knowledge_contract_matches_python() {
     assert_eq!(
         serde_json::to_value(&metadata).unwrap(),
         json!({
+            "visibility": "group",
+            "shared_with_groups": [
+                "workspace:demo:readers",
+                "workspace:demo:editors"
+            ],
             "graph_space": "curated_kg",
             "projection_visible": true,
             "promotion_candidate_id": "candidate:1",
