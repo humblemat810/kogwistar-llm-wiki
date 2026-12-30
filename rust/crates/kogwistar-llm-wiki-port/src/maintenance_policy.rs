@@ -18,6 +18,9 @@ pub const MULTIMODAL_RETRIEVAL_WORKFLOW_ID: &str = "retrieval.multimodal_sidecar
 /// Mirrors Python ``maintenance_policy.COMPACTION_WORKFLOW_ID``
 /// (``maintenance.compaction.v1``).
 pub const COMPACTION_WORKFLOW_ID: &str = "maintenance.compaction.v1";
+/// Mirrors Python ``maintenance_policy.ORCHESTRATOR_WORKFLOW_ID``
+/// (``maintenance.orchestrator_triage.v1``).
+pub const ORCHESTRATOR_WORKFLOW_ID: &str = "maintenance.orchestrator_triage.v1";
 
 pub const CROSSLINK_GROUP_KINDS: [&str; 4] = [
     "document_propose_crosslinks",
@@ -27,6 +30,8 @@ pub const CROSSLINK_GROUP_KINDS: [&str; 4] = [
 ];
 /// Mirrors Python ``maintenance_policy.COMPACTION_MAINTENANCE_KINDS``.
 pub const COMPACTION_MAINTENANCE_KINDS: [&str; 1] = ["knowledge_compaction"];
+/// Mirrors Python ``maintenance_policy.ORCHESTRATOR_MAINTENANCE_KINDS``.
+pub const ORCHESTRATOR_MAINTENANCE_KINDS: [&str; 1] = ["document_orchestrator_triage"];
 pub const DIRECT_MAINTENANCE_KINDS: [&str; 1] = ["entity_disambiguation_scan"];
 pub const EXECUTION_WISDOM_KINDS: [&str; 5] = [
     "execution_wisdom",
@@ -70,6 +75,8 @@ pub enum MaintenanceWorkflowId {
     MultimodalRetrieval,
     /// Mirrors Python ``maintenance_policy.COMPACTION_WORKFLOW_ID`` routing.
     Compaction,
+    /// Mirrors Python ``maintenance_policy.ORCHESTRATOR_WORKFLOW_ID`` routing.
+    OrchestratorTriage,
 }
 
 impl MaintenanceWorkflowId {
@@ -84,6 +91,7 @@ impl MaintenanceWorkflowId {
             Self::CrosslinkGroup => CROSSLINK_GROUP_WORKFLOW_ID,
             Self::MultimodalRetrieval => MULTIMODAL_RETRIEVAL_WORKFLOW_ID,
             Self::Compaction => COMPACTION_WORKFLOW_ID,
+            Self::OrchestratorTriage => ORCHESTRATOR_WORKFLOW_ID,
         }
     }
 }
@@ -121,6 +129,11 @@ pub fn workflow_id_for_maintenance_kind(
     // route to the compaction workflow before the proposal-kind fallback.
     if COMPACTION_MAINTENANCE_KINDS.contains(&normalized.as_str()) {
         return Ok(MaintenanceWorkflowId::Compaction);
+    }
+    // Mirrors Python ``workflow_id_for_maintenance_kind``: orchestrator kinds
+    // route after compaction and before the direct-operation rejection.
+    if ORCHESTRATOR_MAINTENANCE_KINDS.contains(&normalized.as_str()) {
+        return Ok(MaintenanceWorkflowId::OrchestratorTriage);
     }
     if DIRECT_MAINTENANCE_KINDS.contains(&normalized.as_str()) {
         return Err(MaintenancePolicyError {

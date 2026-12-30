@@ -59,6 +59,7 @@ from .maintenance.worker_contacts import ContactDisambiguationWorkerMixin
 from .maintenance.worker_derived import DerivedMaintenanceWorkerMixin
 from .maintenance.worker_execution import MaintenanceExecutionWorkerMixin
 from .maintenance.worker_observation import MaintenanceObservationWorkerMixin
+from .maintenance.worker_orchestrator import MaintenanceOrchestratorWorkerMixin
 from .maintenance.worker_parse import DurableParseMaintenanceWorkerMixin
 from .maintenance.worker_runtime import MaintenanceRuntimeWorkerMixin
 from .maintenance.worker_selection import MaintenanceSelectionWorkerMixin
@@ -100,6 +101,7 @@ class MaintenanceWorker(
     MaintenanceObservationWorkerMixin,
     MaintenanceExecutionWorkerMixin,
     ContactDisambiguationWorkerMixin,
+    MaintenanceOrchestratorWorkerMixin,
     DerivedMaintenanceWorkerMixin,
     MaintenanceRuntimeWorkerMixin,
     MaintenanceSelectionWorkerMixin,
@@ -278,6 +280,15 @@ class MaintenanceWorker(
                 claim_limit=claim_limit,
                 claimed_count=len(jobs),
                 job_ids=[str(job.job_id) for job in jobs],
+                claim_tokens=[
+                    str(getattr(job, "claim_token", None) or "") for job in jobs
+                ],
+                claim_tokens_present=[
+                    bool(getattr(job, "claim_token", None)) for job in jobs
+                ],
+                lease_seconds=getattr(self, "lease_seconds", 150),
+                lease_expires_at_ms=int(time.time() * 1000)
+                + int(getattr(self, "lease_seconds", 150)) * 1000,
             )
             for job in jobs:
                 self._enforce_job_cooldown()

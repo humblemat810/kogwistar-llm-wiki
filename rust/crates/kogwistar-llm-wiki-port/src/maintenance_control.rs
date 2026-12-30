@@ -13,6 +13,24 @@ pub const BACKGROUND_ENABLED_ENV: &str = "LLM_WIKI_MAINTENANCE_BACKGROUND_ENABLE
 pub const MULTI_WORKER_ENV: &str = "KOGWISTAR_MAINTENANCE_MULTI_WORKER";
 pub const CALL_INTERVAL_ENV: &str = "LLM_WIKI_MAINTENANCE_CALL_INTERVAL_MS";
 pub const JOB_COOLDOWN_ENV: &str = "LLM_WIKI_MAINTENANCE_JOB_COOLDOWN_MS";
+// Orchestrator triage knobs (ADR: doc/adr_maintenance_orchestrator_triage.md).
+// Mirrors Python ``maintenance_control.ORCHESTRATOR_*_ENV``.
+pub const ORCHESTRATOR_ENABLED_ENV: &str = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_ENABLED";
+pub const ORCHESTRATOR_INTERVAL_SECONDS_ENV: &str =
+    "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_INTERVAL_SECONDS";
+pub const ORCHESTRATOR_MAX_TASKS_PER_CYCLE_ENV: &str =
+    "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_MAX_TASKS_PER_CYCLE";
+pub const ORCHESTRATOR_MIN_PARSE_COVERAGE_ENV: &str =
+    "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_MIN_PARSE_COVERAGE";
+pub const ORCHESTRATOR_RETRIEVAL_LIMIT_ENV: &str =
+    "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_RETRIEVAL_LIMIT";
+pub const ORCHESTRATOR_RECENT_CHANGE_LIMIT_ENV: &str =
+    "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_RECENT_CHANGE_LIMIT";
+pub const ORCHESTRATOR_MAX_LLM_CALLS_PER_TASK_ENV: &str =
+    "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_MAX_LLM_CALLS_PER_TASK";
+pub const ORCHESTRATOR_TASK_TIME_LIMIT_SECONDS_ENV: &str =
+    "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_TASK_TIME_LIMIT_SECONDS";
+pub const ORCHESTRATOR_OPLOG_PATH_ENV: &str = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_OPLOG_PATH";
 
 pub type Budget = BTreeMap<String, BTreeMap<String, f64>>;
 
@@ -57,6 +75,56 @@ fn configured_int(name: &str, default: i64) -> i64 {
         return default;
     }
     raw.parse().unwrap_or(default)
+}
+
+/// Mirrors Python ``maintenance_control._configured_float``.
+fn configured_float(name: &str, default: f64) -> f64 {
+    let raw = env_value(name);
+    if raw.is_empty() {
+        return default;
+    }
+    raw.parse().unwrap_or(default)
+}
+
+/// Mirrors Python ``maintenance_control._bounded_int``.
+fn bounded_int_value(
+    value: Option<&Value>,
+    default: i64,
+    name: &str,
+    minimum: i64,
+    maximum: i64,
+) -> Result<i64, String> {
+    let parsed = int_value(value, default);
+    if !(minimum..=maximum).contains(&parsed) {
+        return Err(format!("{name} must be between {minimum} and {maximum}"));
+    }
+    Ok(parsed)
+}
+
+/// Mirrors Python ``maintenance_control._bounded_float``.
+fn bounded_float_value(
+    value: Option<&Value>,
+    default: f64,
+    name: &str,
+    minimum: f64,
+    maximum: f64,
+) -> Result<f64, String> {
+    let parsed = match value {
+        None | Some(Value::Null) => default,
+        Some(Value::Number(number)) => number
+            .as_f64()
+            .ok_or_else(|| format!("{name} must be a number"))?,
+        Some(Value::String(value)) => value
+            .trim()
+            .parse()
+            .map_err(|_| format!("{name} must be a number"))?,
+        Some(Value::Bool(_)) => return Err(format!("{name} must be a number")),
+        _ => return Err(format!("{name} must be a number")),
+    };
+    if !parsed.is_finite() || !(minimum..=maximum).contains(&parsed) {
+        return Err(format!("{name} must be between {minimum} and {maximum}"));
+    }
+    Ok(parsed)
 }
 
 fn positive_float_value(value: Option<&Value>, name: &str) -> Result<Option<f64>, String> {
@@ -116,6 +184,17 @@ pub struct MaintenanceControlState {
     pub status_reason: String,
     pub updated_at_ms: i64,
     pub updated_by: String,
+    // Orchestrator triage knobs (ADR: doc/adr_maintenance_orchestrator_triage.md).
+    // Mirrors Python ``MaintenanceControlState.orchestrator_*`` fields.
+    pub orchestrator_enabled: bool,
+    pub orchestrator_interval_seconds: f64,
+    pub orchestrator_max_tasks_per_cycle: i64,
+    pub orchestrator_min_parse_coverage: f64,
+    pub orchestrator_retrieval_limit: i64,
+    pub orchestrator_recent_change_limit: i64,
+    pub orchestrator_max_llm_calls_per_task: i64,
+    pub orchestrator_task_time_limit_seconds: f64,
+    pub orchestrator_oplog_path: Option<String>,
 }
 
 impl MaintenanceControlState {
@@ -138,6 +217,15 @@ impl MaintenanceControlState {
             status_reason: "configured".to_owned(),
             updated_at_ms: 0,
             updated_by: "default".to_owned(),
+            orchestrator_enabled: false,
+            orchestrator_interval_seconds: 900.0,
+            orchestrator_max_tasks_per_cycle: 5,
+            orchestrator_min_parse_coverage: 0.6,
+            orchestrator_retrieval_limit: 50,
+            orchestrator_recent_change_limit: 200,
+            orchestrator_max_llm_calls_per_task: 8,
+            orchestrator_task_time_limit_seconds: 600.0,
+            orchestrator_oplog_path: None,
         }
     }
 
@@ -214,6 +302,71 @@ impl MaintenanceControlState {
             object.and_then(|values| values.get("enabled")),
             configured_bool("LLM_WIKI_MAINTENANCE_ENABLED", false),
         )?;
+        // Mirrors Python ``MaintenanceControlState.from_mapping`` orchestrator
+        // parsing: mapping value first, environment fallback second.
+        let orchestrator_enabled = bool_value(
+            object.and_then(|values| values.get("orchestrator_enabled")),
+            configured_bool(ORCHESTRATOR_ENABLED_ENV, false),
+        )?;
+        let orchestrator_interval_seconds = positive_float_value(
+            object.and_then(|values| values.get("orchestrator_interval_seconds")),
+            "orchestrator_interval_seconds",
+        )?
+        .unwrap_or_else(|| configured_float(ORCHESTRATOR_INTERVAL_SECONDS_ENV, 900.0));
+        let orchestrator_max_tasks_per_cycle = bounded_int_value(
+            object.and_then(|values| values.get("orchestrator_max_tasks_per_cycle")),
+            configured_int(ORCHESTRATOR_MAX_TASKS_PER_CYCLE_ENV, 5),
+            "orchestrator_max_tasks_per_cycle",
+            1,
+            50,
+        )?;
+        let orchestrator_min_parse_coverage = bounded_float_value(
+            object.and_then(|values| values.get("orchestrator_min_parse_coverage")),
+            configured_float(ORCHESTRATOR_MIN_PARSE_COVERAGE_ENV, 0.6),
+            "orchestrator_min_parse_coverage",
+            0.0,
+            1.0,
+        )?;
+        let orchestrator_retrieval_limit = bounded_int_value(
+            object.and_then(|values| values.get("orchestrator_retrieval_limit")),
+            configured_int(ORCHESTRATOR_RETRIEVAL_LIMIT_ENV, 50),
+            "orchestrator_retrieval_limit",
+            1,
+            500,
+        )?;
+        let orchestrator_recent_change_limit = bounded_int_value(
+            object.and_then(|values| values.get("orchestrator_recent_change_limit")),
+            configured_int(ORCHESTRATOR_RECENT_CHANGE_LIMIT_ENV, 200),
+            "orchestrator_recent_change_limit",
+            1,
+            2_000,
+        )?;
+        let orchestrator_max_llm_calls_per_task = bounded_int_value(
+            object.and_then(|values| values.get("orchestrator_max_llm_calls_per_task")),
+            configured_int(ORCHESTRATOR_MAX_LLM_CALLS_PER_TASK_ENV, 8),
+            "orchestrator_max_llm_calls_per_task",
+            1,
+            100,
+        )?;
+        let orchestrator_task_time_limit_seconds = positive_float_value(
+            object.and_then(|values| values.get("orchestrator_task_time_limit_seconds")),
+            "orchestrator_task_time_limit_seconds",
+        )?
+        .unwrap_or_else(|| configured_float(ORCHESTRATOR_TASK_TIME_LIMIT_SECONDS_ENV, 600.0));
+        let orchestrator_oplog_path = object
+            .and_then(|values| values.get("orchestrator_oplog_path"))
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(str::to_owned)
+            .or_else(|| {
+                let raw = env_value(ORCHESTRATOR_OPLOG_PATH_ENV);
+                if raw.is_empty() {
+                    None
+                } else {
+                    Some(raw)
+                }
+            });
         let budget = normalize_budget(mapping_value(raw, "budget"))?;
         let spend = normalize_budget(mapping_value(raw, "spend"))?;
         Ok(Self {
@@ -257,6 +410,15 @@ impl MaintenanceControlState {
                 .map(str::to_owned)
                 .filter(|value| !value.is_empty())
                 .unwrap_or_else(|| "default".to_owned()),
+            orchestrator_enabled,
+            orchestrator_interval_seconds,
+            orchestrator_max_tasks_per_cycle,
+            orchestrator_min_parse_coverage,
+            orchestrator_retrieval_limit,
+            orchestrator_recent_change_limit,
+            orchestrator_max_llm_calls_per_task,
+            orchestrator_task_time_limit_seconds,
+            orchestrator_oplog_path,
         })
     }
 
@@ -319,6 +481,87 @@ impl MaintenanceControlState {
                     }
                     "updated_by" => {
                         self.updated_by = value.as_str().unwrap_or(&self.updated_by).to_owned()
+                    }
+                    "orchestrator_enabled" => {
+                        self.orchestrator_enabled =
+                            value.as_bool().unwrap_or(self.orchestrator_enabled)
+                    }
+                    "orchestrator_interval_seconds" => {
+                        if let Ok(Some(parsed)) =
+                            positive_float_value(Some(value), "orchestrator_interval_seconds")
+                        {
+                            self.orchestrator_interval_seconds = parsed;
+                        }
+                    }
+                    "orchestrator_max_tasks_per_cycle" => {
+                        if let Ok(parsed) = bounded_int_value(
+                            Some(value),
+                            self.orchestrator_max_tasks_per_cycle,
+                            "orchestrator_max_tasks_per_cycle",
+                            1,
+                            50,
+                        ) {
+                            self.orchestrator_max_tasks_per_cycle = parsed;
+                        }
+                    }
+                    "orchestrator_min_parse_coverage" => {
+                        if let Ok(parsed) = bounded_float_value(
+                            Some(value),
+                            self.orchestrator_min_parse_coverage,
+                            "orchestrator_min_parse_coverage",
+                            0.0,
+                            1.0,
+                        ) {
+                            self.orchestrator_min_parse_coverage = parsed;
+                        }
+                    }
+                    "orchestrator_retrieval_limit" => {
+                        if let Ok(parsed) = bounded_int_value(
+                            Some(value),
+                            self.orchestrator_retrieval_limit,
+                            "orchestrator_retrieval_limit",
+                            1,
+                            500,
+                        ) {
+                            self.orchestrator_retrieval_limit = parsed;
+                        }
+                    }
+                    "orchestrator_recent_change_limit" => {
+                        if let Ok(parsed) = bounded_int_value(
+                            Some(value),
+                            self.orchestrator_recent_change_limit,
+                            "orchestrator_recent_change_limit",
+                            1,
+                            2_000,
+                        ) {
+                            self.orchestrator_recent_change_limit = parsed;
+                        }
+                    }
+                    "orchestrator_max_llm_calls_per_task" => {
+                        if let Ok(parsed) = bounded_int_value(
+                            Some(value),
+                            self.orchestrator_max_llm_calls_per_task,
+                            "orchestrator_max_llm_calls_per_task",
+                            1,
+                            100,
+                        ) {
+                            self.orchestrator_max_llm_calls_per_task = parsed;
+                        }
+                    }
+                    "orchestrator_task_time_limit_seconds" => {
+                        if let Ok(Some(parsed)) = positive_float_value(
+                            Some(value),
+                            "orchestrator_task_time_limit_seconds",
+                        ) {
+                            self.orchestrator_task_time_limit_seconds = parsed;
+                        }
+                    }
+                    "orchestrator_oplog_path" => {
+                        self.orchestrator_oplog_path = value
+                            .as_str()
+                            .map(str::trim)
+                            .filter(|value| !value.is_empty())
+                            .map(str::to_owned);
                     }
                     _ => {}
                 }

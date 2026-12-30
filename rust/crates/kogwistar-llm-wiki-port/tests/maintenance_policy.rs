@@ -1,6 +1,7 @@
 use kogwistar_llm_wiki_port::maintenance_policy::{
     is_execution_wisdom_kind, is_graph_patch_kind, normalize_maintenance_kind,
-    workflow_id_for_maintenance_kind, MaintenanceWorkflowId,
+    workflow_id_for_maintenance_kind, MaintenanceWorkflowId, ORCHESTRATOR_MAINTENANCE_KINDS,
+    ORCHESTRATOR_WORKFLOW_ID,
 };
 
 #[test]
@@ -75,4 +76,21 @@ fn workflow_id_routes_graph_patch_jobs() {
     );
     assert!(is_graph_patch_kind(Some("document_correct_parse_children")));
     assert!(!is_graph_patch_kind(Some("distill")));
+}
+
+#[test]
+fn workflow_id_routes_orchestrator_kind() {
+    assert!(ORCHESTRATOR_MAINTENANCE_KINDS.contains(&"document_orchestrator_triage"));
+    assert_eq!(
+        workflow_id_for_maintenance_kind(Some("document_orchestrator_triage")).unwrap(),
+        MaintenanceWorkflowId::OrchestratorTriage
+    );
+    assert_eq!(
+        MaintenanceWorkflowId::OrchestratorTriage.as_str(),
+        ORCHESTRATOR_WORKFLOW_ID
+    );
+    assert_eq!(
+        ORCHESTRATOR_WORKFLOW_ID,
+        "maintenance.orchestrator_triage.v1"
+    );
 }

@@ -8,7 +8,7 @@ use serde::Serialize;
 
 use crate::maintenance_policy::{
     normalize_maintenance_kind, COMPACTION_MAINTENANCE_KINDS, EXECUTION_WISDOM_KINDS,
-    GRAPH_PATCH_APPLY_KINDS, GRAPH_PATCH_PROPOSAL_KINDS,
+    GRAPH_PATCH_APPLY_KINDS, GRAPH_PATCH_PROPOSAL_KINDS, ORCHESTRATOR_MAINTENANCE_KINDS,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
@@ -21,6 +21,8 @@ pub enum MaintenanceStrategyKind {
     CrosslinkLifecycle,
     /// Mirrors Python ``CompactionMaintenanceStrategy`` ("knowledge_compaction").
     KnowledgeCompaction,
+    /// Mirrors Python ``OrchestratorTriageMaintenanceStrategy`` ("orchestrator_triage").
+    OrchestratorTriage,
     DocumentParse,
     DocumentExpandParseChildren,
     GraphPatchProposal,
@@ -37,6 +39,7 @@ impl MaintenanceStrategyKind {
             Self::ContactDisambiguationScan => "contact_disambiguation_scan",
             Self::CrosslinkLifecycle => "crosslink_lifecycle",
             Self::KnowledgeCompaction => "knowledge_compaction",
+            Self::OrchestratorTriage => "orchestrator_triage",
             Self::DocumentParse => "document_parse",
             Self::DocumentExpandParseChildren => "document_expand_parse_children",
             Self::GraphPatchProposal => "graph_patch_proposal",
@@ -74,6 +77,11 @@ pub fn maintenance_strategy_kind(maintenance_kind: Option<&str>) -> MaintenanceS
     // parse and the runtime-workflow fallback.
     if COMPACTION_MAINTENANCE_KINDS.contains(&normalized.as_str()) {
         return MaintenanceStrategyKind::KnowledgeCompaction;
+    }
+    // Mirrors Python registry order: orchestrator triage resolves after
+    // compaction and before document parse.
+    if ORCHESTRATOR_MAINTENANCE_KINDS.contains(&normalized.as_str()) {
+        return MaintenanceStrategyKind::OrchestratorTriage;
     }
     if normalized == "document_parse_graph" {
         return MaintenanceStrategyKind::DocumentParse;

@@ -500,6 +500,8 @@ Full reference: [doc/cli_reference.md](doc/cli_reference.md)
 | [doc/testing_guide.md](doc/testing_guide.md) | Local test-running pitfalls and pytest cache guidance |
 | [doc/lane_namespace_convention.md](doc/lane_namespace_convention.md) | Namespace/lane conventions |
 | [doc/maintenance_job_taxonomy.md](doc/maintenance_job_taxonomy.md) | Maintenance job types |
+| [doc/adr_maintenance_orchestrator_triage.md](doc/adr_maintenance_orchestrator_triage.md) | Read-only orchestrator scheduler: bounded parse-retry, reparse, and curation triage jobs |
+| [doc/guide_orchestrator_worker_for_kids.md](doc/guide_orchestrator_worker_for_kids.md) | Plain-language, beginner-operable guide to the orchestrator worker |
 | [doc/adr_invariant_safe_layered_reparse.md](doc/adr_invariant_safe_layered_reparse.md) | Immutable source revisions, durable layered parsing, and per-source ParseViews |
 | [doc/acl_source_revision_policy.md](doc/acl_source_revision_policy.md) | ACL supersession, source-revision policy scope, and historical access rules |
 | [doc/adr_bounded_maintenance_observation_and_parse_quality.md](doc/adr_bounded_maintenance_observation_and_parse_quality.md) | Bounded source, relation, and concept-neighbourhood review with parse-quality repair routing |
