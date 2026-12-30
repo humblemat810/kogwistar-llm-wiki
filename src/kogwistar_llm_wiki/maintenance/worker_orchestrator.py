@@ -410,6 +410,22 @@ class MaintenanceOrchestratorWorkerMixin(MaintenanceWorkerLike):
                 fingerprints.add((kind, source_id))
         return fingerprints
 
+    def _terminal_job_ids(self, ctx: MaintenanceJobExecutionContext) -> set[str]:
+        """Job ids already in a terminal state (DONE/FAILED) for this workspace.
+
+        The orchestrator reuses a deterministic child job id keyed on
+        (workspace, kind, source, reason). A prior child that already reached a
+        terminal state must not be re-enqueued, otherwise the queue's pending-only
+        coalesce path misses it and the insert collides on the primary key.
+        """
+        ns = WorkspaceNamespaces(ctx.workspace_id)
+        jobs = self.engines.conversation.jobs
+        terminal: set[str] = set()
+        for status in ("DONE", "FAILED"):
+            for job in jobs.list(namespace=ns.maintenance_jobs, status=status, limit=500):
+                terminal.add(job.job_id)
+        return terminal
+
     def _has_readiness(
         self,
         ctx: MaintenanceJobExecutionContext,
@@ -447,6 +463,7 @@ class MaintenanceOrchestratorWorkerMixin(MaintenanceWorkerLike):
         ns = WorkspaceNamespaces(ctx.workspace_id)
         enqueued: list[str] = []
         skipped: list[OrchestratorSkip] = []
+        terminal_job_ids = self._terminal_job_ids(ctx)
         self.engines.conversation.jobs.require_available(enqueue=True)
         for task in tasks:
             snapshot = snapshots.get(task.source_document_id)
@@ -457,6 +474,20 @@ class MaintenanceOrchestratorWorkerMixin(MaintenanceWorkerLike):
                 continue
             if (task.kind, task.source_document_id) in queued:
                 skipped.append(OrchestratorSkip(task.source_document_id, "already_queued"))
+                continue
+            job_id = str(
+                stable_id(
+                    "kogwistar_llm_wiki.orchestrator_task",
+                    ctx.workspace_id,
+                    task.kind,
+                    task.source_document_id,
+                    task.reason,
+                )
+            )
+            if job_id in terminal_job_ids:
+                skipped.append(
+                    OrchestratorSkip(task.source_document_id, "already_persisted")
+                )
                 continue
             if task.kind == REPARSE_REGION_KIND and not (
                 snapshot.active_session_id
@@ -481,15 +512,6 @@ class MaintenanceOrchestratorWorkerMixin(MaintenanceWorkerLike):
                     )
                 )
                 continue
-            job_id = str(
-                stable_id(
-                    "kogwistar_llm_wiki.orchestrator_task",
-                    ctx.workspace_id,
-                    task.kind,
-                    task.source_document_id,
-                    task.reason,
-                )
-            )
             payload: dict[str, object] = {
                 "workspace_id": ctx.workspace_id,
                 "request_node_id": job_id,

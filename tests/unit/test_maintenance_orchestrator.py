@@ -34,10 +34,19 @@ from kogwistar_llm_wiki.maintenance.maintenance_policy import (
 )
 from kogwistar_llm_wiki.maintenance.orchestrator_triage import (
     OrchestratorRevision,
+    OrchestratorTask,
     OrchestratorTriageInput,
     RetrievalGap,
     SourceTriageSnapshot,
     triage_maintenance_work,
+)
+from types import SimpleNamespace
+
+from kogwistar.engine_core.jobs import JobQueueItem
+from kogwistar.id_provider import stable_id
+
+from kogwistar_llm_wiki.maintenance.worker_orchestrator import (
+    MaintenanceOrchestratorWorkerMixin,
 )
 
 _ORCHESTRATOR_ENV_NAMES = (
@@ -242,3 +251,157 @@ def test_triage_caps_tasks_orders_by_recent_activity_and_dedupes() -> None:
     assert report.tasks[1].source_document_id == "src-mid"
     kinds = {task.source_document_id: task.kind for task in report.tasks}
     assert kinds == {"src-new": "document_parse_graph", "src-mid": "document_parse_graph"}
+
+
+# Regression tests for the orchestrator triage re-enqueue collision on a
+# terminal child job id (UniqueViolation on index_jobs_pkey). The orchestrator
+# reuses a deterministic child job id keyed on (workspace, kind, source, reason);
+# on a later triage cycle a prior child that already reached a terminal state
+# must be skipped as already_persisted rather than re-enqueued.
+
+def _terminal_job_id(workspace_id: str, kind: str, source: str, reason: str) -> str:
+    return str(
+        stable_id(
+            "kogwistar_llm_wiki.orchestrator_task",
+            workspace_id,
+            kind,
+            source,
+            reason,
+        )
+    )
+
+
+def _make_mock_worker(terminal_job_ids: set[str], enqueued: list[str]):
+    def list_jobs(*, namespace, status, limit):
+        if status in ("DONE", "FAILED"):
+            return [
+                JobQueueItem(
+                    job_id=jid,
+                    namespace=namespace,
+                    entity_kind="maintenance_job",
+                    entity_id="src",
+                    job_kind="maintenance_job:document_parse_graph",
+                    op="UPSERT",
+                    payload={},
+                    retry_count=0,
+                    max_retries=1,
+                )
+                for jid in terminal_job_ids
+            ]
+        return []
+
+    jobs = SimpleNamespace()
+    jobs.list = list_jobs
+    jobs.require_available = lambda *, enqueue=False, claim=False: None
+
+    def enqueue_job(
+        *,
+        job_id,
+        namespace,
+        entity_kind,
+        entity_id,
+        job_kind,
+        op,
+        payload,
+    ):
+        enqueued.append(job_id)
+
+    jobs.enqueue = enqueue_job
+
+    def _queued_task_fingerprints(ctx):
+        return set()
+
+    def _terminal_job_ids(ctx):
+        return set(terminal_job_ids)
+
+    def _has_readiness(
+        ctx, *, source_document_id, source_revision_id, required_stage
+    ):
+        return True
+
+    return SimpleNamespace(
+        engines=SimpleNamespace(
+            conversation=SimpleNamespace(jobs=jobs),
+            kg=SimpleNamespace(read=SimpleNamespace(get_nodes=lambda **kw: [])),
+        ),
+        _queued_task_fingerprints=_queued_task_fingerprints,
+        _terminal_job_ids=_terminal_job_ids,
+        _has_readiness=_has_readiness,
+    )
+
+
+def _task(source_document_id: str = "src-1", reason: str = "parse_session_failed"):
+    return OrchestratorTask(
+        kind="document_parse_graph",
+        source_document_id=source_document_id,
+        reason=reason,
+        prompt_guidance="x",
+        budgets={"max_llm_calls": 8},
+        time_limit_seconds=600.0,
+    )
+
+
+def _enqueue_snapshot(source_document_id: str = "src-1") -> SourceTriageSnapshot:
+    return SourceTriageSnapshot(
+        source_document_id=source_document_id,
+        operation_mode="parse_first",
+        raw_text_length=1000,
+        revision=OrchestratorRevision(
+            source_revision_id="rev-1",
+            source_digest="a" * 64,
+            revision_document_id=source_document_id,
+        ),
+        session_phase="parsed_graph_persisted",
+        session_id="session-1",
+        active_session_id="session-1",
+        pending_frontier_items=0,
+        active_view_coverage=1.0,
+        uncovered_region=None,
+        redirected=False,
+        last_activity_ms=100,
+    )
+
+
+def test_enqueue_skips_terminal_child_as_already_persisted() -> None:
+    """A child job already in a terminal state is skipped, not re-enqueued.
+
+    Regression: reusing the deterministic child job id on a later triage cycle
+    collided with the terminal row's primary key and raised UniqueViolation,
+    aborting the whole triage job as maintenance_orchestrator_triage_failed.
+    """
+    enqueued: list[str] = []
+    job_id = _terminal_job_id(
+        "ws-1", "document_parse_graph", "src-1", "parse_session_failed"
+    )
+    self = _make_mock_worker(terminal_job_ids={job_id}, enqueued=enqueued)
+    ctx = SimpleNamespace(workspace_id="ws-1", job_id="triage-1")
+
+    enqueued_job_ids, skipped = (
+        MaintenanceOrchestratorWorkerMixin._enqueue_orchestrator_tasks(
+            self, ctx, (_task(),), {"src-1": _enqueue_snapshot()}
+        )
+    )
+
+    assert enqueued_job_ids == []
+    assert enqueued == []
+    assert any(
+        skip.source_document_id == "src-1" and skip.reason == "already_persisted"
+        for skip in skipped
+    )
+
+
+def test_enqueue_enqueues_child_when_no_terminal_row_exists() -> None:
+    """When no terminal child exists, the task is enqueued normally."""
+    enqueued: list[str] = []
+    self = _make_mock_worker(terminal_job_ids=set(), enqueued=enqueued)
+    ctx = SimpleNamespace(workspace_id="ws-1", job_id="triage-1")
+
+    enqueued_job_ids, skipped = (
+        MaintenanceOrchestratorWorkerMixin._enqueue_orchestrator_tasks(
+            self, ctx, (_task(),), {"src-1": _enqueue_snapshot()}
+        )
+    )
+
+    assert len(enqueued_job_ids) == 1
+    assert enqueued == enqueued_job_ids
+    assert skipped == []
