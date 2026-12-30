@@ -25,6 +25,7 @@ import pytest
 
 import json
 import socket
+import tempfile
 import threading
 import time
 
@@ -128,7 +129,11 @@ def test_control_socket_recv_timeout_recovers_from_rogue_client(tmp_path) -> Non
     never sends (or never half-closes). The accepted connection needs its own
     recv timeout so a rogue client cannot starve the single accept/recv loop.
     """
-    control = MaintenanceControl(tmp_path)
+    # Use a short socket path: pytest's tmp_path can exceed the AF_UNIX
+    # sockaddr_un path limit (~108 bytes on Linux), causing bind() to fail
+    # with OSError: AF_UNIX path too long.
+    short_sock = tempfile.gettempdir() + "/" + f"ctl_{id(tmp_path)}.sock"
+    control = MaintenanceControl(tmp_path, socket_path=short_sock)
     if not isinstance(getattr(socket, "AF_UNIX", None), int):
         pytest.skip("AF_UNIX sockets are unavailable on this host")
     stop_event = threading.Event()
@@ -167,7 +172,8 @@ def test_control_socket_recv_timeout_recovers_from_rogue_client(tmp_path) -> Non
 
 
 def _start_control_server(tmp_path) -> tuple[MaintenanceControl, threading.Event, threading.Thread]:
-    control = MaintenanceControl(tmp_path)
+    short_sock = tempfile.gettempdir() + "/" + f"ctl_{id(tmp_path)}.sock"
+    control = MaintenanceControl(tmp_path, socket_path=short_sock)
     if not isinstance(getattr(socket, "AF_UNIX", None), int):
         pytest.skip("AF_UNIX sockets are unavailable on this host")
     stop_event = threading.Event()
