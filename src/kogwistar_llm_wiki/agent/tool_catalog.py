@@ -28,6 +28,8 @@ class AgentToolCatalogMixin(AgentGatewayHost):
             "confirm",
             "curation_guideline",
             "document_edit",
+            "node_history",
+            "knowledge_diff",
             "personal_write",
         )
 
@@ -53,6 +55,8 @@ class AgentToolCatalogMixin(AgentGatewayHost):
             "confirm": "Explicitly approve and apply a previously validated knowledge change.",
             "curation_guideline": "Read or update the workspace advisory curation guideline.",
             "document_edit": "Edit page-group membership, next-page links, and curated topic/claim topology with grounded spans for source document nodes.",
+            "node_history": "Read the bounded ADD/REPLACE/TOMBSTONE history and redirect chain for one node.",
+            "knowledge_diff": "Read a bounded added/superseded/tombstoned knowledge diff from the event log.",
             "personal_write": "Write personal knowledge into the caller's private personal namespace.",
         }
 
@@ -79,7 +83,9 @@ class AgentToolCatalogMixin(AgentGatewayHost):
                 "confirm": self.confirm,
             "curation_guideline": self.curation_guideline,
             "document_edit": self.document_edit,
-                "personal_write": self.personal_write,
+            "node_history": self.node_history,
+            "knowledge_diff": self.knowledge_diff,
+            "personal_write": self.personal_write,
             }
             handler = handlers.get(name)
             if handler is not None:

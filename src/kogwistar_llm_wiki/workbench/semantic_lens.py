@@ -61,6 +61,8 @@ class SemanticLensRequest:
     # doc/adr_cross_namespace_document_edit.md D4). Opt-out for callers that
     # need the exact stored edge shape. Mirrored by the Rust lens port.
     coalesce_binary_edges: bool = True
+    # Projection time for historical reads. ISO-8601 or epoch milliseconds.
+    as_of: str | int | None = None
 
     def __post_init__(self) -> None:
         if not str(self.workspace_id).strip():
@@ -219,6 +221,18 @@ def validate_edit_proposal(
     return ProposalValidation(True, True, "ready_for_explicit_confirmation", target_ids)
 
 
+def _as_of_datetime(value: str | int | None) -> datetime:
+    """Convert a lens ``as_of`` value to an aware UTC datetime."""
+    if value is None:
+        return datetime.now(UTC)
+    if isinstance(value, int):
+        return datetime.fromtimestamp(value / 1000, tz=UTC)
+    text = value.strip()
+    if text.isdigit():
+        return datetime.fromtimestamp(int(text) / 1000, tz=UTC)
+    parsed = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+    
 class SemanticLensService:
     """Resolve bounded lenses without inventing storage semantics."""
 
@@ -408,7 +422,7 @@ class SemanticLensService:
         metric = self._metric()
         if not request.query_text.strip():
             return [], RetrievalStatus(_effective_retrieval_mode(request), False, backend, metric, "query_text_required")
-        as_of = datetime.now(UTC)
+        as_of = _as_of_datetime(request.as_of)
         graph_spaces = tuple(dict.fromkeys(_normalize_space(space) for space in request.graph_spaces))
         for graph_space in graph_spaces:
             namespace = _namespace_for(ns, graph_space)
@@ -496,6 +510,7 @@ class SemanticLensService:
         profile = getattr(self.engines.kg, "embedding_profile", None)
         value = getattr(profile, "similarity_metric", None)
         return str(value) if value is not None else "cosine"
+
 
     def _graph_status(self, request: SemanticLensRequest) -> RetrievalStatus:
         return RetrievalStatus("graph", False, self._backend_name(), self._metric(), None)

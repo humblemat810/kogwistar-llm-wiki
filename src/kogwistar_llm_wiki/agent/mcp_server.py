@@ -77,6 +77,8 @@ READ_TOOL_NAMES = frozenset(
         "status",
         "hypergraph_search",
         "history",
+        "node_history",
+        "knowledge_diff",
         "memory_recall",
         "memory_review",
         "multimodal_search",
@@ -563,6 +565,8 @@ def _tool_specs() -> tuple[tuple[str, str, JsonObject], ...]:
                             "assert_topic_link",
                             "assert_contradiction",
                             "assert_supports",
+                            "redirect_node",
+                            "tombstone_node",
                         ],
                         "type": "string",
                     },
@@ -617,8 +621,35 @@ def _tool_specs() -> tuple[tuple[str, str, JsonObject], ...]:
                         "type": "array",
                         "default": [],
                     },
+                    "target_node_id": nullable_string,
+                    "replacement_node_id": nullable_string,
+                    "reason": nullable_string,
                 },
                 required=("workspace_id", "operation"),
+            ),
+        ),
+        (
+            "node_history",
+            "Read the bounded ADD/REPLACE/TOMBSTONE history and redirect chain for one node.",
+            _object_schema(
+                {
+                    "workspace_id": string(),
+                    "node_id": string(),
+                    "as_of": nullable_string,
+                },
+                required=("workspace_id", "node_id"),
+            ),
+        ),
+        (
+            "knowledge_diff",
+            "Read a bounded added/superseded/tombstoned knowledge diff from the event log.",
+            _object_schema(
+                {
+                    "workspace_id": string(),
+                    "since_ms": nullable_integer,
+                    "until_ms": nullable_integer,
+                },
+                required=("workspace_id",),
             ),
         ),
         (

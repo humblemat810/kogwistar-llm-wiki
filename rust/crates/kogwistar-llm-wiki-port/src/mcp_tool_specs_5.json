@@ -1,0 +1,4 @@
+[
+  ["node_history","Read the bounded ADD/REPLACE/TOMBSTONE history and redirect chain for one node.",{"additionalProperties":false,"properties":{"workspace_id":{"type":"string"},"node_id":{"type":"string"},"as_of":{"anyOf":[{"type":"string"},{"type":"null"}],"default":null}},"required":["workspace_id","node_id"],"type":"object"}],
+  ["knowledge_diff","Read a bounded added/superseded/tombstoned knowledge diff from the event log.",{"additionalProperties":false,"properties":{"workspace_id":{"type":"string"},"since_ms":{"anyOf":[{"type":"integer"},{"type":"null"}],"default":null},"until_ms":{"anyOf":[{"type":"integer"},{"type":"null"}],"default":null}},"required":["workspace_id"],"type":"object"}]
+]

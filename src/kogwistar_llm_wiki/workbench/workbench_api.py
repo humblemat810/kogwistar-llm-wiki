@@ -1529,6 +1529,11 @@ def _lens_request(payload: Mapping[str, object]) -> SemanticLensRequest:
         pinned_node_ids=_payload_strings(payload.get("pinned_node_ids")),
         source_watermark=source_watermark,
         include_tombstones=bool(payload.get("include_tombstones", False)),
+        as_of=(
+            payload["as_of"]
+            if isinstance(payload.get("as_of"), (str, int))
+            else None
+        ),
     )
 
 

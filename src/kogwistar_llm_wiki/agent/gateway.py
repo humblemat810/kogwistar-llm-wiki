@@ -60,6 +60,7 @@ from .host import ToolArguments
 from .curation_tools import AgentCurationToolsMixin
 from .maintenance_tools import AgentMaintenanceToolsMixin
 from .document_edit_tools import AgentDocumentEditToolsMixin
+from .node_history_tools import AgentVersionHistoryToolsMixin
 from .document_edit_tools import DocumentEditStore
 from ..ontology.resolver import OntologyResolver
 from .protocol import bounded_lens_arguments as _bounded_lens_arguments
@@ -91,6 +92,7 @@ class AgentGateway(
     AgentSourceMixin,
     AgentCurationToolsMixin,
     AgentDocumentEditToolsMixin,
+    AgentVersionHistoryToolsMixin,
     AgentPersonalWriteToolsMixin,
 ):
     """Normalizes agent protocols without bypassing WorkbenchApi safeguards."""

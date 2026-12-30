@@ -31,6 +31,7 @@ class MaintenanceIntent(StrEnum):
 class MaintenanceOperationKind(StrEnum):
     ADD_NODE = "ADD_NODE"
     ADD_EDGE = "ADD_EDGE"
+    REDIRECT_NODE = "REDIRECT_NODE"
     TOMBSTONE_NODE = "TOMBSTONE_NODE"
     TOMBSTONE_EDGE = "TOMBSTONE_EDGE"
     REQUEST_REVIEW = "REQUEST_REVIEW"
@@ -123,6 +124,9 @@ class MaintenancePatchOperation(BaseModel):
                 raise ValueError("ADD_EDGE requires to_node_id or to_node_ids")
             if any(not str(value).strip() for value in (*self.from_node_ids, *self.to_node_ids)):
                 raise ValueError("ADD_EDGE endpoint lists must not contain empty ids")
+        elif self.kind == MaintenanceOperationKind.REDIRECT_NODE:
+            if not (self.target_id or self.node_id):
+                raise ValueError("REDIRECT_NODE requires target_id or node_id")
         elif self.kind == MaintenanceOperationKind.TOMBSTONE_NODE:
             if not (self.target_id or self.node_id):
                 raise ValueError("TOMBSTONE_NODE requires target_id or node_id")
@@ -162,6 +166,11 @@ class MaintenancePatchOperation(BaseModel):
         if self.kind == MaintenanceOperationKind.TOMBSTONE_EDGE:
             return self.target_id or self.edge_id
         return None
+
+    @property
+    def redirect_target_id(self) -> str | None:
+        """Return the redirect target, following the tombstone ID convention."""
+        return (self.target_id or self.node_id) if self.kind == MaintenanceOperationKind.REDIRECT_NODE else None
 
 
 class MaintenancePatch(BaseModel):
