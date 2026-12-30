@@ -27,16 +27,16 @@ def test_root_package_uses_parser_published_distribution_name() -> None:
 def test_release_metadata_matches_current_wiki_version() -> None:
     root = Path(__file__).resolve().parents[2]
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    release_notes = (root / "doc" / "release_0.7.24.md").read_text(encoding="utf-8")
+    release_notes = (root / "doc" / "release_0.7.25.md").read_text(encoding="utf-8")
     package_init = (root / "src" / "kogwistar_llm_wiki" / "__init__.py").read_text(
         encoding="utf-8"
     )
 
-    assert project["project"]["version"] == "0.7.24"
-    assert '__version__ = "0.7.24"' in package_init
-    assert "# LLM-Wiki 0.7.24" in release_notes
-    assert "Release tag: `v0.7.24`" in release_notes
-    assert "Version: `0.7.24`" in release_notes
+    assert project["project"]["version"] == "0.7.25"
+    assert '__version__ = "0.7.25"' in package_init
+    assert "# LLM-Wiki 0.7.25" in release_notes
+    assert "Release tag: `v0.7.25`" in release_notes
+    assert "Version: `0.7.25`" in release_notes
 
 
 def test_ontology_json_files_are_packaged() -> None:
@@ -69,6 +69,7 @@ def test_all_parser_checkout_workflows_use_the_published_parser_revision() -> No
         "publish-dockerhub-main.yml",
         "publish-dockerhub.yml",
         "publish-pypy311-native-dockerhub.yml",
+        "publish-pypy312-native-dockerhub.yml",
         "pypy-311-ci-container.yml",
         "pypy-312-ci.yml",
         "slots-benchmark.yml",

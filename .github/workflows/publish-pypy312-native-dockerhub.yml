@@ -1,0 +1,100 @@
+name: Publish PyPy 3.12 native image
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: Publish the verified PyPy 3.12 native image to Docker Hub
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  KOGWISTAR_REVISION: bf1a3ba04a085155d9b3b03fc2e48fce60e737c9
+  KG_DOC_PARSER_REVISION: 32385919e6a2cfb1f5fcbb76a17fd5af8806f02d
+  OBSIDIAN_SINK_REVISION: ec532fa332cb67955d59558d475a5fee35bab477
+
+jobs:
+  publish:
+    if: >-
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success') ||
+      (github.event_name == 'workflow_dispatch' && inputs.confirm == true)
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/kogwistar-llm-wiki
+    steps:
+      - name: Check out tested application commit
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Check out pinned Kogwistar source
+        uses: actions/checkout@v7
+        with:
+          repository: humblemat810/kogwistar
+          ref: ${{ env.KOGWISTAR_REVISION }}
+          path: kogwistar
+          persist-credentials: false
+
+      - name: Check out pinned parser and sink sources
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --no-checkout https://github.com/humblemat810/kg-doc-parser.git kg-doc-parser
+          git -C kg-doc-parser checkout --detach "$KG_DOC_PARSER_REVISION"
+          git clone --no-checkout https://github.com/humblemat810/kogwistar-obsidian-sink.git kogwistar-obsidian-sink
+          git -C kogwistar-obsidian-sink checkout --detach "$OBSIDIAN_SINK_REVISION"
+
+      - name: Verify Docker Hub credentials
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          test -n "$DOCKERHUB_USERNAME"
+          test -n "$DOCKERHUB_TOKEN"
+
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Read package version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - name: Build and smoke-test native PyPy 3.12 image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: Dockerfile.pypy312-native
+          load: true
+          push: false
+          tags: ${{ env.IMAGE }}:pypy3.12-v${{ steps.version.outputs.version }}
+          cache-from: type=gha,scope=pypy312-native
+          cache-to: type=gha,mode=max,scope=pypy312-native
+
+      - name: Verify native extension in image
+        shell: bash
+        run: |
+          set -euo pipefail
+          docker run --rm "${IMAGE}:pypy3.12-v${{ steps.version.outputs.version }}"
+
+      - name: Push verified image
+        shell: bash
+        run: docker push "${IMAGE}:pypy3.12-v${{ steps.version.outputs.version }}"

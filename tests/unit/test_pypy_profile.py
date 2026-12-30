@@ -398,6 +398,9 @@ def test_slots_benchmark_workflow_covers_cpython_and_pypy_with_artifacts() -> No
     assert 'version: "3.14"' in workflow
     assert "runtime: pypy311" in workflow
     assert "python-version: pypy-3.11-v7.3.20" in workflow
+    assert "runtime: pypy312" in workflow
+    assert "requirements/pypy-3.12-beta.txt" in workflow
+    assert "constraints-pypy-3.12.txt" in workflow
     assert "--warmup-count" in workflow
     assert "--count 1000" in workflow
     assert "--count 10000" in workflow
@@ -409,6 +412,66 @@ def test_slots_benchmark_workflow_covers_cpython_and_pypy_with_artifacts() -> No
     assert "cpu_utilization_percent" in benchmark_script
     assert "actions/upload-artifact@v6" in workflow
     assert "continue-on-error: true" in workflow
+
+
+@pytest.mark.ci
+def test_slots_benchmark_pypy312_leg_uses_the_pinned_verified_archive() -> None:
+    workflow = (
+        Path(__file__).parents[2] / ".github" / "workflows" / "slots-benchmark.yml"
+    ).read_text(encoding="utf-8")
+
+    expected_url = "https://downloads.python.org/pypy/pypy3.12-v8.0.1-linux64.tar.gz"
+    expected_sha256 = "aeed27797777296d9c94e53bdfa608804696dbd4ff9f2213003cce064ee46ef8"
+    assert expected_url in workflow
+    assert expected_sha256 in workflow
+    assert "actual_sha256" in workflow
+    # actions/setup-python publishes no PyPy 3.12 build, so this leg must not
+    # claim one and silently fall back to CPython.
+    assert "python-version: pypy-3.12" not in workflow
+    # The 3.12 leg must not silently inherit the 3.11 experimental profile.
+    assert "if: matrix.runtime != 'pypy312'" in workflow
+    assert "if: matrix.runtime == 'pypy312'" in workflow
+    # Same-host comparison stays single-profile: 3.12 needs its own pinned
+    # profile and constraints file, which would break direct comparability.
+    assert '--runtime "pypy311|$PYPY311|1000"' in workflow
+
+
+@pytest.mark.ci
+def test_pypy312_native_image_mirrors_the_pypy311_native_pair() -> None:
+    root = Path(__file__).parents[2]
+    dockerfile_311 = (root / "Dockerfile.pypy311-native").read_text(encoding="utf-8")
+    dockerfile_312 = (root / "Dockerfile.pypy312-native").read_text(encoding="utf-8")
+    publisher_311 = (
+        root / ".github" / "workflows" / "publish-pypy311-native-dockerhub.yml"
+    ).read_text(encoding="utf-8")
+    publisher_312 = (
+        root / ".github" / "workflows" / "publish-pypy312-native-dockerhub.yml"
+    ).read_text(encoding="utf-8")
+
+    # Both are native-extension validation images, not the production image.
+    assert "native-extension validation image" in dockerfile_312
+    # The 3.12 interpreter comes from the same pinned, checksum-verified
+    # archive the gated CI lane uses; there is no trusted official PyPy 3.12
+    # Docker base for this repository to start from.
+    assert "pypy3.12-v8.0.1-linux64.tar.gz" in dockerfile_312
+    assert "aeed27797777296d9c94e53bdfa608804696dbd4ff9f2213003cce064ee46ef8" in dockerfile_312
+    assert "FROM pypy:3.12" not in dockerfile_312
+    # The 3.11 image keeps its trusted official base; only 3.12 diverges.
+    assert "FROM pypy:3.11" in dockerfile_311
+    # Native, interpreter-specific extension: the CPython abi3 target is the
+    # only thing removed from the isolated Cargo.toml copy.
+    assert "abi3-py312" in dockerfile_312
+    assert "sed -i" in dockerfile_312
+    assert "maturin build" in dockerfile_312
+    assert "--interpreter /opt/pypy/bin/pypy3" in dockerfile_312
+    assert 'CONTRACT_VERSION == "1.0.0"' in dockerfile_312
+
+    assert "Publish PyPy 3.12 native image" in publisher_312
+    assert "Dockerfile.pypy312-native" in publisher_312
+    assert "pypy3.12-v${{ steps.version.outputs.version }}" in publisher_312
+    assert "scope=pypy312-native" in publisher_312
+    assert "Publish PyPy 3.11 native image" in publisher_311
+    assert "pypy3.11-v${{ steps.version.outputs.version }}" in publisher_311
 
 
 @pytest.mark.ci
