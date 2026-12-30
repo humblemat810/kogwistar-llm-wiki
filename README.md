@@ -506,7 +506,7 @@ Full reference: [doc/cli_reference.md](doc/cli_reference.md)
 | [doc/tutorial_bounded_maintenance_and_cross_document_links.md](doc/tutorial_bounded_maintenance_and_cross_document_links.md) | One-document parsing, bounded review, and two-document cross-link walkthrough |
 | [doc/tutorial_raw_page_mcp_curation.md](doc/tutorial_raw_page_mcp_curation.md) | Raw multi-page MCP ingest and `document_edit` page-group curation walkthrough |
 | [doc/tutorial_raw_page_redirect_curation.md](doc/tutorial_raw_page_redirect_curation.md) | Raw-page ingest, promotion, maintenance-worker compaction, and redirect passthrough walkthrough |
-| [doc/pypy_3_12_support_action_plan.md](doc/pypy_3_12_support_action_plan.md) | Experimental PyPy 3.12 compatibility plan and promotion gates |
+| [doc/pypy_3_12_support_action_plan.md](doc/pypy_3_12_support_action_plan.md) | PyPy 3.12 compatibility plan, gating CI lane, and promotion gates |
 | [doc/pypy_3_12_compatibility_matrix.md](doc/pypy_3_12_compatibility_matrix.md) | Current PyPy dependency and native-boundary evidence ledger |
 | [doc/python_slots_memory_layout_plan.md](doc/python_slots_memory_layout_plan.md) | Measured Python object-layout optimization plan and benchmark protocol |
 | [doc/pypy_slots_validation_report.md](doc/pypy_slots_validation_report.md) | Current Python 3.12, PyPy, and slots validation evidence |

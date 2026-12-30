@@ -263,14 +263,16 @@ def test_parser_uses_the_released_kogwistar_package() -> None:
 
 @pytest.mark.ci
 def test_pypy_workflow_has_opt_in_installed_wheel_probe() -> None:
-    workflow = (Path(__file__).parents[2] / ".github" / "workflows" / "pypy-beta.yml").read_text(
-        encoding="utf-8"
-    )
+    workflow = (
+        Path(__file__).parents[2] / ".github" / "workflows" / "pypy-312-ci.yml"
+    ).read_text(encoding="utf-8")
 
     assert "installed_wheel:" in workflow
-    assert "pypy3.12-v8.0.0-linux64.tar.gz" in workflow
+    assert "pypy3.12-v8.0.1-linux64.tar.gz" in workflow
+    assert "pypy3.12-v8.0.0-linux64.tar.gz" not in workflow
     assert "pypy-c-jit-171509-4db12e5e6f4d-linux64.tar.gz" not in workflow
-    assert "a1b4851459c2b3dffccab71cb08989534fab0839deddd34f0e6bf18add256fd7" in workflow
+    assert "aeed27797777296d9c94e53bdfa608804696dbd4ff9f2213003cce064ee46ef8" in workflow
+    assert "a1b4851459c2b3dffccab71cb08989534fab0839deddd34f0e6bf18add256fd7" not in workflow
     assert "PYPY_SHA256" in workflow
     assert "actual_sha256" in workflow
     assert "constraints-pypy-3.12.txt" in workflow
@@ -285,19 +287,20 @@ def test_pypy_workflow_has_opt_in_installed_wheel_probe() -> None:
     assert "pip-install-status-pypy312.txt" in workflow
     assert "provider-sdk-status-pypy312.txt" in workflow
     assert "pip-resolver-status-pypy312.txt" in workflow
-    assert "Capture PyPy beta resolver evidence" in workflow
+    assert "Capture PyPy 3.12 resolver evidence" in workflow
     assert "if: always()" in workflow
 
 
 @pytest.mark.ci
 def test_pypy312_archive_defaults_are_real_and_consistent() -> None:
     root = Path(__file__).parents[2]
-    expected_url = "https://buildbot.pypy.org/pypy/pypy3.12-v8.0.0-linux64.tar.gz"
-    expected_sha256 = "a1b4851459c2b3dffccab71cb08989534fab0839deddd34f0e6bf18add256fd7"
+    expected_url = "https://downloads.python.org/pypy/pypy3.12-v8.0.1-linux64.tar.gz"
+    expected_sha256 = "aeed27797777296d9c94e53bdfa608804696dbd4ff9f2213003cce064ee46ef8"
     old_wrong_archive = "pypy-c-jit-171509-4db12e5e6f4d-linux64.tar.gz"
+    superseded_beta_archive = "pypy3.12-v8.0.0-linux64.tar.gz"
 
     for relative_path in (
-        Path(".github/workflows/pypy-beta.yml"),
+        Path(".github/workflows/pypy-312-ci.yml"),
         Path(".github/workflows/publish-pypy-ci-dockerhub.yml"),
         Path("Dockerfile.pypy-ci"),
     ):
@@ -305,6 +308,26 @@ def test_pypy312_archive_defaults_are_real_and_consistent() -> None:
         assert expected_url in content
         assert expected_sha256 in content
         assert old_wrong_archive not in content
+        assert superseded_beta_archive not in content
+
+
+@pytest.mark.ci
+def test_pypy_312_lane_is_gating_not_experimental() -> None:
+    root = Path(__file__).parents[2]
+    workflow = (
+        root / ".github" / "workflows" / "pypy-312-ci.yml"
+    ).read_text(encoding="utf-8")
+    publish = (
+        root / ".github" / "workflows" / "publish-pypy-ci-dockerhub.yml"
+    ).read_text(encoding="utf-8")
+
+    assert not (root / ".github" / "workflows" / "pypy-beta.yml").exists()
+    assert "name: PyPy 3.12 CI" in workflow
+    assert "continue-on-error" not in workflow
+    assert "Experimental" not in workflow
+    assert "Publish PyPy 3.12 CI image" in publish
+    assert "pypy3.12-beta-" not in publish
+    assert 'TAG" =~ ^pypy3\\.12-' in publish
 
 
 @pytest.mark.ci

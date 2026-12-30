@@ -70,7 +70,7 @@ def test_all_parser_checkout_workflows_use_the_published_parser_revision() -> No
         "publish-dockerhub.yml",
         "publish-pypy311-native-dockerhub.yml",
         "pypy-311-ci-container.yml",
-        "pypy-beta.yml",
+        "pypy-312-ci.yml",
         "slots-benchmark.yml",
     ]
 

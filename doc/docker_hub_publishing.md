@@ -150,13 +150,13 @@ local Docker Desktop builds. No model checkpoint is copied into either image.
 For CI, use `DOCKERHUB_TOKEN` with the GitHub secret and the Docker login action
 rather than putting a token in a command or shell history.
 
-## Experimental PyPy CI image
+## PyPy 3.12 CI image
 
 The repository also has a separate, manually confirmed workflow for the
-experimental PyPy 3.12 beta CI image:
+PyPy 3.12 CI image:
 
 ```text
-docker.io/<dockerhub-user>/kogwistar-llm-wiki-pypy-ci:pypy3.12-beta-<build>
+docker.io/<dockerhub-user>/kogwistar-llm-wiki-pypy-ci:pypy3.12-<build>
 ```
 
 Run `.github/workflows/publish-pypy-ci-dockerhub.yml` only after selecting a
