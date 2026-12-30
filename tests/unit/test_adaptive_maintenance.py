@@ -191,9 +191,9 @@ def test_background_cycle_enqueues_fake_payload_with_recent_and_probe_halves(mon
     monkeypatch.setenv("LLM_WIKI_MAINTENANCE_BACKGROUND_OBSERVATION_TOKEN_BUDGET", "1800")
     monkeypatch.setenv("LLM_WIKI_MAINTENANCE_BACKGROUND_OBSERVATION_NEIGHBORHOOD_COUNT", "24")
     nodes = [
-        FakeNode("recent", [1.0, 0.0], workspace_id="demo", updated_at_ms=20),
+        FakeNode("recent", [1.0, 0.0], workspace_id="demo", graph_space="curated_kg", updated_at_ms=20),
         *[
-            FakeNode(f"explore-{index}", [0.0, 1.0], workspace_id="demo", updated_at_ms=10 - index)
+            FakeNode(f"explore-{index}", [0.0, 1.0], workspace_id="demo", graph_space="curated_kg", updated_at_ms=10 - index)
             for index in range(7)
         ],
     ]
@@ -240,25 +240,28 @@ def test_background_cycle_enqueues_fake_payload_with_recent_and_probe_halves(mon
 
 def test_background_cycle_excludes_unscoped_and_operational_entities(monkeypatch) -> None:
     nodes = [
-        FakeNode("knowledge", [1.0, 0.0], workspace_id="demo", entity_type="concept"),
+        FakeNode("knowledge", [1.0, 0.0], workspace_id="demo", graph_space="curated_kg", entity_type="concept"),
         FakeNode("unscoped", [0.0, 1.0], entity_type="concept"),
         FakeNode("foreign", [0.0, 1.0], workspace_id="other", entity_type="concept"),
         FakeNode(
             "service_health_evt:daemon:1",
             [0.0, 1.0],
             workspace_id="demo",
+            graph_space="curated_kg",
             entity_type="service_health_event",
         ),
         FakeNode(
             "wf_run|run|abc",
             [0.0, 1.0],
             workspace_id="demo",
+            graph_space="curated_kg",
             entity_type="workflow_run",
         ),
         FakeNode(
             "step-exec",
             [0.0, 1.0],
             workspace_id="demo",
+            graph_space="curated_kg",
             entity_type="workflow_step_exec",
         ),
     ]
@@ -295,9 +298,9 @@ def test_background_cycle_excludes_unscoped_and_operational_entities(monkeypatch
 
 def test_background_cycle_identity_and_exclusions_survive_restart(tmp_path, monkeypatch) -> None:
     nodes = [
-        FakeNode("recent", [1.0, 0.0], workspace_id="demo", updated_at_ms=20),
+        FakeNode("recent", [1.0, 0.0], workspace_id="demo", graph_space="curated_kg", updated_at_ms=20),
         *[
-            FakeNode(f"explore-{index}", [0.0, 1.0], workspace_id="demo", updated_at_ms=10 - index)
+            FakeNode(f"explore-{index}", [0.0, 1.0], workspace_id="demo", graph_space="curated_kg", updated_at_ms=10 - index)
             for index in range(7)
         ],
     ]
