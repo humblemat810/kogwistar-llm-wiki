@@ -166,6 +166,71 @@ def test_control_socket_recv_timeout_recovers_from_rogue_client(tmp_path) -> Non
         server_thread.join(timeout=5.0)
 
 
+def _start_control_server(tmp_path) -> tuple[MaintenanceControl, threading.Event, threading.Thread]:
+    control = MaintenanceControl(tmp_path)
+    if not isinstance(getattr(socket, "AF_UNIX", None), int):
+        pytest.skip("AF_UNIX sockets are unavailable on this host")
+    stop_event = threading.Event()
+    server_thread = control.serve(stop_event)
+    deadline = time.time() + 5.0
+    while not control.socket_path.exists():
+        if time.time() > deadline:
+            raise AssertionError("control socket never appeared")
+        time.sleep(0.05)
+    return control, stop_event, server_thread
+
+
+def _good_status_response(control: MaintenanceControl) -> dict:
+    good = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    good.settimeout(3.0)
+    good.connect(str(control.socket_path))
+    good.sendall(b'{"status": true}\n')
+    good.shutdown(socket.SHUT_WR)
+    response = good.recv(8192)
+    good.close()
+    return json.loads(response)
+
+
+def test_control_socket_recovers_after_multiple_rogue_clients(tmp_path) -> None:
+    """The control server must stay alive across several successive rogue clients
+    that connect and never send, not just recover once.
+    """
+    control, stop_event, server_thread = _start_control_server(tmp_path)
+    try:
+        for _ in range(3):
+            rogue = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            rogue.settimeout(2.0)
+            rogue.connect(str(control.socket_path))
+            rogue.close()
+
+        payload = _good_status_response(control)
+        assert payload["ok"] is True
+    finally:
+        stop_event.set()
+        server_thread.join(timeout=5.0)
+
+
+def test_control_socket_recovers_after_partial_then_silent_rogue(tmp_path) -> None:
+    """A slowloris-style rogue that sends a partial request then goes silent must
+    not starve the single accept/recv loop; a later good client must still respond.
+    """
+    control, stop_event, server_thread = _start_control_server(tmp_path)
+    try:
+        rogue = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        rogue.settimeout(2.0)
+        rogue.connect(str(control.socket_path))
+        rogue.sendall(b'{"status": tru')  # incomplete JSON, then silence
+        # Let the recv timeout fire so the server errors and releases this client.
+        time.sleep(3.0)
+        rogue.close()
+
+        payload = _good_status_response(control)
+        assert payload["ok"] is True
+    finally:
+        stop_event.set()
+        server_thread.join(timeout=5.0)
+
+
 # --- Live ingest call interval -------------------------------------------
 
 
