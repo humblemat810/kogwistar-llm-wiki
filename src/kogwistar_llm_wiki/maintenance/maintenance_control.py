@@ -653,23 +653,47 @@ class MaintenanceControl:
             return self._state
 
     def serve(self, stop_event: threading.Event) -> threading.Thread:
-        """Start a short JSON-lines control server and return its daemon thread."""
+        """Start a short JSON-lines control server and return its daemon thread.
+
+        The socket is bound and listening before this method returns, so a
+        caller may connect as soon as it receives the thread; there is no
+        window where the socket file exists but ``listen()`` has not run yet
+        (that race surfaced as ``ConnectionRefusedError`` on loaded CI hosts).
+        Hosts without ``AF_UNIX`` still get a no-op daemon thread.
+        """
         self.root.mkdir(parents=True, exist_ok=True)
         try:
             self.socket_path.unlink()
         except FileNotFoundError:
             pass
 
-        def run() -> None:
-            unix_family = getattr(socket, "AF_UNIX", None)
-            if not isinstance(unix_family, int):
-                return
-            server = socket.socket(unix_family, socket.SOCK_STREAM)
+        unix_family = getattr(socket, "AF_UNIX", None)
+        if not isinstance(unix_family, int):
+            def _no_control_server() -> None:
+                return None
+
+            thread = threading.Thread(
+                target=_no_control_server, name="maintenance-control", daemon=True
+            )
+            thread.start()
+            return thread
+
+        server = socket.socket(unix_family, socket.SOCK_STREAM)
+        try:
+            server.bind(str(self.socket_path))
+            os.chmod(self.socket_path, 0o600)
+            server.listen(4)
+        except OSError:
+            server.close()
             try:
-                server.bind(str(self.socket_path))
-                os.chmod(self.socket_path, 0o600)
-                server.listen(4)
-                server.settimeout(0.5)
+                self.socket_path.unlink()
+            except FileNotFoundError:
+                pass
+            raise
+        server.settimeout(0.5)
+
+        def run() -> None:
+            try:
                 while not stop_event.is_set():
                     try:
                         connection, _ = server.accept()

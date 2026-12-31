@@ -122,6 +122,25 @@ def test_live_control_socket_returns_without_waiting_for_client_close(tmp_path) 
         server_thread.join(timeout=1)
 
 
+def test_control_socket_is_listening_when_serve_returns(tmp_path) -> None:
+    """serve() must bind and listen before returning so a raw connect right
+    after it cannot race the listener startup (regression: ECONNREFUSED on a
+    loaded PyPy CI host while the socket file already existed)."""
+    if not hasattr(socket, "AF_UNIX"):
+        pytest.skip("Unix-domain sockets are unavailable on this platform")
+    control = MaintenanceControl(tmp_path)
+    stop_event = threading.Event()
+    server_thread = control.serve(stop_event)
+    try:
+        client = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        client.settimeout(2.0)
+        client.connect(str(control.socket_path))
+        client.close()
+    finally:
+        stop_event.set()
+        server_thread.join(timeout=1)
+
+
 def test_multi_worker_control_uses_instance_socket(monkeypatch, tmp_path) -> None:
     monkeypatch.setenv("KOGWISTAR_MAINTENANCE_MULTI_WORKER", "true")
 
