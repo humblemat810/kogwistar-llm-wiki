@@ -128,7 +128,9 @@ def test_control_socket_is_listening_when_serve_returns(tmp_path) -> None:
     loaded PyPy CI host while the socket file already existed)."""
     if not hasattr(socket, "AF_UNIX"):
         pytest.skip("Unix-domain sockets are unavailable on this platform")
-    control = MaintenanceControl(tmp_path)
+    # Short path: pytest's tmp_path can exceed the AF_UNIX sockaddr limit.
+    socket_path = Path(tempfile.gettempdir()) / f"ms-{uuid.uuid4().hex}.sock"
+    control = MaintenanceControl(tmp_path, socket_path=str(socket_path))
     stop_event = threading.Event()
     server_thread = control.serve(stop_event)
     try:
