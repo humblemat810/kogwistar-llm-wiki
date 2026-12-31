@@ -44,6 +44,7 @@ fn request_for_workspace(workspace_id: &str) -> SemanticLensRequest {
         DEFAULT_HOP_LIMIT,
         Vec::new(),
         Value::Null,
+        None,
     )
     .expect("lens request parameters are validated before projection");
     request.max_edges = DEFAULT_MAX_EDGES;

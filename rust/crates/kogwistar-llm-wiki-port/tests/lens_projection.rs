@@ -47,6 +47,7 @@ fn base_request() -> SemanticLensRequest {
         1,
         Vec::new(),
         json!(null),
+        None,
     )
     .unwrap()
 }
@@ -63,6 +64,7 @@ fn semantic_lens_request_rejects_empty_workspace_id() {
         1,
         Vec::new(),
         json!(null),
+        None,
     )
     .unwrap_err();
     assert_eq!(err, LensRequestError::EmptyWorkspaceId);
@@ -80,6 +82,7 @@ fn semantic_lens_request_rejects_empty_graph_spaces() {
         1,
         Vec::new(),
         json!(null),
+        None,
     )
     .unwrap_err();
     assert_eq!(err, LensRequestError::EmptyGraphSpaces);
@@ -99,6 +102,7 @@ fn semantic_lens_request_rejects_hop_limit_over_eight() {
         req.hop_limit,
         req.pinned_node_ids.clone(),
         req.source_watermark.clone(),
+        None,
     )
     .unwrap_err();
     assert_eq!(err, LensRequestError::HopLimitOutOfRange);
@@ -116,6 +120,7 @@ fn semantic_lens_request_rejects_max_nodes_below_one() {
         1,
         Vec::new(),
         json!(null),
+        None,
     )
     .unwrap_err();
     assert!(matches!(err, LensRequestError::PinnedNodesExceedMaxNodes));
@@ -133,6 +138,7 @@ fn semantic_lens_request_rejects_pinned_nodes_exceed_max_nodes() {
         1,
         vec!["p1".to_owned(), "p2".to_owned()],
         json!(null),
+        None,
     )
     .unwrap_err();
     assert_eq!(err, LensRequestError::PinnedNodesExceedMaxNodes);

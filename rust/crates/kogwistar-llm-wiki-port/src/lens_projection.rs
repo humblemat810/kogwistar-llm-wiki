@@ -51,6 +51,9 @@ pub struct SemanticLensRequest {
     /// Coalesce visible binary edges into implied hyperedges (mirrors Python
     /// `SemanticLensRequest.coalesce_binary_edges`; ADR D4).
     pub coalesce_binary_edges: bool,
+    /// Projection time for historical reads. ISO-8601 or epoch milliseconds.
+    /// Mirrors Python ``SemanticLensRequest.as_of``.
+    pub as_of: Option<Value>,
 }
 
 #[derive(Debug, Eq, PartialEq)]
@@ -77,6 +80,7 @@ impl SemanticLensRequest {
         hop_limit: u32,
         pinned_node_ids: Vec<String>,
         source_watermark: Value,
+        as_of: Option<Value>,
     ) -> Result<Self, LensRequestError> {
         let workspace_id = workspace_id.into();
         if workspace_id.trim().is_empty() {
@@ -129,6 +133,7 @@ impl SemanticLensRequest {
             source_watermark,
             include_tombstones: false,
             coalesce_binary_edges: true,
+            as_of,
         })
     }
 }

@@ -1,9 +1,9 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use kogwistar_llm_wiki_port::maintenance_orchestrator::{
-    triage_maintenance_work, OrchestratorRevision, OrchestratorTriageInput,
-    OrchestratorTriageReport, RetrievalGap, SourceTriageSnapshot, CROSSLINK_CURATION_KIND,
-    PARSE_RETRY_KIND, REPARSE_REGION_KIND,
+    is_terminal_child_job, terminal_job_ids, triage_maintenance_work, OrchestratorRevision,
+    OrchestratorTriageInput, OrchestratorTriageReport, RetrievalGap, SourceTriageSnapshot,
+    CROSSLINK_CURATION_KIND, PARSE_RETRY_KIND, REPARSE_REGION_KIND,
 };
 
 fn revision(source_document_id: &str) -> OrchestratorRevision {
@@ -241,4 +241,59 @@ fn triage_caps_tasks_orders_by_recent_activity_and_dedupes() {
         kinds,
         BTreeMap::from([("src-new", PARSE_RETRY_KIND), ("src-mid", PARSE_RETRY_KIND),])
     );
+}
+
+#[test]
+fn terminal_job_ids_collects_done_and_failed() {
+    let mut captured: Vec<(String, i64)> = Vec::new();
+    let ids = terminal_job_ids(
+        |status, limit| {
+            captured.push((status.to_string(), limit));
+            match status {
+                "DONE" => vec!["job-done-1".to_owned(), "job-done-2".to_owned()],
+                "FAILED" => vec!["job-failed-1".to_owned()],
+                _ => vec![],
+            }
+        },
+        "ws-1:maintenance_jobs",
+    );
+    assert_eq!(
+        ids,
+        BTreeSet::from([
+            "job-done-1".to_owned(),
+            "job-done-2".to_owned(),
+            "job-failed-1".to_owned(),
+        ])
+    );
+    assert_eq!(captured.len(), 2);
+    assert_eq!(captured[0], ("DONE".to_string(), 500));
+    assert_eq!(captured[1], ("FAILED".to_string(), 500));
+}
+
+#[test]
+fn terminal_job_ids_ignores_pending_jobs() {
+    let ids = terminal_job_ids(
+        |status, _limit| {
+            if status == "PENDING" {
+                vec!["job-pending-1".to_owned()]
+            } else {
+                vec![]
+            }
+        },
+        "ws-1:maintenance_jobs",
+    );
+    assert!(ids.is_empty());
+}
+
+#[test]
+fn is_terminal_child_job_matches_contained_id() {
+    let terminal = BTreeSet::from(["job-abc".to_owned(), "job-def".to_owned()]);
+    assert!(is_terminal_child_job(&terminal, "job-abc"));
+    assert!(!is_terminal_child_job(&terminal, "job-xyz"));
+}
+
+#[test]
+fn is_terminal_child_job_empty_set_never_matches() {
+    let terminal: BTreeSet<String> = BTreeSet::new();
+    assert!(!is_terminal_child_job(&terminal, "any-job"));
 }

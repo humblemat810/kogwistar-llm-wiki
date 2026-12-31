@@ -5,7 +5,11 @@ use kogwistar_llm_wiki_port::lens_projection::LensNode;
 use kogwistar_llm_wiki_port::lens_projection::{
     lens_id, project_bounded, RetrievalMode, SemanticLensRequest,
 };
+use kogwistar_llm_wiki_port::maintenance_control::control_socket_timeouts;
+use kogwistar_llm_wiki_port::semantic_lens::as_of_datetime;
 use serde_json::json;
+use serde_json::Value;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 fn lens_node(id: &str) -> LensNode {
     LensNode {
@@ -32,6 +36,7 @@ fn base_request() -> SemanticLensRequest {
         1,
         Vec::new(),
         json!(null),
+        None,
     )
     .unwrap()
 }
@@ -115,4 +120,77 @@ fn request_to_dict_matches_python_envelope() {
             .map(|a| a.len()),
         Some(1)
     );
+    assert_eq!(dict.get("as_of"), Some(&Value::Null));
+}
+
+#[test]
+fn request_to_dict_includes_as_of_value() {
+    let mut req = base_request();
+    req.as_of = Some(json!(1700000000000i64));
+    let dict = req.to_dict();
+    assert_eq!(
+        dict.get("as_of").and_then(|v| v.as_u64()),
+        Some(1700000000000)
+    );
+}
+
+#[test]
+fn as_of_datetime_none_returns_now() {
+    let now = SystemTime::now();
+    let result = as_of_datetime(&None);
+    assert!(result.duration_since(now).is_ok());
+    assert!(result.duration_since(now).unwrap().as_secs() < 60);
+}
+
+#[test]
+fn as_of_datetime_epoch_millis() {
+    let _epoch = UNIX_EPOCH + std::time::Duration::from_secs(100);
+    let millis = 100_000u64;
+    let result = as_of_datetime(&Some(Value::from(millis as i64)));
+    let expected = UNIX_EPOCH + std::time::Duration::from_millis(millis);
+    assert_eq!(result, expected);
+}
+
+#[test]
+fn as_of_datetime_iso_string() {
+    let result = as_of_datetime(&Some(Value::from("1970-01-01T00:00:00Z")));
+    assert_eq!(result, UNIX_EPOCH);
+}
+
+#[test]
+fn as_of_datetime_iso_string_with_offset() {
+    let result = as_of_datetime(&Some(Value::from("1970-01-01T00:00:01+00:00")));
+    assert_eq!(result, UNIX_EPOCH + std::time::Duration::from_secs(1));
+}
+
+#[test]
+fn as_of_datetime_digit_string() {
+    let millis = 5000u64;
+    let result = as_of_datetime(&Some(Value::from(millis.to_string())));
+    let expected = UNIX_EPOCH + std::time::Duration::from_millis(millis);
+    assert_eq!(result, expected);
+}
+
+#[test]
+fn as_of_datetime_unparseable_falls_back_to_now() {
+    let now = SystemTime::now();
+    let result = as_of_datetime(&Some(Value::from("not-a-date")));
+    assert!(result.duration_since(now).is_ok());
+    assert!(result.duration_since(now).unwrap().as_secs() < 60);
+}
+
+#[cfg(unix)]
+#[test]
+fn control_socket_timeouts_matches_python() {
+    let (accept_timeout, conn_timeout) = control_socket_timeouts();
+    assert_eq!(accept_timeout, std::time::Duration::from_millis(500));
+    assert_eq!(conn_timeout, std::time::Duration::from_secs(2));
+}
+
+#[cfg(not(unix))]
+#[test]
+fn control_socket_timeouts_non_unix_placeholder() {
+    let (accept_timeout, conn_timeout) = control_socket_timeouts();
+    assert_eq!(accept_timeout, std::time::Duration::from_millis(0));
+    assert_eq!(conn_timeout, std::time::Duration::from_millis(0));
 }

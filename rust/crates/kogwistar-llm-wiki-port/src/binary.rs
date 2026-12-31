@@ -535,6 +535,7 @@ mod tests {
             1,
             Vec::new(),
             Value::Null,
+            None,
         )
         .unwrap();
         lens_request.max_edges = 80;

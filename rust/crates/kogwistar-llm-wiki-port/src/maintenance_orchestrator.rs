@@ -103,6 +103,40 @@ pub struct OrchestratorTriageReport {
     pub recent_change_count: i64,
 }
 
+/// Mirrors Python ``worker_orchestrator._terminal_job_ids``.
+///
+/// Collects job ids already in a terminal state (DONE/FAILED) for a workspace
+/// namespace, using a caller-supplied job lister. The orchestrator reuses a
+/// deterministic child job id keyed on (workspace, kind, source, reason); a
+/// prior child that already reached a terminal state must not be re-enqueued,
+/// otherwise the queue's pending-only coalesce path misses it and the insert
+/// collides on the primary key.
+///
+/// `list_jobs(status, limit)` should return the `job_id` strings for jobs in
+/// the given status, up to `limit` entries.
+#[must_use]
+pub fn terminal_job_ids<F>(mut list_jobs: F, namespace: &str) -> BTreeSet<String>
+where
+    F: FnMut(&str, i64) -> Vec<String>,
+{
+    let _ = namespace; // namespace is used by the caller to scope the lister.
+    let mut terminal = BTreeSet::new();
+    for status in ["DONE", "FAILED"] {
+        for job_id in list_jobs(status, 500) {
+            terminal.insert(job_id);
+        }
+    }
+    terminal
+}
+
+/// Mirrors Python ``worker_orchestrator._enqueue_orchestrator_tasks`` terminal
+/// guard: returns `true` if a deterministic child job id already exists in a
+/// terminal state and should be skipped as `already_persisted`.
+#[must_use]
+pub fn is_terminal_child_job(terminal_job_ids: &BTreeSet<String>, job_id: &str) -> bool {
+    terminal_job_ids.contains(job_id)
+}
+
 /// Mirrors Python ``orchestrator_triage._parse_prompt_guidance``.
 fn parse_prompt_guidance(snapshot: &SourceTriageSnapshot, reason: &str) -> String {
     format!(

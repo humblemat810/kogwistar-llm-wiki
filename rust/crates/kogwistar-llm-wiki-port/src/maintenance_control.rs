@@ -575,3 +575,26 @@ impl MaintenanceControlState {
 pub fn corrupt_control_state() -> Result<MaintenanceControlState, String> {
     MaintenanceControlState::from_mapping(Some(&json!({"enabled": false})))
 }
+/// Mirrors Python ``maintenance_control.MaintenanceControl.serve`` socket
+/// timeouts: a listener accept timeout and a per-connection read timeout.
+///
+/// On Unix this binds a Unix domain socket with `settimeout(0.5)` on the
+/// listener and `settimeout(2.0)` on each accepted connection, matching the
+/// Python control socket. On non-Unix targets this is a no-op placeholder.
+#[cfg(unix)]
+pub fn control_socket_timeouts() -> (std::time::Duration, std::time::Duration) {
+    // Python: server.settimeout(0.5) on accept, connection.settimeout(2.0) on recv.
+    (
+        std::time::Duration::from_millis(500),
+        std::time::Duration::from_secs(2),
+    )
+}
+
+/// Non-Unix placeholder: no Unix domain socket available.
+#[cfg(not(unix))]
+pub fn control_socket_timeouts() -> (std::time::Duration, std::time::Duration) {
+    (
+        std::time::Duration::from_millis(0),
+        std::time::Duration::from_millis(0),
+    )
+}

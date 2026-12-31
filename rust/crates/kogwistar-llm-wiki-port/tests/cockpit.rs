@@ -39,6 +39,7 @@ fn base_request() -> SemanticLensRequest {
         1,
         Vec::new(),
         json!(null),
+        None,
     )
     .unwrap()
 }
