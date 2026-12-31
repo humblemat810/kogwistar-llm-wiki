@@ -259,6 +259,13 @@ class MaintenanceDaemonRuntime(MaintenanceBudgetMixin):
             return None
         try:
             with _temporary_namespace(self.engines.kg, ns.curated_kg_space):
+                # No extra metadata filter here on purpose: not every curated row
+                # carries ``graph_space``, so narrowing the read would silently
+                # drop rows the cluster detector is meant to see. Namespace
+                # isolation and limit truncation are the core read path's job --
+                # it constrains by the engine namespace, which
+                # ``WriteSubsystem._attach_graph_namespace`` stamps on every
+                # projection row.
                 nodes = list(self.engines.kg.read.get_nodes(limit=500))
         except Exception as exc:
             logger.warning("Compaction detection degraded: %s", exc)

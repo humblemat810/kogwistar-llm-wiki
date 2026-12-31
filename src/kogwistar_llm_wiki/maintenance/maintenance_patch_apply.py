@@ -147,22 +147,55 @@ def apply_maintenance_patch(
     protected_raw_node_ids: set[str] | None = None,
     protected_raw_edge_ids: set[str] | None = None,
     acl_metadata: Mapping[str, str | list[str]] | None = None,
+    endpoint_namespaces: Sequence[str] | None = None,
 ) -> MaintenancePatchApplyResult:
     """Validate and apply a maintenance patch through kogwistar graph primitives.
 
     Backends with a real ``engine.uow()`` get one coherent unit of work. Other
     backends still get deterministic, idempotent operation-level application.
+
+    ``endpoint_namespaces`` declares the additional graph-space namespaces in
+    which the patch's endpoint ids may be resolved (read-only visibility;
+    the write stays in the ambient/current namespace). It is the mechanism
+    counterpart of the cross-namespace document_edit resolution (ADR
+    ``doc/adr_cross_namespace_document_edit.md`` D1): namespace-scoped reads
+    isolate every graph space strictly, so an endpoint that lives in another
+    declared space is only visible when that space is opened explicitly.
+
+    A workspace-scoped patch that does not declare namespaces gets the
+    workspace's three declared graph spaces (source, base_kg, curated_kg) as
+    its endpoint visibility by default: workspace maintenance may legitimately
+    reference endpoints in any of them. This is proof-only widening — the
+    reads are id-keyed, the write namespace is unchanged, and ids that resolve
+    nowhere stay invisible so the patch still fails closed.
     """
 
-    active_node_ids = set(active_node_ids or _read_active_ids(engine, "node"))
-    active_edge_ids = set(active_edge_ids or _read_active_ids(engine, "edge"))
+    if endpoint_namespaces is None and patch.scope.scope_kind == "workspace":
+        endpoint_namespaces = _workspace_endpoint_namespaces(patch.scope.workspace_id)
+    if endpoint_namespaces:
+        if active_node_ids is None:
+            referenced_nodes, referenced_edges = _patch_referenced_endpoint_ids(patch)
+            active_node_ids = _read_ids_spanning_namespaces(
+                engine, "node", referenced_nodes, endpoint_namespaces
+            )
+        if active_edge_ids is None:
+            _, referenced_edges = _patch_referenced_endpoint_ids(patch)
+            active_edge_ids = _read_ids_spanning_namespaces(
+                engine, "edge", referenced_edges, endpoint_namespaces
+            )
+    if active_node_ids is None:
+        active_node_ids = _read_active_ids(engine, "node")
+    if active_edge_ids is None:
+        active_edge_ids = _read_active_ids(engine, "edge")
+    active_node_ids = set(active_node_ids)
+    active_edge_ids = set(active_edge_ids)
     validation = validate_maintenance_patch(
         patch,
         active_node_ids=active_node_ids,
         active_edge_ids=active_edge_ids,
         namespace_prefix=namespace_prefix,
     )
-    acl_issues = _acl_issues_for_patch(engine, patch)
+    acl_issues = _acl_issues_for_patch(engine, patch, endpoint_namespaces=endpoint_namespaces)
     if acl_issues:
         validation = MaintenancePatchValidationReport(
             valid=False,
@@ -258,7 +291,9 @@ def apply_maintenance_patch(
     try:
         with _engine_uow(engine):
             _lock_maintenance_identities(engine, patch)
-            authorization_issues = _acl_issues_for_patch(engine, patch)
+            authorization_issues = _acl_issues_for_patch(
+                engine, patch, endpoint_namespaces=endpoint_namespaces
+            )
             if authorization_issues:
                 raise _AuthorizationChanged(authorization_issues)
             stale_issues = _stale_revision_issues(engine, expected_revisions or {})
@@ -353,6 +388,7 @@ def apply_maintenance_patch_for_scope(
     emit_artifact: bool = True,
     expected_revisions: Mapping[str, str | int | None] | None = None,
     active_node_ids: set[str] | None = None,
+    endpoint_namespaces: Sequence[str] | None = None,
 ) -> MaintenancePatchApplyResult:
     """Apply a patch to the graph space implied by its maintenance scope."""
 
@@ -376,6 +412,7 @@ def apply_maintenance_patch_for_scope(
                 acl_metadata=workspace_acl_metadata(
                     patch.scope.workspace_id, GraphSpace.CURATED_KG
                 ),
+                endpoint_namespaces=endpoint_namespaces,
             )
 
     with _background_namespace(engines.conversation, ns.conv_bg):
@@ -404,6 +441,7 @@ def apply_maintenance_patch_for_scope(
             active_node_ids=active_node_ids,
             protected_raw_node_ids=protected_raw_node_ids,
             protected_raw_edge_ids=protected_raw_edge_ids,
+            endpoint_namespaces=endpoint_namespaces,
         )
 
 
@@ -466,6 +504,8 @@ def _immutable_raw_fact_issues(
 def _acl_issues_for_patch(
     engine: _MaintenanceEngineLike,
     patch: MaintenancePatch,
+    *,
+    endpoint_namespaces: Sequence[str] | None = None,
 ) -> list[MaintenancePatchValidationIssue]:
     """Re-check entity ACLs at the final mutation boundary.
 
@@ -473,6 +513,11 @@ def _acl_issues_for_patch(
     revoked in between, so workspace membership alone is not sufficient for
     existing targets.  Crosslink code has a stricter domain-specific check;
     this shared check covers ordinary maintenance patches as well.
+
+    ``endpoint_namespaces`` widens the namespaces in which target entities may
+    be *found* (read-only visibility proof), never what any namespace scan
+    returns. Ids that resolve in no declared namespace stay invisible and the
+    patch fails closed, exactly as before.
     """
 
     node_ids: set[str] = set()
@@ -525,11 +570,15 @@ def _acl_issues_for_patch(
     existing_node_ids = (node_ids - created_node_ids) | raw_existing_node_ids
     visible_nodes = {
         str(entity.id): entity
-        for entity in _read_entities_by_ids(engine, "node", existing_node_ids)
+        for entity in _read_entities_by_ids_spanning(
+            engine, "node", existing_node_ids, endpoint_namespaces
+        )
     }
     visible_edges = {
         str(entity.id): entity
-        for entity in _read_entities_by_ids(engine, "edge", edge_ids)
+        for entity in _read_entities_by_ids_spanning(
+            engine, "edge", edge_ids, endpoint_namespaces
+        )
     }
     # Core lifecycle writes deliberately operate by identifier and do not run an
     # ACL decision themselves. A filtered read must therefore fail closed here:
@@ -768,6 +817,133 @@ def _raw_fact_ids_for_workspace(
                 if _is_immutable_raw_fact(entity):
                     protected_edges.add(str(entity.id))
     return protected_nodes, protected_edges
+
+
+def _patch_referenced_endpoint_ids(
+    patch: MaintenancePatch,
+) -> tuple[set[str], set[str]]:
+    """Collect the node/edge ids a patch references, excluding same-patch creates.
+
+    Mirrors the endpoint collection of ``_acl_issues_for_patch``: ADD_EDGE
+    endpoints (scalar and N-ary forms), tombstone targets, and redirect
+    targets. Ids created by the same patch are exempt from endpoint
+    resolution and therefore excluded here.
+    """
+    node_ids: set[str] = set()
+    edge_ids: set[str] = set()
+    created_node_ids = {
+        str(operation.node_id)
+        for operation in patch.operations
+        if operation.kind == MaintenanceOperationKind.ADD_NODE and operation.node_id
+    }
+    for operation in patch.operations:
+        if operation.kind == MaintenanceOperationKind.ADD_EDGE:
+            node_ids.update(
+                value
+                for value in (*operation.edge_source_ids, *operation.edge_target_ids)
+                if value
+            )
+        elif operation.kind == MaintenanceOperationKind.TOMBSTONE_NODE:
+            if operation.tombstone_target_id:
+                node_ids.add(operation.tombstone_target_id)
+        elif (
+            operation.kind == MaintenanceOperationKind.REDIRECT_NODE
+            and operation.redirect_target_id
+        ):
+            node_ids.add(operation.redirect_target_id)
+        elif operation.kind == MaintenanceOperationKind.TOMBSTONE_EDGE and operation.tombstone_target_id:
+            edge_ids.add(operation.tombstone_target_id)
+    return node_ids - created_node_ids, edge_ids
+
+
+def _spanning_namespaces(
+    engine: _MaintenanceEngineLike,
+    endpoint_namespaces: Sequence[str] | None,
+) -> list[str]:
+    """Ordered, de-duplicated namespaces: the ambient one first."""
+    spaces: list[str] = []
+    candidates = [str(getattr(engine, "namespace", "default"))] + [
+        str(name) for name in (endpoint_namespaces or ())
+    ]
+    for space in candidates:
+        if space and space not in spaces:
+            spaces.append(space)
+    return spaces
+
+
+def _workspace_endpoint_namespaces(workspace_id: str) -> tuple[str, ...]:
+    """Default endpoint visibility for workspace-scoped maintenance patches.
+
+    Mirrors the endpoint-space set the document_edit resolver may open for a
+    workspace (ADR ``doc/adr_cross_namespace_document_edit.md`` D1): a
+    workspace-scoped patch may reference source pages, base_kg extractions, or
+    curated knowledge as endpoints, so all three declared graph spaces are
+    opened for id-keyed visibility proof. Conversation/thread scopes are
+    intentionally excluded: their patches only reference entities inside their
+    own conversation namespaces.
+    """
+
+    namespaces = WorkspaceNamespaces(workspace_id)
+    return (
+        namespaces.source_space,
+        namespaces.base_kg_space,
+        namespaces.curated_kg_space,
+    )
+
+
+def _read_ids_spanning_namespaces(
+    engine: _MaintenanceEngineLike,
+    kind: str,
+    ids: set[str],
+    endpoint_namespaces: Sequence[str] | None,
+) -> set[str]:
+    """Resolve explicit ids across the ambient namespace plus declared spaces.
+
+    Id-keyed reads are the unbounded-truncation-safe counterpart of bare
+    namespace scans: only the patch's own referenced ids are looked up, one
+    namespace at a time, so a declared endpoint in another graph space is
+    found without widening any scan. Ids that resolve nowhere are absent
+    from the result (validation then fails closed).
+    """
+    if not ids:
+        return set()
+    found: set[str] = set()
+    remaining = set(ids)
+    for space in _spanning_namespaces(engine, endpoint_namespaces):
+        if not remaining:
+            break
+        with _temporary_namespace(engine, space):
+            found |= _read_active_ids(engine, kind, ids=sorted(remaining))
+        remaining -= found
+    return found
+
+
+def _read_entities_by_ids_spanning(
+    engine: _MaintenanceEngineLike,
+    kind: str,
+    ids: set[str],
+    endpoint_namespaces: Sequence[str] | None,
+) -> list[MaintenanceEntity]:
+    """``_read_entities_by_ids`` widened across declared endpoint namespaces.
+
+    Each namespace is opened explicitly; the first namespace (ambient) wins
+    for duplicate ids. Without declared namespaces this is exactly the
+    previous ambient-namespace-only behaviour.
+    """
+    if not ids:
+        return []
+    if not endpoint_namespaces:
+        return _read_entities_by_ids(engine, kind, ids)
+    found: dict[str, MaintenanceEntity] = {}
+    remaining = set(ids)
+    for space in _spanning_namespaces(engine, endpoint_namespaces):
+        if not remaining:
+            break
+        with _temporary_namespace(engine, space):
+            for entity in _read_entities_by_ids(engine, kind, remaining):
+                found.setdefault(str(entity.id), entity)
+        remaining -= set(found)
+    return list(found.values())
 
 
 def _read_entities_by_ids(

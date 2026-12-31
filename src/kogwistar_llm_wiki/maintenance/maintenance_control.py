@@ -653,23 +653,57 @@ class MaintenanceControl:
             return self._state
 
     def serve(self, stop_event: threading.Event) -> threading.Thread:
-        """Start a short JSON-lines control server and return its daemon thread."""
+        """Start a short JSON-lines control server and return its daemon thread.
+
+        When the socket can bind, it is bound and listening before this
+        method returns, so a caller may connect as soon as it receives the
+        thread; there is no window where the socket file exists but
+        ``listen()`` has not run yet (that race surfaced as
+        ``ConnectionRefusedError`` on loaded CI hosts). A control socket
+        that cannot bind (a host without ``AF_UNIX``, or an ``AF_UNIX`` path
+        limit exceeded by a deep data dir) keeps the daemon's degraded
+        behavior: ``serve()`` still returns a daemon thread, and callers
+        such as ``send_control_command`` fall back to durable state.
+        """
         self.root.mkdir(parents=True, exist_ok=True)
         try:
             self.socket_path.unlink()
         except FileNotFoundError:
             pass
 
-        def run() -> None:
-            unix_family = getattr(socket, "AF_UNIX", None)
-            if not isinstance(unix_family, int):
-                return
-            server = socket.socket(unix_family, socket.SOCK_STREAM)
+        unix_family = getattr(socket, "AF_UNIX", None)
+        server: socket.socket | None = None
+        if isinstance(unix_family, int):
             try:
+                server = socket.socket(unix_family, socket.SOCK_STREAM)
                 server.bind(str(self.socket_path))
                 os.chmod(self.socket_path, 0o600)
                 server.listen(4)
-                server.settimeout(0.5)
+            except OSError:
+                # Never crash the daemon over the control socket; the durable
+                # state fallback in send_control_command covers this.
+                if server is not None:
+                    server.close()
+                try:
+                    self.socket_path.unlink()
+                except FileNotFoundError:
+                    pass
+                server = None
+
+        if server is None:
+            def _no_control_server() -> None:
+                return None
+
+            thread = threading.Thread(
+                target=_no_control_server, name="maintenance-control", daemon=True
+            )
+            thread.start()
+            return thread
+
+        server.settimeout(0.5)
+
+        def run() -> None:
+            try:
                 while not stop_event.is_set():
                     try:
                         connection, _ = server.accept()

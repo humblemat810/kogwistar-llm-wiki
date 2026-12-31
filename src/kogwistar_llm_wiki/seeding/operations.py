@@ -85,6 +85,9 @@ def seed_graph_bundle(
     source_added = node_added = edge_added = hyperedge_added = existing = 0
 
     with _temporary_namespace(engines.kg, namespace):
+        # Admission is decided by entity id plus ``seed_bundle_id``, so an extra
+        # metadata filter would only risk hiding a row this bundle must see.
+        # Namespace isolation and limit truncation belong to the core read path.
         current_nodes = {str(item.id): item for item in engines.kg.read.get_nodes(limit=10_000)}
         current_edges = {str(item.id): item for item in engines.kg.read.get_edges(limit=10_000)}
         for source in canonical.sources:
@@ -134,6 +137,9 @@ def export_graph_seed_bundle(
 
     namespace = WorkspaceNamespaces(workspace_id).curated_kg_space
     with _temporary_namespace(engines.kg, namespace):
+        # Export is filtered by ``seed_bundle_id`` / seed owner below, so the
+        # read stays unqualified; the core read path supplies namespace
+        # isolation and applies ``limit`` within that namespace.
         nodes = [
             item
             for item in engines.kg.read.get_nodes(limit=10_000, resolve_mode="include_tombstones")

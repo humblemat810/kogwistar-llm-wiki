@@ -139,12 +139,6 @@ def test_control_socket_recv_timeout_recovers_from_rogue_client(tmp_path) -> Non
     stop_event = threading.Event()
     server_thread = control.serve(stop_event)
     try:
-        deadline = time.time() + 5.0
-        while not control.socket_path.exists():
-            if time.time() > deadline:
-                raise AssertionError("control socket never appeared")
-            time.sleep(0.05)
-
         # Rogue client: connects and holds the connection open without sending
         # anything. Without a recv timeout on the accepted connection, the
         # server blocks here forever and can never accept another client.
@@ -178,11 +172,6 @@ def _start_control_server(tmp_path) -> tuple[MaintenanceControl, threading.Event
         pytest.skip("AF_UNIX sockets are unavailable on this host")
     stop_event = threading.Event()
     server_thread = control.serve(stop_event)
-    deadline = time.time() + 5.0
-    while not control.socket_path.exists():
-        if time.time() > deadline:
-            raise AssertionError("control socket never appeared")
-        time.sleep(0.05)
     return control, stop_event, server_thread
 
 

@@ -412,7 +412,10 @@ class MaintenanceBudgetMixin:
             with _temporary_namespace(self.engines.kg, ns.curated_kg_space):
                 nodes = cast(
                     list[_BackgroundNode],
-                    self.engines.kg.read.get_nodes(limit=500),
+                    self.engines.kg.read.get_nodes(
+                        limit=500,
+                        where=ns.scan_filter(GraphSpace.CURATED_KG),
+                    ),
                 )
         except Exception as exc:
             logger.warning("Background maintenance selection degraded: %s", exc)

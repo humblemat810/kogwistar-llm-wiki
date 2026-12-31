@@ -349,14 +349,17 @@ def test_curation_topology_link_with_fuzzy_span_persists(pipeline) -> None:
             ),
         ],
     )
-    result = apply_maintenance_patch(
-        engine,
-        patch,
-        namespace_prefix=f"ws:{workspace_id}:",
-    )
-    assert result.status.value == "applied", result.validation.model_dump()
-
+    # The applier writes under the ambient namespace by design; production
+    # reaches it through apply_maintenance_patch_for_scope, which opens the
+    # workspace's curated space first. Mirror that here so the write and the
+    # read-back below land in the same graph space.
     with _temporary_namespace(engine, namespaces.curated_kg_space):
+        result = apply_maintenance_patch(
+            engine,
+            patch,
+            namespace_prefix=f"ws:{workspace_id}:",
+        )
+        assert result.status.value == "applied", result.validation.model_dump()
         persisted_edges = engine.read.get_edges(
             ids=["ws:smoke-curation:edge:cites-magiccube"]
         )

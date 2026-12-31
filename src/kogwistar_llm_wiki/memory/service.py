@@ -398,9 +398,20 @@ class MemoryService:
     def _read_records(self, workspace_id: str) -> list[MemoryRecord]:
         namespace = WorkspaceNamespaces(workspace_id).conv_fg
         with _temporary_namespace(self.engines.conversation, namespace):
-            # Filter after reconstruction because PostgreSQL, Chroma, and the
-            # in-memory backend do not share identical nested-where behavior.
-            nodes = self.engines.conversation.read.get_nodes(limit=1000)
+            # Name the workspace and artifact kind in the read itself: a bare
+            # limit scan truncates at ``limit`` before the post-filter below can
+            # see the rows it wants. The post-filter stays as a second gate
+            # because PostgreSQL, Chroma, and the in-memory backend do not share
+            # identical nested-where behavior.
+            nodes = self.engines.conversation.read.get_nodes(
+                limit=1000,
+                where={
+                    "$and": [
+                        {"workspace_id": workspace_id},
+                        {"artifact_kind": MemoryService.artifact_kind},
+                    ]
+                },
+            )
         records: list[MemoryRecord] = []
         for node in nodes:
             metadata = dict(getattr(node, "metadata", {}) or {})

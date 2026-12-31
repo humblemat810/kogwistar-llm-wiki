@@ -235,3 +235,121 @@ def test_thread_scoped_patch_can_mutate_its_own_thread_entity(pipeline) -> None:
         )],
     )
     assert apply_maintenance_patch_for_scope(pipeline.engines, tombstone).status == "applied"
+
+
+def _write_source_page(engine, namespace: WorkspaceNamespaces, node_id: str) -> None:
+    node = Node(
+        id=node_id,
+        label="Raw page",
+        type="entity",
+        summary="A raw ingested page awaiting curation",
+        doc_id=f"doc::{node_id}",
+        mentions=[Grounding(spans=[Span.from_dummy_for_conversation(node_id)])],
+        metadata={
+            "workspace_id": namespace.workspace_id,
+            "graph_space": "source",
+        },
+    )
+    with _temporary_namespace(engine, namespace.source_space):
+        engine.write.add_node(node)
+
+
+def test_workspace_patch_resolves_source_space_endpoints_by_default(pipeline) -> None:
+    """Regression: workspace patches may reference source-space page endpoints.
+
+    Namespace-scoped reads isolate graph spaces strictly, so a workspace-scoped
+    patch whose ADD_EDGE endpoints live in ``source`` must still resolve them
+    through the declared endpoint spaces (proof-only widening); the edge is
+    written into ``curated_kg`` like any workspace patch.
+    """
+    workspace_id = "scope-endpoint-widening"
+    ns = WorkspaceNamespaces(workspace_id)
+    _write_source_page(pipeline.engines.kg, ns, "source-page-one")
+    _write_source_page(pipeline.engines.kg, ns, "source-page-two")
+
+    patch = MaintenancePatch(
+        patch_id="patch-cross-space-grouping",
+        intent=MaintenanceIntent.DERIVE_ENTITY,
+        scope=MaintenanceScope(workspace_id=workspace_id),
+        operations=[MaintenancePatchOperation(
+            operation_id="op-group-pages",
+            kind=MaintenanceOperationKind.ADD_EDGE,
+            edge_id="edge::group::one",
+            relation="member_of_document",
+            label="page belongs to document",
+            from_node_id="source-page-one",
+            to_node_id="source-page-two",
+            provenance=_provenance("doc::group"),
+        )],
+    )
+
+    result = apply_maintenance_patch_for_scope(pipeline.engines, patch)
+
+    assert result.status == "applied"
+    with _temporary_namespace(pipeline.engines.kg, ns.curated_kg_space):
+        persisted_edges = pipeline.engines.kg.read.get_edges(ids=["edge::group::one"])
+    assert len(persisted_edges) == 1
+    assert sorted(persisted_edges[0].source_ids) == ["source-page-one"]
+    assert sorted(persisted_edges[0].target_ids) == ["source-page-two"]
+
+
+def test_conversation_scoped_patch_does_not_widen_endpoint_visibility(pipeline) -> None:
+    """Conversation scopes stay ambient-only: no source-space endpoint widening."""
+    workspace_id = "scope-endpoint-conversation"
+    ns = WorkspaceNamespaces(workspace_id)
+    _write_source_page(pipeline.engines.kg, ns, "source-page-conv")
+
+    patch = MaintenancePatch(
+        patch_id="patch-conversation-cross-space",
+        intent=MaintenanceIntent.DERIVE_ENTITY,
+        scope=MaintenanceScope(
+            workspace_id=workspace_id,
+            scope_kind="conversation",
+            conversation_id="conversation:scope-endpoint-conversation:lane-1",
+        ),
+        operations=[MaintenancePatchOperation(
+            operation_id="op-group-conv",
+            kind=MaintenanceOperationKind.ADD_EDGE,
+            edge_id="edge::group::conv",
+            relation="member_of_document",
+            label="page belongs to document",
+            from_node_id="source-page-conv",
+            to_node_id="source-page-conv",
+            provenance=_provenance(),
+        )],
+    )
+
+    result = apply_maintenance_patch_for_scope(
+        pipeline.engines,
+        patch,
+        namespace_prefix=f"ws:{workspace_id}:",
+    )
+
+    assert result.status == "rejected"
+    assert any(issue.code == "missing_edge_endpoint" for issue in result.validation.issues)
+
+
+def test_workspace_patch_unresolvable_endpoint_fails_closed(pipeline) -> None:
+    """Ids that resolve in no declared namespace stay invisible and fail closed."""
+    workspace_id = "scope-endpoint-fail-closed"
+
+    patch = MaintenancePatch(
+        patch_id="patch-endpoint-nowhere",
+        intent=MaintenanceIntent.DERIVE_ENTITY,
+        scope=MaintenanceScope(workspace_id=workspace_id),
+        operations=[MaintenancePatchOperation(
+            operation_id="op-group-nowhere",
+            kind=MaintenanceOperationKind.ADD_EDGE,
+            edge_id="edge::group::nowhere",
+            relation="member_of_document",
+            label="page belongs to document",
+            from_node_id="nowhere::page",
+            to_node_id="nowhere::page",
+            provenance=_provenance(),
+        )],
+    )
+
+    result = apply_maintenance_patch_for_scope(pipeline.engines, patch)
+
+    assert result.status == "rejected"
+    assert any(issue.code == "missing_edge_endpoint" for issue in result.validation.issues)

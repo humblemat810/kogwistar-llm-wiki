@@ -58,11 +58,15 @@ class DocumentEditEndpointResolution:
     resolved namespaces; ``owner_namespaces`` maps each id to the first
     namespace (in declaration order) that contains it; ``missing_node_ids``
     lists requested ids that resolved nowhere.
+    ``resolved_namespaces`` lists the engine namespace strings actually
+    searched (after RBAC filtering), so the patch applier can prove ACL
+    visibility in exactly those spaces without re-deriving the mapping.
     """
 
     active_node_ids: set[str] = field(default_factory=set)
     owner_namespaces: dict[str, str] = field(default_factory=dict)
     missing_node_ids: tuple[str, ...] = ()
+    resolved_namespaces: tuple[str, ...] = ()
 
 
 def resolve_document_edit_endpoints(
@@ -95,12 +99,15 @@ def resolve_document_edit_endpoints(
     }
     union: set[str] = set()
     owners: dict[str, str] = {}
+    searched_spaces: list[str] = []
     for name in namespaces_tuple:
         if name not in allowed:
             continue
         space = space_by_name.get(name)
         if space is None:
             continue
+        if space not in searched_spaces:
+            searched_spaces.append(space)
         with _temporary_namespace(engines.kg, space):
             active = _read_active_ids(engines.kg, "node")
         for node_id in active:
@@ -120,6 +127,7 @@ def resolve_document_edit_endpoints(
         active_node_ids=union,
         owner_namespaces=owners,
         missing_node_ids=missing,
+        resolved_namespaces=tuple(searched_spaces),
     )
 
 
@@ -202,6 +210,7 @@ def apply_document_edit(
         patch,
         namespace_prefix=f"ws:{proposal.workspace_id}:",
         active_node_ids=endpoint_resolution.active_node_ids,
+        endpoint_namespaces=endpoint_resolution.resolved_namespaces,
     )
     return {
         "applied": result.status.value == "applied",

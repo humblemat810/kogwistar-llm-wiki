@@ -96,6 +96,16 @@ pub struct OntologyEdgeShapeDescriptor {
 
 /// Declares which graph spaces document_edit endpoints resolve in (mirrors
 /// Python `OntologyEndpointResolution`; ADR D5).
+///
+/// PYTHON_PARITY_NOTE_V1: the namespace contract mirrors Python
+/// `agent.document_edit_apply.apply_document_edit`, which forwards the
+/// resolved `endpoint_namespaces` to `maintenance.maintenance_patch_apply.
+/// apply_maintenance_patch_for_scope` for read-only endpoint visibility
+/// proof (the write namespace stays `curated_kg`). Graph application itself
+/// is Python-side only: the Rust `document_edit` MCP tool validates and
+/// persists the proposal (`store.write`), while the applier port does not
+/// exist in Rust yet. This struct therefore pins the validation/proposal
+/// half of the contract; keep both halves digest-compatible.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OntologyEndpointResolution {
     pub namespaces: Vec<String>,

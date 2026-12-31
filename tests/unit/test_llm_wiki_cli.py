@@ -850,8 +850,12 @@ def test_report_cli_can_scope_lane_groups(namespace_engines, tmp_path, monkeypat
         return namespace_engines
 
     monkeypatch.setattr(llm_wiki_cli, "_build_engines", _fake_build_engines)
-    monkeypatch.setattr("kogwistar_llm_wiki.workbench.inspection._temporary_namespace", _fake_temporary_namespace)
-    monkeypatch.setattr("kogwistar_llm_wiki.workbench.review_query._temporary_namespace", _fake_temporary_namespace)
+    # NOTE: no _fake_temporary_namespace monkeypatch here. These engines are
+    # real, and namespace-scoped reads bind through the core scoped_namespace
+    # primitive; the fake only sets ``current_namespace`` (the mechanism the
+    # SimpleNamespace fake engines in the other CLI tests use) and would
+    # silently disable namespace binding on the report read path, so the
+    # review-artifact scan would never see the rows written under conv_bg.
 
     exit_code = llm_wiki_cli.main(
         [

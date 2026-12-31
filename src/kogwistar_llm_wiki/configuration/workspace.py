@@ -54,6 +54,24 @@ class WorkspaceNamespaces:
     def space_descriptor(self, graph_space: GraphSpace, *, lane: str | None = None) -> GraphSpaceNamespace:
         return GraphSpaceNamespace(workspace_id=self.workspace_id, graph_space=graph_space, lane=lane)
 
+    def scan_filter(
+        self, graph_space: GraphSpace, *, lane: str | None = None
+    ) -> dict[str, str]:
+        """Return the metadata filter that pins a graph scan to one graph space.
+
+        ``_temporary_namespace`` binds the engine namespace, and the core read
+        path turns that into a namespace equality filter. A bounded ``limit``
+        scan still has to name the workspace and graph space explicitly, because
+        the namespace is a coarser key than the ``workspace_id``/``graph_space``
+        metadata the write path stamps: an under-qualified scan truncates at
+        ``limit`` before reaching the rows the caller actually wants, and a later
+        in-process filter cannot recover rows that were never returned.
+
+        This reuses :meth:`GraphSpaceNamespace.metadata`, the same builder the
+        writers use, so the filter and the stamped metadata cannot drift apart.
+        """
+        return self.space_descriptor(graph_space, lane=lane).metadata()
+
     @property
     def conv_fg(self) -> str:
         return f"ws:{self.workspace_id}:conv:fg"

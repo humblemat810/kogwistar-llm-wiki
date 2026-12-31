@@ -2236,6 +2236,11 @@ class MaintenanceExecutionWorkerMixin(MaintenanceWorkerLike):
         edge_records: list[dict[str, object]] = []
         with _temporary_namespace(self.engines.kg, namespaces.curated_kg_space):
             scan_limit = min(512, max(64, (budget.max_edges or 64) * 4))
+            # No extra metadata filter: the endpoint intersection below is the
+            # only admissibility rule, so narrowing the read by ``graph_space``
+            # or ``workspace_id`` would drop edges it is meant to consider.
+            # Namespace isolation and limit truncation belong to the core read
+            # path, which constrains by the engine namespace.
             all_edges = list(self.engines.kg.read.get_edges(limit=scan_limit))
             related_edges = []
             neighbor_ids: set[str] = set()

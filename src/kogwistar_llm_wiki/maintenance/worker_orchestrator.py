@@ -208,7 +208,16 @@ class MaintenanceOrchestratorWorkerMixin(MaintenanceWorkerLike):
         redirected_by_source: dict[str, int] = {}
         try:
             with _temporary_namespace(self.engines.kg, ns.curated_kg_space):
-                curated_nodes = list(self.engines.kg.read.get_nodes(limit=_CURATED_SCAN_LIMIT))
+                curated_nodes = list(
+                    self.engines.kg.read.get_nodes(
+                        limit=_CURATED_SCAN_LIMIT,
+                        # The admission rule below already requires this
+                        # ``workspace_id``, so naming it in the read is
+                        # behaviour-preserving and stops the limit from being
+                        # consumed by rows triage would discard anyway.
+                        where={"workspace_id": workspace_id},
+                    )
+                )
         except Exception as exc:
             logger.warning("Orchestrator curated scan degraded: %s", exc)
             curated_nodes = []
@@ -241,7 +250,12 @@ class MaintenanceOrchestratorWorkerMixin(MaintenanceWorkerLike):
         snapshots: dict[str, SourceTriageSnapshot] = {}
         try:
             with _temporary_namespace(self.engines.kg, ns.source_space):
-                source_nodes = list(self.engines.kg.read.get_nodes(limit=_SOURCE_SCAN_LIMIT))
+                source_nodes = list(
+                    self.engines.kg.read.get_nodes(
+                        limit=_SOURCE_SCAN_LIMIT,
+                        where={"workspace_id": workspace_id},
+                    )
+                )
         except Exception as exc:
             logger.warning("Orchestrator source scan degraded: %s", exc)
             source_nodes = []
