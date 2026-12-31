@@ -7,9 +7,9 @@ import yaml
 
 WORKFLOW = Path(".github/workflows/ci.yml")
 FULL_WORKFLOW = Path(".github/workflows/ci-full.yml")
-CORE_REVISION = "2ccf48ba64e8a938953297ac16b1411dbe0bda4a"
-PARSER_REVISION = "d1a0b221c82ca322f3663fd60f461e7240972449"
-SINK_REVISION = "cffa89f64c1ef259ce08cef009c7d9303bbef78c"
+CORE_REVISION = "70f82cb34c7d61c506c5e75c00047cd5ba8ec2fa"
+PARSER_REVISION = "3cf093b9f673e3185f207bc737ed63b4e21c6e22"
+SINK_REVISION = "00ccff04a31d979ddbff60f546e682fa72c55f9c"
 
 
 def _workflow() -> dict[str, object]:
@@ -49,7 +49,7 @@ def test_workflows_pin_the_bumped_kogwistar_core() -> None:
     for path in pinned_workflows:
         content = path.read_text(encoding="utf-8")
         assert CORE_REVISION in content, path
-        assert "9f36d88a8148e7a643fa72ca49f955228f17308d" not in content, path
+        assert "b204919b1cad8d6a26629c30cdc0768b5e75319f" not in content, path
 
 
 def test_workflows_pin_the_core_aligned_sibling_releases() -> None:

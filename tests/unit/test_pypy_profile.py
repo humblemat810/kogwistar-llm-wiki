@@ -255,10 +255,10 @@ def test_parser_uses_the_released_kogwistar_package() -> None:
         encoding="utf-8"
     )
 
-    assert parser_pin == "0.8.12"
+    assert parser_pin == "0.8.14"
     assert locked_package["version"] == parser_pin
     assert "source" not in locked_package
-    assert "ref: v0.8.12" in parser_ci_workflow
+    assert "ref: v0.8.14" in parser_ci_workflow
 
 
 @pytest.mark.ci

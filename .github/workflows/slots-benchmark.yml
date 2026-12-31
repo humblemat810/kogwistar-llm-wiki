@@ -13,9 +13,9 @@ permissions:
   contents: read
 
 env:
-  KOGWISTAR_REVISION: 2ccf48ba64e8a938953297ac16b1411dbe0bda4a
-  KG_DOC_PARSER_REVISION: d1a0b221c82ca322f3663fd60f461e7240972449
-  OBSIDIAN_SINK_REVISION: cffa89f64c1ef259ce08cef009c7d9303bbef78c
+  KOGWISTAR_REVISION: 70f82cb34c7d61c506c5e75c00047cd5ba8ec2fa
+  KG_DOC_PARSER_REVISION: 3cf093b9f673e3185f207bc737ed63b4e21c6e22
+  OBSIDIAN_SINK_REVISION: 00ccff04a31d979ddbff60f546e682fa72c55f9c
   # actions/setup-python does not publish a PyPy 3.12 build, so this lane
   # installs the same pinned, checksum-verified archive that pypy-312-ci.yml
   # and Dockerfile.pypy-ci use. Keep these two values in step with those files.
