@@ -684,6 +684,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "kogwistar-llm-wiki-port-contracts"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror",
+ "uuid",
+]
+
+[[package]]
 name = "libc"
 version = "0.2.191"
 source = "registry+https://github.com/rust-lang/crates.io-index"

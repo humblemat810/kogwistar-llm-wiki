@@ -1,0 +1,22 @@
+[package]
+name = "kogwistar-llm-wiki-port-contracts"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+# Shim view over the wasm-safe subset of kogwistar-llm-wiki-port. The source
+# files stay in the port crate (keeping the Rust module tree aligned with the
+# Python package layout); this crate compiles those same files for
+# wasm32-unknown-unknown so browser consumers reuse the exact Rust
+# implementations instead of a TypeScript rewrite. No logic is copied, moved,
+# or duplicated. The excluded port modules (auth, MCP runtime, HTTP, daemons,
+# document_edit) have filesystem/socket/native-crypto dependencies and remain
+# native-only.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+# Only deterministic v5 IDs are used here; v4/getrandom is not required.
+uuid = { version = "1", default-features = false, features = ["v5"] }
