@@ -11,6 +11,8 @@ from kogwistar_llm_wiki.policies.promotion_review import (
     build_promotion_reviewer,
 )
 from kogwistar_llm_wiki.policies.rules import LlmWikiPolicies, LlmWikiPromotionPolicy
+from kogwistar_llm_wiki.configuration.workspace import WorkspaceNamespaces
+from kogwistar_llm_wiki.utils import _temporary_namespace
 
 
 class _FakeProviderSettings:
@@ -128,8 +130,13 @@ def test_llm_mode_approve_automatic_promotes_and_audits(namespace_engines):
     artifacts = pipeline.run(request)
     assert artifacts.promoted_entity_id is not None
     assert reviewer.calls == 1
-    curated = pipeline.engines.kg.read.get_nodes(ids=[artifacts.promoted_entity_id])[0]
-    meta = curated.metadata
+    # Promotion writes the entity into the workspace's curated graph space;
+    # read it back there instead of the ambient namespace.
+    ns = WorkspaceNamespaces("llm-gate")
+    with _temporary_namespace(pipeline.engines.kg, ns.curated_kg_space):
+        promoted = pipeline.engines.kg.read.get_nodes(ids=[artifacts.promoted_entity_id])
+    assert promoted, "promoted entity must be readable in the curated graph space"
+    meta = promoted[0].metadata
     assert meta["promotion_decision_reason"] == "llm critic approved promotion"
     decision_meta = json.loads(meta["promotion_decision_metadata"])
     assert decision_meta["auto_accept_mode"] == "llm"
@@ -157,7 +164,11 @@ def test_llm_mode_reject_pending(namespace_engines):
     request = _make_request(promotion_mode="sync", auto_accept_mode="llm")
     artifacts = pipeline.run(request)
     assert artifacts.promoted_entity_id is None
-    curated = pipeline.engines.kg.read.get_nodes(where={"artifact_kind": "promoted_knowledge", "workspace_id": "llm-gate"})
+    # The absence assertion is only meaningful when scanned inside the curated
+    # graph space; an ambient scan would prove nothing about promotion.
+    ns = WorkspaceNamespaces("llm-gate")
+    with _temporary_namespace(pipeline.engines.kg, ns.curated_kg_space):
+        curated = pipeline.engines.kg.read.get_nodes(where={"artifact_kind": "promoted_knowledge", "workspace_id": "llm-gate"})
     assert not curated
 
 

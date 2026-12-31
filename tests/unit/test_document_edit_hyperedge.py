@@ -247,15 +247,17 @@ def test_hyperedge_apply_persists_multi_source_edge() -> None:
                 )
             ],
         )
-        result = apply_maintenance_patch(
-            engines.kg,
-            patch,
-            active_node_ids={*page_ids, group_id},
-            namespace_prefix=f"ws:{_WORKSPACE}:",
-        )
-        assert result.status.value == "applied", result.validation.model_dump()
-
+        # The applier writes under the ambient namespace by design; the
+        # production scope wrapper opens the curated space first. Mirror it so
+        # the edge and the read-back below share one graph space.
         with _temporary_namespace(engines.kg, ns.curated_kg_space):
+            result = apply_maintenance_patch(
+                engines.kg,
+                patch,
+                active_node_ids={*page_ids, group_id},
+                namespace_prefix=f"ws:{_WORKSPACE}:",
+            )
+            assert result.status.value == "applied", result.validation.model_dump()
             persisted = engines.kg.read.get_edges(ids=[edge_id])
         assert len(persisted) == 1
         edge = persisted[0]

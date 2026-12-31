@@ -353,7 +353,7 @@ fn parse_iso8601(text: &str) -> Option<SystemTime> {
     let (hour_str, rest) = time_part.split_once(':')?;
     let (minute_str, rest) = rest.split_once(':')?;
     let (second_str, offset_str) = rest
-        .find(|c: char| c == '+' || c == '-')
+        .find(['+', '-'])
         .map(|idx| rest.split_at(idx))
         .unwrap_or((rest, ""));
 

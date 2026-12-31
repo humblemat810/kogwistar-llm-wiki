@@ -15,7 +15,8 @@
 
 Downstream reported that background maintenance selection returned rows from
 outside the intended namespace. The root cause was two-fold, and the fix
-lands in core `0.8.12` (pinned revision `da5a2253`, PR #108):
+lands in core `0.8.12` plus the endpoint-resolution follow-up (pinned
+revision `2ccf48ba`, PR #108 head):
 
 - **Core: Python-backend reads were not namespace-scoped.** The PostgreSQL
   and in-memory backends filter only by `ids`/`where`; the Rust path isolates
@@ -33,6 +34,16 @@ lands in core `0.8.12` (pinned revision `da5a2253`, PR #108):
   isolates reads by namespace; this release fixes the Python fallback and the
   messaging resolution. `effective_namespace()` is a Python-side convenience
   with no Rust counterpart.
+- **Core: cross-namespace endpoint resolution.** Strict namespace-scoped
+  reads also hid endpoint ids that legitimately live in another declared
+  graph space (curated grouping edges referencing source-space pages).
+  `adjudicate.classify_endpoint_id` and `persist.assert_endpoints_exist`
+  now confirm those ids at the unscoped id-keyed backend primitives
+  (identical on Python and native backends); projection reads stay strictly
+  isolated and unknown ids still fail closed. On the llm-wiki side,
+  `apply_maintenance_patch` gained an `endpoint_namespaces` proof-only
+  widening (workspace-scoped patches default to source/base_kg/curated),
+  and `apply_document_edit` forwards the resolver's resolved namespaces.
 
 ### Scan qualification in llm-wiki reads
 
@@ -92,7 +103,8 @@ under `_temporary_namespace` with a bounded limit:
 
 ## Pin
 
-- `KOGWISTAR_REVISION` updated to `da5a2253cff86a76db27de66c00c63609f5ed092`
-  (core `0.8.12`, PR #108 head) in all nine workflows that carry it, plus
+- `KOGWISTAR_REVISION` updated to `2ccf48ba64e8a938953297ac16b1411dbe0bda4a`
+  (core `0.8.12` + cross-namespace endpoint resolution, PR #108 head) in all
+  nine workflows that carry it, plus
   `CORE_REVISION` in `tests/integration/test_rmp_ci_contract.py` and
   `doc/pypy_3_12_compatibility_matrix.md`.
