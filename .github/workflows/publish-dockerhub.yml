@@ -26,8 +26,8 @@ jobs:
       # the release image. The adapter source revisions are immutable merged
       # main commits and are installed directly by the release build.
       KOGWISTAR_REVISION: 2ccf48ba64e8a938953297ac16b1411dbe0bda4a
-      KG_DOC_PARSER_REVISION: 32385919e6a2cfb1f5fcbb76a17fd5af8806f02d
-      OBSIDIAN_SINK_REVISION: ec532fa332cb67955d59558d475a5fee35bab477
+      KG_DOC_PARSER_REVISION: d1a0b221c82ca322f3663fd60f461e7240972449
+      OBSIDIAN_SINK_REVISION: cffa89f64c1ef259ce08cef009c7d9303bbef78c
       PINECONE_REVISION: f66f6bc9755f55ab0411a52838e0aae7c241f62c
       QDRANT_REVISION: af16f6864c1839add7e74f87d29b0d5503d626fc
     steps:
@@ -98,8 +98,8 @@ jobs:
       # Keep the application image reproducible even though these packages are
       # maintained as sibling repositories rather than Git submodules.
       KOGWISTAR_REVISION: 2ccf48ba64e8a938953297ac16b1411dbe0bda4a
-      KG_DOC_PARSER_REVISION: 32385919e6a2cfb1f5fcbb76a17fd5af8806f02d
-      OBSIDIAN_SINK_REVISION: ec532fa332cb67955d59558d475a5fee35bab477
+      KG_DOC_PARSER_REVISION: d1a0b221c82ca322f3663fd60f461e7240972449
+      OBSIDIAN_SINK_REVISION: cffa89f64c1ef259ce08cef009c7d9303bbef78c
       PINECONE_REVISION: f66f6bc9755f55ab0411a52838e0aae7c241f62c
       QDRANT_REVISION: af16f6864c1839add7e74f87d29b0d5503d626fc
     steps:
@@ -175,8 +175,8 @@ jobs:
     timeout-minutes: 90
     env:
       KOGWISTAR_REVISION: 2ccf48ba64e8a938953297ac16b1411dbe0bda4a
-      KG_DOC_PARSER_REVISION: 32385919e6a2cfb1f5fcbb76a17fd5af8806f02d
-      OBSIDIAN_SINK_REVISION: ec532fa332cb67955d59558d475a5fee35bab477
+      KG_DOC_PARSER_REVISION: d1a0b221c82ca322f3663fd60f461e7240972449
+      OBSIDIAN_SINK_REVISION: cffa89f64c1ef259ce08cef009c7d9303bbef78c
       PINECONE_REVISION: f66f6bc9755f55ab0411a52838e0aae7c241f62c
       QDRANT_REVISION: af16f6864c1839add7e74f87d29b0d5503d626fc
     steps:
