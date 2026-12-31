@@ -141,6 +141,9 @@ def build_workspace_graph_artifact_dump(
 
     for graph_space, engine, namespace in graph_spaces:
         with _temporary_namespace(engine, namespace):
+            # Counts and samples describe whatever lives in this namespace,
+            # including rows that predate ``graph_space`` metadata; the core read
+            # path supplies namespace isolation and applies the limit within it.
             nodes = engine.read.get_nodes(limit=raw_limit_per_space)
             edges = engine.read.get_edges(limit=raw_limit_per_space)
         raw_nodes.extend(

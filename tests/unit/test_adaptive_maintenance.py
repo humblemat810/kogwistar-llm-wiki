@@ -296,6 +296,100 @@ def test_background_cycle_excludes_unscoped_and_operational_entities(monkeypatch
     assert [item["candidate_id"] for item in payload["candidates"]] == ["knowledge"]
 
 
+def _metadata_filter_matches(metadata: dict[str, object], where: object) -> bool:
+    """Evaluate the flat/$and metadata grammar the graph reads accept."""
+    if not where:
+        return True
+    clauses = where.get("$and") if isinstance(where, dict) else None
+    if isinstance(clauses, list):
+        return all(_metadata_filter_matches(metadata, clause) for clause in clauses)
+    if not isinstance(where, dict):
+        return False
+    return all(metadata.get(key) == value for key, value in where.items())
+
+
+def test_background_cycle_scan_is_qualified_before_limit_truncation(
+    monkeypatch,
+) -> None:
+    """A global first-500 scan must not hide the curated candidates.
+
+    The reported failure was a bare ``get_nodes(limit=500)`` inside a scoped
+    namespace returning workspace-global rows, so every curated node sat past
+    the truncation point and background curation selected nothing.
+    """
+    filler = [
+        FakeNode(
+            f"filler::{index}",
+            [0.0, 1.0],
+            workspace_id="demo",
+            graph_space="source" if index % 2 else "base_kg",
+            entity_type="concept",
+        )
+        for index in range(600)
+    ]
+    curated = [
+        FakeNode(
+            f"knowledge::{index}",
+            [1.0, 0.0],
+            workspace_id="demo",
+            graph_space="curated_kg",
+            entity_type="concept",
+        )
+        for index in range(3)
+    ]
+    global_rows = filler + curated
+    observed_filters: list[object] = []
+
+    def fake_get_nodes(**kwargs):
+        observed_filters.append(kwargs.get("where"))
+        where = kwargs.get("where")
+        limit = kwargs.get("limit")
+        rows = [
+            row
+            for row in global_rows
+            if _metadata_filter_matches(dict(row.metadata), where)
+        ]
+        return rows[:limit] if limit is not None else rows
+
+    enqueued: list[dict[str, object]] = []
+
+    class FakeJobs:
+        def list(self, **_kwargs):
+            return []
+
+        def enqueue(self, **kwargs):
+            enqueued.append(kwargs)
+            return str(kwargs["job_id"])
+
+    daemon = object.__new__(MaintenanceDaemon)
+    daemon.engines = SimpleNamespace(
+        kg=SimpleNamespace(read=SimpleNamespace(get_nodes=fake_get_nodes)),
+        conversation=SimpleNamespace(jobs=FakeJobs()),
+    )
+    daemon.workspace_id = "demo"
+    daemon.background_interval = 1.0
+    daemon._last_background_cycle_at_ms = 0
+    daemon._cycle_number = 0
+    daemon._recent_background_ids = set()
+    daemon._worker = SimpleNamespace(_emit_trace=lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(daemon_module, "_temporary_namespace", lambda *_args: nullcontext())
+
+    daemon._schedule_background_cycle(MaintenanceControlState(background_enabled=True))
+
+    assert observed_filters, "the candidate read must carry an explicit scope filter"
+    assert all(
+        _metadata_filter_matches({"workspace_id": "demo", "graph_space": "curated_kg"}, clause)
+        for clause in (observed_filters[0].get("$and") or [observed_filters[0]])
+    ), observed_filters
+    assert len(enqueued) == 1
+    payload = enqueued[0]["payload"]
+    assert {item["candidate_id"] for item in payload["candidates"]} == {
+        "knowledge::0",
+        "knowledge::1",
+        "knowledge::2",
+    }
+
+
 def test_background_cycle_identity_and_exclusions_survive_restart(tmp_path, monkeypatch) -> None:
     nodes = [
         FakeNode("recent", [1.0, 0.0], workspace_id="demo", graph_space="curated_kg", updated_at_ms=20),

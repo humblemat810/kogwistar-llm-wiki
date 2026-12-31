@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  KOGWISTAR_REVISION: bf1a3ba04a085155d9b3b03fc2e48fce60e737c9
+  KOGWISTAR_REVISION: da5a2253cff86a76db27de66c00c63609f5ed092
   KG_DOC_PARSER_REVISION: 32385919e6a2cfb1f5fcbb76a17fd5af8806f02d
   OBSIDIAN_SINK_REVISION: ec532fa332cb67955d59558d475a5fee35bab477
   # actions/setup-python does not publish a PyPy 3.12 build, so this lane
