@@ -181,9 +181,10 @@ lane-messaging DTO wave additionally slots `LaneMessageSendResult`,
 records are returned by the lane service and retain their dataclass copy
 contract without exposing dynamic attributes.
 
-The CPython artifact records the before/after memory and construction timing in
-`doc/slots_benchmark_cpython.json`. At 10,000 instances, retained peak memory
-fell by approximately 25% to 68% for these classes. Construction timing was
+The CPython artifact recorded the before/after memory and construction timing
+(a one-off run; the machine-specific JSON is no longer checked in — fresh
+artifacts come from the slots-benchmark workflow). At 10,000 instances,
+retained peak memory fell by approximately 25% to 68% for these classes. Construction timing was
 mixed, so no CPU improvement is assumed without a workload-specific profile.
 The next step is not to slot orchestration services automatically: profile a
 real bounded workload first, then preserve `__dict__` for classes with test
@@ -315,9 +316,9 @@ fixture without a material construction-time regression.
 
 ### Recorded baseline
 
-The CPython 3.13 comparison was refreshed in
-`doc/slots_benchmark_cpython.json` using the migrated classes and equivalent
-unslotted baselines at populations of 100 and 10,000. At 10,000 instances, the
+The CPython 3.13 comparison was refreshed in a one-off benchmark run (the
+machine-specific JSON is no longer checked in) using the migrated classes and
+equivalent unslotted baselines at populations of 100 and 10,000. At 10,000 instances, the
 observed retained-memory reduction was approximately 16% to 68% across the
 migrated classes. The benchmark creates fresh mutable list/dict fields in both
 the slotted and unslotted constructors so the comparison does not give either
@@ -391,7 +392,7 @@ To refresh the CPython report:
 ```powershell
 .venv\Scripts\python.exe scripts\benchmark_slots.py `
   --count 100 --count 10000 `
-  --json-out doc\slots_benchmark_cpython.json
+  --json-out test-results\slots_benchmark_cpython.json
 ```
 
 For PyPy, use the same counts with a warm-up population and record the
@@ -400,7 +401,7 @@ interpreter metadata in a separate report:
 ```powershell
 pypy3 scripts\benchmark_slots.py `
   --warmup-count 10000 --count 1000 --count 10000 `
-  --json-out doc\slots_benchmark_pypy311.json
+  --json-out test-results\slots_benchmark_pypy311.json
 ```
 
 ## Review Checklist
