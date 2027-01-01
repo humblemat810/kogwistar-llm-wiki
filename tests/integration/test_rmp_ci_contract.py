@@ -7,9 +7,9 @@ import yaml
 
 WORKFLOW = Path(".github/workflows/ci.yml")
 FULL_WORKFLOW = Path(".github/workflows/ci-full.yml")
-CORE_REVISION = "70f82cb34c7d61c506c5e75c00047cd5ba8ec2fa"
-PARSER_REVISION = "3cf093b9f673e3185f207bc737ed63b4e21c6e22"
-SINK_REVISION = "00ccff04a31d979ddbff60f546e682fa72c55f9c"
+CORE_REVISION = "46ecb976ae08eb11f0be4a0d34330c2465834f00"
+PARSER_REVISION = "e44a54c88be9722a7936ef6747269b53164e13ef"
+SINK_REVISION = "a9ad9fbdb3d743ae85242f3e463790f480791106"
 
 
 def _workflow() -> dict[str, object]:

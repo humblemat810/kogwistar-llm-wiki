@@ -10,13 +10,13 @@ def test_root_package_uses_parser_published_distribution_name() -> None:
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
 
     dependencies = project["project"]["dependencies"]
-    assert "kogwistar>=0.8.14" in dependencies
+    assert "kogwistar>=0.8.15" in dependencies
     assert any(
         requirement.startswith("graph-knowledge-doc-parser")
         for requirement in dependencies
     )
-    assert "graph-knowledge-doc-parser>=0.2.33,<0.3" in dependencies
-    assert "kogwistar-obsidian-sink>=0.2.9,<0.3" in dependencies
+    assert "graph-knowledge-doc-parser>=0.2.34,<0.3" in dependencies
+    assert "kogwistar-obsidian-sink>=0.2.10,<0.3" in dependencies
     assert "kg-doc-parser" not in project["project"]["dependencies"]
     assert project["tool"]["uv"]["sources"]["graph-knowledge-doc-parser"] == {
         "path": "kg-doc-parser",
@@ -27,16 +27,16 @@ def test_root_package_uses_parser_published_distribution_name() -> None:
 def test_release_metadata_matches_current_wiki_version() -> None:
     root = Path(__file__).resolve().parents[2]
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))
-    release_notes = (root / "doc" / "release_0.7.28.md").read_text(encoding="utf-8")
+    release_notes = (root / "doc" / "release_0.7.29.md").read_text(encoding="utf-8")
     package_init = (root / "src" / "kogwistar_llm_wiki" / "__init__.py").read_text(
         encoding="utf-8"
     )
 
-    assert project["project"]["version"] == "0.7.28"
-    assert '__version__ = "0.7.28"' in package_init
-    assert "# LLM-Wiki 0.7.28" in release_notes
-    assert "Release tag: `v0.7.28`" in release_notes
-    assert "Version: `0.7.28`" in release_notes
+    assert project["project"]["version"] == "0.7.29"
+    assert '__version__ = "0.7.29"' in package_init
+    assert "# LLM-Wiki 0.7.29" in release_notes
+    assert "Release tag: `v0.7.29`" in release_notes
+    assert "Version: `0.7.29`" in release_notes
 
 
 def test_ontology_json_files_are_packaged() -> None:
@@ -49,8 +49,8 @@ def test_ontology_json_files_are_packaged() -> None:
 
 def test_all_parser_checkout_workflows_use_the_published_parser_revision() -> None:
     root = Path(__file__).resolve().parents[2]
-    expected_revision = "3cf093b9f673e3185f207bc737ed63b4e21c6e22"
-    old_revision = "d1a0b221c82ca322f3663fd60f461e7240972449"
+    expected_revision = "e44a54c88be9722a7936ef6747269b53164e13ef"
+    old_revision = "3cf093b9f673e3185f207bc737ed63b4e21c6e22"
     parser_workflows = []
 
     for workflow_path in sorted((root / ".github" / "workflows").glob("*.yml")):
