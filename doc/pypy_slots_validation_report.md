@@ -130,7 +130,10 @@ MCP application profile.
 
 ## Slots Measurement
 
-The checked-in source is `doc/slots_benchmark_cpython.json`. It compares each
+The benchmark source is the `.github/workflows/slots-benchmark.yml` workflow,
+which uploads per-runtime artifacts under `test-results/slots-benchmark/`. A
+one-off machine-specific CPython artifact (`doc/slots_benchmark_cpython.json`)
+was previously checked in as evidence and has been removed; it compared each
 migrated class with an equivalent unslotted baseline at 10,000 instances on
 CPython 3.13.3. The primary result is retained-memory reduction measured with
 `tracemalloc`; construction speed is deliberately not treated as a universal
@@ -261,7 +264,7 @@ NumPy, Chroma, Torch, and other unsupported optional native paths.
 - [PyPy support plan](pypy_3_12_support_action_plan.md)
 - [PyPy compatibility matrix](pypy_3_12_compatibility_matrix.md)
 - [Slots memory-layout plan](python_slots_memory_layout_plan.md)
-- [CPython benchmark artifact](slots_benchmark_cpython.json)
+- [Slots benchmark workflow](../.github/workflows/slots-benchmark.yml)
 
 The automatic `.github/workflows/slots-benchmark.yml` workflow now repeats the
 measurement on CPython 3.12, CPython 3.13, CPython 3.14, and PyPy 3.11,

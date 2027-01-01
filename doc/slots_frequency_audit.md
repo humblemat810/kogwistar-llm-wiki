@@ -20,9 +20,10 @@ process.
 
 The estimate combines source construction-site searches with the existing
 unit-test search results. It is a coarse production-cardinality estimate, not
-a runtime profiler. The benchmark in `doc/slots_benchmark_cpython.json`
-remains useful for validating layout behavior, but it must not be used alone
-to prioritize singleton services.
+a runtime profiler. The slots benchmark (fresh artifacts from the
+slots-benchmark workflow; the one-off checked-in JSON was removed as
+machine-specific) remains useful for validating layout behavior, but it must
+not be used alone to prioritize singleton services.
 
 ## Observed production construction counts
 
