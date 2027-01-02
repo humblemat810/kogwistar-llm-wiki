@@ -226,8 +226,13 @@ def test_ratio_knobs_preserve_default_recent_vs_exploration_split() -> None:
     assert settings.exploration_count == 4
     assert settings.enabled is False
 
-    with pytest.raises(ValueError):
-        MaintenanceControlState.from_mapping({"background_recent_interest_count": 0})
+    # Contract change (lane-strategy batch, 2027-01-02): 0 is a legal
+    # "lane off" value for the split knobs; the all-lanes-zero guard lives in
+    # tests/unit/test_background_curation_lanes.py.
+    assert (
+        MaintenanceControlState.from_mapping({"background_recent_interest_count": 0}).background_recent_interest_count
+        == 0
+    )
     with pytest.raises(ValueError):
         MaintenanceControlState.from_mapping({"background_exploration_count": 99})
 
