@@ -51,6 +51,7 @@ ORCHESTRATOR_TASK_TIME_LIMIT_SECONDS_ENV = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_TA
 ORCHESTRATOR_OPLOG_PATH_ENV = "LLM_WIKI_MAINTENANCE_ORCHESTRATOR_OPLOG_PATH"
 
 COMPACTION_SUPERSEDE_MODES = ("supersede", "tombstone")
+BACKGROUND_PROBE_MODES = ("gaussian", "centroid_jitter", "local_perturbation", "off")
 
 
 def configured_default_request_max_rounds() -> int:
@@ -158,6 +159,29 @@ def _positive_float_value(value: object, *, name: str) -> float:
     return parsed
 
 
+def _probe_mode(value: object, *, default: str) -> str:
+    normalized = str(value if value is not None else default).strip().lower()
+    if normalized not in BACKGROUND_PROBE_MODES:
+        raise ValueError(
+            f"background_probe_mode must be one of {BACKGROUND_PROBE_MODES}"
+        )
+    return normalized
+
+
+def _at_least_one_background_lane(
+    *,
+    recent_interest_count: int,
+    exploration_count: int,
+    wip_count: int,
+) -> None:
+    if recent_interest_count == 0 and exploration_count == 0 and wip_count == 0:
+        raise ValueError(
+            "at least one background lane must be enabled: "
+            "background_recent_interest_count, background_exploration_count, "
+            "or background_wip_count must be positive"
+        )
+
+
 def _multi_worker_socket_path(root: Path) -> Path:
     """Choose an instance-specific socket only for scaled deployments."""
 
@@ -188,6 +212,12 @@ class MaintenanceControlState:
     # The 6/6 defaults preserve the historical fixed split.
     background_recent_interest_count: int = 6
     background_exploration_count: int = 6
+    background_wip_count: int = 2
+    background_topic_max_turns: int = 3
+    background_neighbor_count: int = 4
+    background_review_cooldown_hours: int = 24
+    background_interest_half_life_hours: int = 24
+    background_probe_mode: str = "gaussian"
     # Orchestrator triage knobs (ADR: doc/adr_maintenance_orchestrator_triage.md).
     # Off by default; every knob is hot-reloadable through control.json.
     orchestrator_enabled: bool = False
@@ -226,6 +256,35 @@ class MaintenanceControlState:
             normalize_profile_ladder(raw["profile_ladder"])
             if "profile_ladder" in raw
             else configured_profile_ladder()
+        )
+        background_recent_interest_count = _bounded_int(
+            raw.get(
+                "background_recent_interest_count",
+                _configured_int(BACKGROUND_RECENT_INTEREST_COUNT_ENV, 6),
+            ),
+            name="background_recent_interest_count",
+            minimum=0,
+            maximum=50,
+        )
+        background_exploration_count = _bounded_int(
+            raw.get(
+                "background_exploration_count",
+                _configured_int(BACKGROUND_EXPLORATION_COUNT_ENV, 6),
+            ),
+            name="background_exploration_count",
+            minimum=0,
+            maximum=50,
+        )
+        background_wip_count = _bounded_int(
+            raw.get("background_wip_count", 2),
+            name="background_wip_count",
+            minimum=0,
+            maximum=10,
+        )
+        _at_least_one_background_lane(
+            recent_interest_count=background_recent_interest_count,
+            exploration_count=background_exploration_count,
+            wip_count=background_wip_count,
         )
         return cls(
             request_enabled=_bool_value(
@@ -285,23 +344,36 @@ class MaintenanceControlState:
                 raw.get("compaction_supersede_mode"),
                 default=_configured_str(COMPACTION_SUPERSEDE_MODE_ENV, "supersede"),
             ),
-            background_recent_interest_count=_bounded_int(
-                raw.get(
-                    "background_recent_interest_count",
-                    _configured_int(BACKGROUND_RECENT_INTEREST_COUNT_ENV, 6),
-                ),
-                name="background_recent_interest_count",
+            background_recent_interest_count=background_recent_interest_count,
+            background_exploration_count=background_exploration_count,
+            background_wip_count=background_wip_count,
+            background_topic_max_turns=_bounded_int(
+                raw.get("background_topic_max_turns", 3),
+                name="background_topic_max_turns",
                 minimum=1,
-                maximum=50,
+                maximum=10,
             ),
-            background_exploration_count=_bounded_int(
-                raw.get(
-                    "background_exploration_count",
-                    _configured_int(BACKGROUND_EXPLORATION_COUNT_ENV, 6),
-                ),
-                name="background_exploration_count",
+            background_neighbor_count=_bounded_int(
+                raw.get("background_neighbor_count", 4),
+                name="background_neighbor_count",
+                minimum=0,
+                maximum=20,
+            ),
+            background_review_cooldown_hours=_bounded_int(
+                raw.get("background_review_cooldown_hours", 24),
+                name="background_review_cooldown_hours",
+                minimum=0,
+                maximum=720,
+            ),
+            background_interest_half_life_hours=_bounded_int(
+                raw.get("background_interest_half_life_hours", 24),
+                name="background_interest_half_life_hours",
                 minimum=1,
-                maximum=50,
+                maximum=8760,
+            ),
+            background_probe_mode=_probe_mode(
+                raw.get("background_probe_mode"),
+                default="gaussian",
             ),
             orchestrator_enabled=_bool_value(
                 raw.get("orchestrator_enabled"),
@@ -468,6 +540,12 @@ class MaintenanceControl:
         compaction_supersede_mode: object = None,
         background_recent_interest_count: object = None,
         background_exploration_count: object = None,
+        background_wip_count: object = None,
+        background_topic_max_turns: object = None,
+        background_neighbor_count: object = None,
+        background_review_cooldown_hours: object = None,
+        background_interest_half_life_hours: object = None,
+        background_probe_mode: object = None,
         orchestrator_enabled: object = None,
         orchestrator_interval_seconds: object = None,
         orchestrator_max_tasks_per_cycle: object = None,
@@ -542,15 +620,55 @@ class MaintenanceControl:
                 values["background_recent_interest_count"] = _bounded_int(
                     background_recent_interest_count,
                     name="background_recent_interest_count",
-                    minimum=1,
+                    minimum=0,
                     maximum=50,
                 )
             if background_exploration_count is not None:
                 values["background_exploration_count"] = _bounded_int(
                     background_exploration_count,
                     name="background_exploration_count",
-                    minimum=1,
+                    minimum=0,
                     maximum=50,
+                )
+            if background_wip_count is not None:
+                values["background_wip_count"] = _bounded_int(
+                    background_wip_count,
+                    name="background_wip_count",
+                    minimum=0,
+                    maximum=10,
+                )
+            if background_topic_max_turns is not None:
+                values["background_topic_max_turns"] = _bounded_int(
+                    background_topic_max_turns,
+                    name="background_topic_max_turns",
+                    minimum=1,
+                    maximum=10,
+                )
+            if background_neighbor_count is not None:
+                values["background_neighbor_count"] = _bounded_int(
+                    background_neighbor_count,
+                    name="background_neighbor_count",
+                    minimum=0,
+                    maximum=20,
+                )
+            if background_review_cooldown_hours is not None:
+                values["background_review_cooldown_hours"] = _bounded_int(
+                    background_review_cooldown_hours,
+                    name="background_review_cooldown_hours",
+                    minimum=0,
+                    maximum=720,
+                )
+            if background_interest_half_life_hours is not None:
+                values["background_interest_half_life_hours"] = _bounded_int(
+                    background_interest_half_life_hours,
+                    name="background_interest_half_life_hours",
+                    minimum=1,
+                    maximum=8760,
+                )
+            if background_probe_mode is not None:
+                values["background_probe_mode"] = _probe_mode(
+                    background_probe_mode,
+                    default=current.background_probe_mode,
                 )
             if orchestrator_enabled is not None:
                 values["orchestrator_enabled"] = _bool_value(
@@ -640,6 +758,18 @@ class MaintenanceControl:
                 values["deferred_cycle"] = _bool_value(deferred_cycle, default=current.deferred_cycle)
             if status_reason is not None:
                 values["status_reason"] = str(status_reason)
+            if (
+                values.get("background_recent_interest_count") == 0
+                and values.get("background_exploration_count") == 0
+            ):
+                # One update payload must keep at least one interest or
+                # exploration lane; a persisted WIP count cannot rescue an
+                # update that zeroes both lanes in the same call.
+                raise ValueError(
+                    "background_recent_interest_count and "
+                    "background_exploration_count cannot both be zero "
+                    "in one update"
+                )
             self._state = current.changed(**values)
             if persist:
                 self.root.mkdir(parents=True, exist_ok=True)
@@ -751,6 +881,12 @@ class MaintenanceControl:
             compaction_supersede_mode=request.get("compaction_supersede_mode"),
             background_recent_interest_count=request.get("background_recent_interest_count"),
             background_exploration_count=request.get("background_exploration_count"),
+            background_wip_count=request.get("background_wip_count"),
+            background_topic_max_turns=request.get("background_topic_max_turns"),
+            background_neighbor_count=request.get("background_neighbor_count"),
+            background_review_cooldown_hours=request.get("background_review_cooldown_hours"),
+            background_interest_half_life_hours=request.get("background_interest_half_life_hours"),
+            background_probe_mode=request.get("background_probe_mode"),
             orchestrator_enabled=request.get("orchestrator_enabled"),
             orchestrator_interval_seconds=request.get("orchestrator_interval_seconds"),
             orchestrator_max_tasks_per_cycle=request.get("orchestrator_max_tasks_per_cycle"),
@@ -810,6 +946,12 @@ def send_control_command(data_dir: str | os.PathLike[str], **command: object) ->
             compaction_supersede_mode=payload.get("compaction_supersede_mode"),
             background_recent_interest_count=payload.get("background_recent_interest_count"),
             background_exploration_count=payload.get("background_exploration_count"),
+            background_wip_count=payload.get("background_wip_count"),
+            background_topic_max_turns=payload.get("background_topic_max_turns"),
+            background_neighbor_count=payload.get("background_neighbor_count"),
+            background_review_cooldown_hours=payload.get("background_review_cooldown_hours"),
+            background_interest_half_life_hours=payload.get("background_interest_half_life_hours"),
+            background_probe_mode=payload.get("background_probe_mode"),
             orchestrator_enabled=payload.get("orchestrator_enabled"),
             orchestrator_interval_seconds=payload.get("orchestrator_interval_seconds"),
             orchestrator_max_tasks_per_cycle=payload.get("orchestrator_max_tasks_per_cycle"),
@@ -838,6 +980,7 @@ __all__ = [
     "REQUEST_MAX_ROUNDS_ENV",
     "MaintenanceControl",
     "MaintenanceControlState",
+    "BACKGROUND_PROBE_MODES",
     "configured_default_request_max_rounds",
     "send_control_command",
 ]

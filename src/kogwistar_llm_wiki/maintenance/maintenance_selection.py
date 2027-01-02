@@ -59,6 +59,23 @@ def _edge_endpoints(edge: object) -> set[str]:
     return endpoints
 
 
+def _jitter_vector(
+    rng: random.Random,
+    *,
+    dimension: int,
+    scale: float,
+) -> list[float]:
+    return [rng.gauss(0.0, scale) for _ in range(max(1, int(dimension)))]
+
+
+def _mean_vector(vectors: Sequence[Sequence[float]]) -> list[float]:
+    length = len(vectors[0])
+    return [
+        sum(float(vector[index]) for vector in vectors) / len(vectors)
+        for index in range(length)
+    ]
+
+
 def select_request_candidates(
     seed_nodes: Sequence[object],
     candidate_nodes: Sequence[object],
@@ -111,10 +128,61 @@ def select_embedding_exploration(
     cycle_seed: int,
     max_candidates: int = 12,
     excluded_ids: set[str] | None = None,
+    probe_mode: str = "gaussian",
+    anchor_vectors: Sequence[Sequence[float]] | None = None,
 ) -> tuple[list[MaintenanceCandidate], str]:
-    """Probe a deterministic random point in embedding space, not row IDs."""
+    """Probe a deterministic point in embedding space, not row IDs."""
     rng = random.Random(int(cycle_seed))
-    probe = [rng.gauss(0.0, 1.0) for _ in range(max(1, int(dimension)))]
+    mode = str(probe_mode or "gaussian").strip().lower()
+    if mode == "off":
+        return [], "embedding_probe_off"
+    if mode == "centroid_jitter":
+        anchors = [list(vector) for vector in (anchor_vectors or []) if vector]
+        if not anchors:
+            return [], "embedding_unavailable"
+        probe = [
+            float(base) + jitter
+            for base, jitter in zip(
+                _mean_vector(anchors),
+                _jitter_vector(rng, dimension=len(anchors[0]), scale=0.08),
+            )
+        ]
+    elif mode == "local_perturbation":
+        candidates = [
+            (node_id, vector)
+            for node_id, vector in (
+                (_id(node), _vector(node)) for node in nodes
+            )
+            if node_id and vector is not None
+        ]
+        candidates.sort(key=lambda item: item[0])
+        centroid = _mean_vector([vector for _, vector in candidates])
+        centroid_distances = sorted(
+            sum((base - anchor) ** 2 for base, anchor in zip(vector, centroid))
+            for _, vector in candidates
+        )
+        central_cutoff = centroid_distances[
+            max(0, (len(centroid_distances) - 1) // 2)
+        ] * 1.5
+        central = [
+            (node_id, vector)
+            for node_id, vector in candidates
+            if sum((base - anchor) ** 2 for base, anchor in zip(vector, centroid))
+            <= central_cutoff
+        ]
+        if not central:
+            return [], "embedding_unavailable"
+        _, anchor_vector = central[rng.randrange(len(central))]
+        probe = [
+            float(base) + jitter
+            for base, jitter in zip(
+                anchor_vector,
+                _jitter_vector(rng, dimension=len(anchor_vector), scale=0.12),
+            )
+        ]
+    else:
+        mode = "gaussian"
+        probe = _jitter_vector(rng, dimension=dimension, scale=1.0)
     excluded = excluded_ids or set()
     ranked: list[MaintenanceCandidate] = []
     for node in nodes:
@@ -122,11 +190,54 @@ def select_embedding_exploration(
         vector = _vector(node)
         if not node_id or node_id in excluded or vector is None or len(vector) != len(probe):
             continue
-        score = _cosine(probe, vector)
+        if mode == "local_perturbation":
+            score = -sum((base - part) ** 2 for base, part in zip(probe, vector))
+        else:
+            score = _cosine(probe, vector)
         if score is not None:
-            ranked.append(MaintenanceCandidate(node_id, "semantic_similar", score=score, metadata={"probe_seed": int(cycle_seed)}))
+            ranked.append(
+                MaintenanceCandidate(
+                    node_id,
+                    "semantic_similar",
+                    score=score,
+                    metadata={"probe_seed": int(cycle_seed), "probe_mode": mode},
+                )
+            )
     ranked.sort(key=lambda item: (-float(item.score or 0), item.candidate_id))
     return ranked[: max(0, int(max_candidates))], "embedding_probe" if ranked else "embedding_unavailable"
 
 
-__all__ = ["MaintenanceCandidate", "select_embedding_exploration", "select_request_candidates"]
+def select_neighbor_extension(
+    seed_ids: Sequence[str],
+    nodes: Sequence[object],
+    edges: Sequence[object],
+    *,
+    max_candidates: int,
+    excluded_ids: set[str] | None = None,
+) -> list[MaintenanceCandidate]:
+    """Return deterministic one-hop neighbors of the selected seeds."""
+
+    if max_candidates <= 0:
+        return []
+    seeds = {str(item).strip() for item in seed_ids if str(item).strip()}
+    excluded = {str(item).strip() for item in (excluded_ids or set()) if str(item).strip()}
+    known_ids = {_id(node) for node in nodes if _id(node)}
+    connected: set[str] = set()
+    for edge in edges:
+        endpoints = _edge_endpoints(edge)
+        if endpoints & seeds:
+            connected.update(endpoints - seeds)
+    output = [
+        MaintenanceCandidate(node_id, "neighbor_interest", metadata={})
+        for node_id in sorted(connected)
+        if node_id in known_ids and node_id not in excluded
+    ]
+    return output[: max(0, int(max_candidates))]
+
+
+__all__ = [
+    "MaintenanceCandidate",
+    "select_embedding_exploration",
+    "select_neighbor_extension",
+    "select_request_candidates",
+]

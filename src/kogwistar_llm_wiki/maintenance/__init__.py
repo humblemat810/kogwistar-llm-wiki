@@ -41,6 +41,7 @@ from .maintenance_profiles import (
 from .maintenance_selection import (
     MaintenanceCandidate,
     select_embedding_exploration,
+    select_neighbor_extension,
     select_request_candidates,
 )
 from .maintenance_statistics import (
@@ -108,6 +109,7 @@ __all__ = [
     "resolve_profile",
     "resolve_profile_ladder",
     "select_embedding_exploration",
+    "select_neighbor_extension",
     "select_request_candidates",
     "workflow_id_for_maintenance_kind",
 ]

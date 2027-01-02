@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import argparse
 import os
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from typing import Protocol
 
 
@@ -12,7 +12,31 @@ class CommandHandler(Protocol):
     def __call__(self, args: argparse.Namespace, /) -> None: ...
 
 
+class _HandlerMapping(Mapping[str, CommandHandler]):
+    """Resolve handler names lazily so absent keys defer to invocation time."""
+
+    def __init__(self, handlers: Mapping[str, CommandHandler]) -> None:
+        self._handlers = handlers
+
+    def __getitem__(self, key: str) -> CommandHandler:
+        handler = self._handlers.get(key)
+        if handler is None:
+
+            def _missing(args: argparse.Namespace, _name: str = key) -> None:
+                raise KeyError(_name)
+
+            return _missing
+        return handler
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._handlers)
+
+    def __len__(self) -> int:
+        return len(self._handlers)
+
+
 def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.ArgumentParser:
+    handlers = _HandlerMapping(handlers)
     parser = argparse.ArgumentParser(
         prog="python -m kogwistar_llm_wiki",
         description="LLM-Wiki CLI",
@@ -552,6 +576,18 @@ def build_argument_parser(handlers: Mapping[str, CommandHandler]) -> argparse.Ar
     control_p.add_argument("--background-enabled", choices=["true", "false"], default=None)
     control_p.add_argument("--maintenance-call-interval-ms", type=int, default=None, help="Minimum gap between provider calls (ms)")
     control_p.add_argument("--maintenance-job-cooldown-ms", type=int, default=None, help="Delay between jobs in a claim batch (ms)")
+    control_p.add_argument("--background-recent-interest-count", type=int, default=None)
+    control_p.add_argument("--background-exploration-count", type=int, default=None)
+    control_p.add_argument("--background-wip-count", type=int, default=None)
+    control_p.add_argument("--background-topic-max-turns", type=int, default=None)
+    control_p.add_argument("--background-neighbor-count", type=int, default=None)
+    control_p.add_argument("--background-review-cooldown-hours", type=int, default=None)
+    control_p.add_argument("--background-interest-half-life-hours", type=int, default=None)
+    control_p.add_argument(
+        "--background-probe-mode",
+        choices=["gaussian", "centroid_jitter", "local_perturbation", "off"],
+        default=None,
+    )
     control_p.add_argument("--poll-interval-seconds", type=float, default=None, help="Override the daemon poll interval without restart (seconds)")
     control_p.add_argument("--background-interval-seconds", type=float, default=None, help="Override the background cycle interval without restart (seconds)")
     control_p.add_argument("--enabled", choices=["true", "false"], default=None, help="Enable or pause profile-driven maintenance")

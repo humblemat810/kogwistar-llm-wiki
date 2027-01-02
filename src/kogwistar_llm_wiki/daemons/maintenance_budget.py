@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
+import math
 import os
 import time
 from collections.abc import Mapping, Sequence
@@ -29,6 +30,7 @@ from ..maintenance import (
     reset_expired_spend,
     resolve_profile_ladder,
     select_embedding_exploration,
+    select_neighbor_extension,
 )
 from ..maintenance.maintenance_control import MaintenanceControlState
 from ..models import NamespaceEngines
@@ -65,6 +67,7 @@ _BACKGROUND_NON_KNOWLEDGE_ID_PREFIXES = (
 )
 _BACKGROUND_NON_KNOWLEDGE_ARTIFACT_KINDS = frozenset(
     {
+        "document_group",
         "source_readiness",
         "source_map_seed",
         "source_revision",
@@ -74,6 +77,12 @@ _BACKGROUND_NON_KNOWLEDGE_ARTIFACT_KINDS = frozenset(
         "source_fence",
     }
 )
+_BACKGROUND_CURATION_STATES = {
+    "in_progress": "in_progress",
+    "complete": "complete",
+    "blocked": "blocked",
+    "stalled": "stalled",
+}
 
 
 class _BackgroundNode(Protocol):
@@ -95,14 +104,68 @@ def _is_background_knowledge_candidate(
     graph_space = str(metadata.get("graph_space") or "").strip().lower()
     if graph_space != target_graph_space.lower():
         return False
-    artifact_kind = str(metadata.get("artifact_kind") or "").strip().lower()
+    artifact_kind = str(
+        metadata.get("artifact_kind")
+        or metadata.get("entity_type")
+        or ""
+    ).strip().lower()
     if artifact_kind in _BACKGROUND_NON_KNOWLEDGE_ARTIFACT_KINDS:
         return False
     entity_type = str(metadata.get("entity_type") or "").strip().lower()
     if entity_type in _BACKGROUND_NON_KNOWLEDGE_ENTITY_TYPES:
         return False
     node_id = str(node.safe_get_id() or "").strip()
+    if _bool_metadata(metadata.get("background_review_excluded")):
+        return False
     return bool(node_id) and not node_id.startswith(_BACKGROUND_NON_KNOWLEDGE_ID_PREFIXES)
+
+
+def _bool_metadata(value: object) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return False
+
+
+def _updated_at_ms(node: _BackgroundNode) -> int:
+    try:
+        return int(str(node.metadata.get("updated_at_ms") or "0").strip() or "0")
+    except (TypeError, ValueError):
+        return 0
+
+
+def _curation_state(node: _BackgroundNode) -> str:
+    value = str(node.metadata.get("curation_state") or "").strip().lower()
+    return _BACKGROUND_CURATION_STATES.get(value, "")
+
+
+def _interest_score(
+    node: _BackgroundNode,
+    *,
+    now_ms: int,
+    half_life_hours: int,
+) -> float:
+    updated = _updated_at_ms(node)
+    age_ms = max(0.0, float(now_ms - updated))
+    half_life_ms = max(1.0, float(half_life_hours) * 60.0 * 60.0 * 1000.0)
+    return math.exp(-age_ms / half_life_ms)
+
+
+def _read_review_history(background_state: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    raw = background_state.get("review_history")
+    if not isinstance(raw, Mapping):
+        return {}
+    output: dict[str, dict[str, object]] = {}
+    for node_id, entry in raw.items():
+        if not isinstance(entry, Mapping):
+            continue
+        output[str(node_id)] = {
+            "turns": int(entry.get("turns") or 0),
+            "state": str(entry.get("state") or "in_progress"),
+            "last_review_at_ms": int(entry.get("last_review_at_ms") or 0),
+        }
+    return output
 
 
 def _bounded_background_int(name: str, *, default: int, minimum: int, maximum: int) -> int:
@@ -324,21 +387,35 @@ class MaintenanceBudgetMixin:
         cycle_seed: int,
         selected_ids: set[str],
         now_ms: int,
+        review_history: Mapping[str, Mapping[str, object]] | None = None,
     ) -> None:
         path = getattr(self, "_background_state_path", None)
         if path is None:
             return
         path.parent.mkdir(parents=True, exist_ok=True)
-        payload = {
-            "cycle_number": int(cycle_number),
-            "cycle_seed": int(cycle_seed),
-            "last_cycle_at_ms": int(now_ms),
-            "recent_selection_watermark": int(now_ms),
-            "recent_candidate_ids": sorted(selected_ids),
-        }
+        # Merge into the durable file: other writers (for example the
+        # orchestrator cadence marker) own keys this cycle must not drop.
+        payload: dict[str, object] = dict(self._load_background_state())
+        payload.update(
+            {
+                "cycle_number": int(cycle_number),
+                "cycle_seed": int(cycle_seed),
+                "last_cycle_at_ms": int(now_ms),
+                "recent_selection_watermark": int(now_ms),
+                "recent_candidate_ids": sorted(selected_ids),
+            }
+        )
+        if review_history is not None:
+            payload["review_history"] = {
+                str(node_id): dict(entry)
+                for node_id, entry in review_history.items()
+            }
         temporary = path.with_suffix(".tmp")
         temporary.write_text(json.dumps(payload, sort_keys=True) + "\n", encoding="utf-8")
         temporary.replace(path)
+        # Keep the in-process copy current so later cycles in the same
+        # process observe the history this cycle committed.
+        self._background_state = cast(JsonObject, payload)
 
     def _schedule_background_cycle(self, state: MaintenanceControlState) -> None:
         """Queue one bounded, auditable background pass when the LLM is free."""
@@ -426,13 +503,94 @@ class MaintenanceBudgetMixin:
                 node, self.workspace_id, GraphSpace.CURATED_KG.value
             )
         ]
-        recent = sorted(
-            (node for node in nodes if node.safe_get_id()),
-            key=lambda node: str(node.metadata.get("updated_at_ms", "")),
-            reverse=True,
-        )[: state.background_recent_interest_count]
+        node_by_id = {str(node.safe_get_id()): node for node in nodes if node.safe_get_id()}
+        review_history = _read_review_history(getattr(self, "_background_state", {}))
+        def _is_stalled(node_id: str) -> bool:
+            return str((review_history.get(node_id) or {}).get("state") or "") == "stalled"
+
+        # Rotation is turn-driven: rank least-reviewed first so no single
+        # candidate monopolises the review slot. Stalled topics (turn cap
+        # exhausted) and complete/blocked stamps are the effective cooldown.
+        active_nodes = [
+            node
+            for node in nodes
+            if node.safe_get_id()
+            and not _is_stalled(str(node.safe_get_id()))
+            and _curation_state(node) not in {"complete", "blocked"}
+        ]
+        wip_nodes = [
+            node for node in active_nodes if _curation_state(node) == "in_progress"
+        ]
+
+        def _lane(
+            eligible: Sequence[_BackgroundNode],
+            *,
+            reason: str,
+            count: int,
+        ) -> list[dict[str, object]]:
+            def _key(node: _BackgroundNode) -> tuple[int, int, float, int, str]:
+                node_id = str(node.safe_get_id())
+                entry = review_history.get(node_id) or {}
+                return (
+                    int(entry.get("turns") or 0),
+                    int(entry.get("last_review_at_ms") or 0),
+                    -_interest_score(
+                        node,
+                        now_ms=now_ms,
+                        half_life_hours=state.background_interest_half_life_hours,
+                    ),
+                    0 if node.metadata.get("source_document_id") else 1,
+                    node_id,
+                )
+
+            ranked = sorted(eligible, key=_key)
+            return [
+                {
+                    "candidate_id": str(node.safe_get_id()),
+                    "reason": reason,
+                    "score": _interest_score(
+                        node,
+                        now_ms=now_ms,
+                        half_life_hours=state.background_interest_half_life_hours,
+                    ),
+                }
+                for node in ranked[:count]
+            ]
+
+        wip = _lane(
+            wip_nodes, reason="wip_continuation", count=state.background_wip_count
+        )
+        wip_ids = {str(item["candidate_id"]) for item in wip}
+        recent = _lane(
+            [node for node in active_nodes if str(node.safe_get_id()) not in wip_ids],
+            reason="recent_interest",
+            count=state.background_recent_interest_count,
+        )
+        recent_ids = {str(item["candidate_id"]) for item in recent}
+        selected_ids = wip_ids | recent_ids
+        try:
+            edges = list(self.engines.kg.read.get_edges(limit=500))
+        except Exception:
+            edges = []
+        neighbors = [
+            item.as_dict()
+            for item in select_neighbor_extension(
+                sorted(recent_ids),
+                nodes,
+                edges,
+                max_candidates=state.background_neighbor_count,
+                excluded_ids=selected_ids,
+            )
+        ] if state.background_neighbor_count > 0 and recent else []
+        selected_ids |= {str(item["candidate_id"]) for item in neighbors}
+        anchor_vectors = [
+            list(node_by_id[candidate_id].embedding or [])
+            for candidate_id in sorted(recent_ids)
+            if node_by_id.get(candidate_id) is not None
+            and node_by_id[candidate_id].embedding
+        ]
         explored, strategy = select_embedding_exploration(
-            nodes,
+            active_nodes,
             dimension=next(
                 (
                     len(node.embedding or [])
@@ -443,13 +601,41 @@ class MaintenanceBudgetMixin:
             ),
             cycle_seed=cycle_seed,
             max_candidates=state.background_exploration_count,
-            excluded_ids={str(node.safe_get_id()) for node in recent}
+            excluded_ids=selected_ids
             | set(getattr(self, "_recent_background_ids", set())),
+            probe_mode=state.background_probe_mode,
+            anchor_vectors=anchor_vectors,
         )
         selected = [
-            {"candidate_id": str(node.safe_get_id()), "reason": "recent_interest", "score": None}
-            for node in recent
-        ] + [item.as_dict() for item in explored]
+            *wip,
+            *recent,
+            *neighbors,
+            *[item.as_dict() for item in explored],
+        ]
+        if not selected and (
+            state.background_recent_interest_count == 0
+            and state.background_exploration_count == 0
+            and state.background_wip_count == 0
+        ):
+            # Cold start without embeddings: one structural subject keeps the
+            # lane alive until interest signal exists.
+            bootstrap = sorted(
+                nodes,
+                key=lambda node: (
+                    -_updated_at_ms(node),
+                    0 if node.metadata.get("source_document_id") else 1,
+                    str(node.safe_get_id()),
+                ),
+            )[:1]
+            selected = [
+                {
+                    "candidate_id": str(node.safe_get_id()),
+                    "reason": "bootstrap",
+                    "score": None,
+                }
+                for node in bootstrap
+            ]
+            strategy = "bootstrap_structure_only"
         review_candidate = next(
             (
                 item
@@ -467,7 +653,13 @@ class MaintenanceBudgetMixin:
             "maintenance_kind": "review_maintenance_subject",
             "mode": "background",
             "maintenance_origin": "background",
-            "selection_strategy": "recent_interest_and_embedding_probe",
+            "selection_strategy": str(
+                "wip_continuation"
+                if any(item["reason"] == "wip_continuation" for item in selected)
+                else "bootstrap"
+                if any(item["reason"] == "bootstrap" for item in selected)
+                else "recent_interest_and_embedding_probe"
+            ),
             "subject_id": review_subject_id,
             "subject_kind": "node",
             "observation_subject": {
@@ -495,7 +687,7 @@ class MaintenanceBudgetMixin:
                 "candidates": [item.as_dict() for item in explored],
             },
             "candidates": selected,
-            "candidate_exclusions": sorted({str(node.safe_get_id()) for node in recent}),
+            "candidate_exclusions": sorted(selected_ids),
             "recent_selection_watermark": int(time.time() * 1000),
             "stop_reason": None,
             "maintenance_round": 0,
@@ -507,6 +699,16 @@ class MaintenanceBudgetMixin:
             for item in selected
             if str(item.get("candidate_id") or "").strip()
         }
+        selected_node_id = str(review_candidate["candidate_id"])
+        history_entry = dict(review_history.get(selected_node_id) or {})
+        history_entry["turns"] = int(history_entry.get("turns") or 0) + 1
+        history_entry["state"] = (
+            "stalled"
+            if int(history_entry["turns"]) >= int(state.background_topic_max_turns)
+            else "in_progress"
+        )
+        history_entry["last_review_at_ms"] = now_ms
+        review_history[selected_node_id] = history_entry
         # Reserve the cycle before queueing. A crash may skip a cycle, but it
         # can never reuse a previously committed seed or job identity.
         self._persist_background_state(
@@ -514,6 +716,7 @@ class MaintenanceBudgetMixin:
             cycle_seed=cycle_seed,
             selected_ids=selected_ids,
             now_ms=now_ms,
+            review_history=review_history,
         )
         self._cycle_number = cycle_number
         self._last_background_cycle_at_ms = now_ms
